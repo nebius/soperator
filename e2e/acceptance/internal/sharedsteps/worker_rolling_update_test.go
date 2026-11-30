@@ -61,10 +61,12 @@ func TestTriggerNodeMaintenanceUsesScopedStrategicStatusPatch(t *testing.T) {
 			require.NoError(t, json.Unmarshal(patch["status"], &status))
 			require.Len(t, status.Conditions, 1, "strategic merging must preserve unrelated condition types")
 			condition := status.Conditions[0]
-			assert.Equal(t, corev1.NodeConditionType(nodeReplacementMaintenanceCondition), condition.Type)
+			assert.Equal(t, corev1.NodeConditionType("NebiusComputeMaintenanceScheduled"), condition.Type)
 			assert.Equal(t, corev1.ConditionTrue, condition.Status)
 			assert.Equal(t, "AcceptanceTest", condition.Reason)
-			assert.Equal(t, "Maintenance scheduled for node", condition.Message)
+			var message map[string]any
+			require.NoError(t, json.Unmarshal([]byte(condition.Message), &message), "Mk8s decodes the message as JSON")
+			assert.NotContains(t, message, "nvlInstanceGroupID", "Mk8s must ignore the test event")
 			assert.WithinDuration(t, time.Now().UTC(), condition.LastTransitionTime.Time, time.Second)
 		})
 	}

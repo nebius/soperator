@@ -19,8 +19,14 @@ import (
 
 const (
 	nodeReplacementEnabledFlag          = "--enable-node-replacement"
-	nodeReplacementMaintenanceCondition = "NebiusMaintenanceScheduled"
-	nodeReplacementDrainReason          = "[compute_maintenance] node replacement process"
+	nodeReplacementMaintenanceCondition = "NebiusComputeMaintenanceScheduled"
+	// The reason field of a real condition carries the maintenance event ID; this fake ID marks the
+	// condition as owned by the test. Mk8s clears the condition only for its own maintenance events.
+	nodeReplacementMaintenanceReason = "AcceptanceTest"
+	// Mk8s parses the message as JSON and ignores a condition without nvlInstanceGroupID,
+	// so the test event does not trigger rack maintenance remediation.
+	nodeReplacementMaintenanceMessage = `{"reason":"acceptance test"}`
+	nodeReplacementDrainReason        = "[compute_maintenance] node replacement process"
 
 	// soperatorchecks replaces the node for any check that drains with a reason with this prefix.
 	nodeReplacementHealthCheckReason = "[node_problem]"
@@ -221,8 +227,8 @@ func triggerNodeMaintenance(ctx context.Context, runtime framework.Runtime, node
 	condition := corev1.NodeCondition{
 		Type:               corev1.NodeConditionType(nodeReplacementMaintenanceCondition),
 		Status:             corev1.ConditionTrue,
-		Reason:             "AcceptanceTest",
-		Message:            "Maintenance scheduled for node",
+		Reason:             nodeReplacementMaintenanceReason,
+		Message:            nodeReplacementMaintenanceMessage,
 		LastTransitionTime: metav1.NewTime(time.Now().UTC()),
 	}
 	patch, err := json.Marshal(map[string]any{"status": map[string]any{"conditions": []corev1.NodeCondition{condition}}})
@@ -347,7 +353,7 @@ func (s *NodeReplacement) finishMaintenance(ctx context.Context) error {
 func nodeMaintenanceEventOwned(host corev1.Node) bool {
 	for _, condition := range host.Status.Conditions {
 		if condition.Type == corev1.NodeConditionType(nodeReplacementMaintenanceCondition) &&
-			condition.Status == corev1.ConditionTrue && condition.Reason == "AcceptanceTest" {
+			condition.Status == corev1.ConditionTrue && condition.Reason == nodeReplacementMaintenanceReason {
 			return true
 		}
 	}
