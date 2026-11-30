@@ -153,6 +153,28 @@ jobs:
             }
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      # The output ends with a separator line, so it can be put right before the changelog text.
+      # Without the file the output is empty, and the release description has only the changelog.
+      - name: Read release notes
+        id: release-notes
+        shell: bash
+        env:
+          VERSION: ${{ needs.tag.outputs.new-tag }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="release-notes/${VERSION}.md"
+          if [ ! -s "${NOTES_FILE}" ]; then
+            echo "::warning file=${NOTES_FILE}::${NOTES_FILE} does not exist or is empty. The release description has only the generated changelog."
+            exit 0
+          fi
+          DELIMITER="EOF_$(openssl rand -hex 16)"
+          {
+            echo "content<<${DELIMITER}"
+            cat "${NOTES_FILE}"
+            printf '\n\n---\n\n'
+            echo "${DELIMITER}"
+          } >> "${GITHUB_OUTPUT}"
+
       - name: Create GitHub Release with changelog
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         env:
@@ -163,7 +185,7 @@ jobs:
           draft: false
           prerelease: false
           body: |
-            Changes made since version `${{ steps.changelog.outputs.fromTag }}` prior to version `${{ steps.changelog.outputs.toTag }}`:
+            ${{ steps.release-notes.outputs.content }}Changes made since version `${{ steps.changelog.outputs.fromTag }}` prior to version `${{ steps.changelog.outputs.toTag }}`:
 
             ${{ steps.changelog.outputs.changelog }}
 
