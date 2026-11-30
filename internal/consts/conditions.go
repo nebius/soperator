@@ -11,7 +11,12 @@ const (
 	SoperatorChecksK8SNodeMaintenance corev1.NodeConditionType = "SoperatorChecksNodeMaintenance"
 	HardwareIssuesSuspected           corev1.NodeConditionType = "HardwareIssuesSuspected"
 
-	DefaultMaintenanceConditionType corev1.NodeConditionType = "NebiusMaintenanceScheduled"
+	// ComputeMaintenanceConditionType is set by the platform while Compute maintenance is scheduled for the node.
+	ComputeMaintenanceConditionType corev1.NodeConditionType = "NebiusComputeMaintenanceScheduled"
+	// DeprecatedMaintenanceConditionType is the legacy condition that the platform deprecated in favor of
+	// ComputeMaintenanceConditionType. It is still read because clusters created before the platform enabled
+	// the new condition only get this one.
+	DeprecatedMaintenanceConditionType corev1.NodeConditionType = "NebiusMaintenanceScheduled"
 )
 
 type ReasonConditionType string

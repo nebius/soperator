@@ -94,8 +94,13 @@ Soperator never deletes a node with `HardwareIssuesSuspected` itself. The platfo
 with unlimited retries and replaces the node only after the call succeeds, so the failed host is recorded
 and the replacement does not land on it. Until then, for example while the tenant's limit of unhealthy node
 reports is exhausted, the node stays cordoned and its Slurm node stays drained with the health check reason.
-A `NebiusMaintenanceScheduled` condition is handled separately: there soperator drains the Slurm node and
-deletes the Kubernetes node itself once the drain completes.
+Scheduled Compute maintenance is handled separately: there soperator drains the Slurm node and deletes the
+Kubernetes node itself once the drain completes. The platform reports it with the
+`NebiusComputeMaintenanceScheduled` node condition.
+
+In 5.0, the older `NebiusMaintenanceScheduled` condition is deprecated but still supported: soperator drains
+the node while either condition is `True`. Support for the old condition will be removed in a future minor
+or major release.
 
 Keep the details short and predictable. The whole reason ends up as the `reason` label of the
 `slurm_node_info` and `slurm_node_fails_total` metrics of the Slurm exporter, so every distinct value is a
