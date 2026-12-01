@@ -130,7 +130,7 @@ func TestK8SNodesController_processNotReadyCondition(t *testing.T) {
 				Build()
 
 			recorder := record.NewFakeRecorder(10)
-			controller := NewK8SNodesController(client, scheme, recorder, 15*time.Minute, true, consts.DefaultMaintenanceConditionType, "")
+			controller := NewK8SNodesController(client, scheme, recorder, 15*time.Minute, true, nil, "")
 
 			ctx := context.Background()
 			err := controller.processNotReadyCondition(ctx, tt.node)
@@ -245,7 +245,7 @@ func TestK8SNodesController_processDrainCondition(t *testing.T) {
 				WithObjects(node).
 				WithStatusSubresource(node).
 				Build()
-			controller := NewK8SNodesController(client, scheme, record.NewFakeRecorder(10), 15*time.Minute, true, consts.DefaultMaintenanceConditionType, "")
+			controller := NewK8SNodesController(client, scheme, record.NewFakeRecorder(10), 15*time.Minute, true, nil, "")
 
 			ctx := context.Background()
 			require.NoError(t, controller.processDrainCondition(ctx, node))
@@ -349,7 +349,7 @@ func TestK8SNodesController_requeueDurationForNotReady(t *testing.T) {
 	require.NoError(t, corev1.AddToScheme(scheme))
 	client := fake.NewClientBuilder().WithScheme(scheme).Build()
 	recorder := record.NewFakeRecorder(10)
-	controller := NewK8SNodesController(client, scheme, recorder, 15*time.Minute, false, consts.DefaultMaintenanceConditionType, "")
+	controller := NewK8SNodesController(client, scheme, recorder, 15*time.Minute, false, nil, "")
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -442,7 +442,7 @@ func TestK8SNodesController_Reconcile_NotReadyFlow(t *testing.T) {
 				Build()
 
 			recorder := record.NewFakeRecorder(10)
-			controller := NewK8SNodesController(client, scheme, recorder, 15*time.Minute, true, consts.DefaultMaintenanceConditionType, "")
+			controller := NewK8SNodesController(client, scheme, recorder, 15*time.Minute, true, nil, "")
 
 			ctx := context.Background()
 			req := ctrl.Request{

@@ -223,7 +223,7 @@ func TestK8SNodesController_ProcessDrainCondition_IgnoredLabels(t *testing.T) {
 				recorder,
 				15*time.Minute,
 				true,
-				consts.DefaultMaintenanceConditionType,
+				nil,
 				tt.maintenanceIgnoreNodeLabels,
 			)
 
@@ -316,7 +316,7 @@ func TestK8SNodesController_InvalidIgnoredLabels(t *testing.T) {
 				recorder,
 				15*time.Minute,
 				true,
-				consts.DefaultMaintenanceConditionType,
+				nil,
 				tt.maintenanceIgnoreNodeLabels,
 			)
 
@@ -397,7 +397,7 @@ func TestK8SNodesController_Reconcile_WithIgnoredLabels(t *testing.T) {
 				recorder,
 				15*time.Minute,
 				true,
-				consts.DefaultMaintenanceConditionType,
+				nil,
 				tt.maintenanceIgnoreNodeLabels,
 			)
 

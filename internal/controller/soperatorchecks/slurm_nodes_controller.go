@@ -43,8 +43,8 @@ type SlurmNodesController struct {
 	// is driven by slurm API polling rather than pod events, so nothing guarantees the reassignment
 	// has reached the cache yet. A stale pod there makes the controller suspect hardware issues on a
 	// healthy new instance and replace it for nothing.
-	apiReader                client.Reader
-	MaintenanceConditionType corev1.NodeConditionType
+	apiReader                 client.Reader
+	MaintenanceConditionTypes MaintenanceConditionTypes
 }
 
 func NewSlurmNodesController(
@@ -55,21 +55,17 @@ func NewSlurmNodesController(
 	requeueAfter time.Duration,
 	enabledNodeReplacement bool,
 	apiReader client.Reader,
-	maintenanceConditionType corev1.NodeConditionType,
+	maintenanceConditionTypes MaintenanceConditionTypes,
 ) *SlurmNodesController {
 	r := reconciler.NewReconciler(client, scheme, recorder)
 
-	if maintenanceConditionType == "" {
-		maintenanceConditionType = consts.DefaultMaintenanceConditionType
-	}
-
 	return &SlurmNodesController{
-		Reconciler:               r,
-		slurmAPIClients:          slurmAPIClients,
-		requeueAfter:             requeueAfter,
-		enabledNodeReplacement:   enabledNodeReplacement,
-		apiReader:                apiReader,
-		MaintenanceConditionType: maintenanceConditionType,
+		Reconciler:                r,
+		slurmAPIClients:           slurmAPIClients,
+		requeueAfter:              requeueAfter,
+		enabledNodeReplacement:    enabledNodeReplacement,
+		apiReader:                 apiReader,
+		MaintenanceConditionTypes: maintenanceConditionTypesOrDefault(maintenanceConditionTypes),
 	}
 }
 
@@ -588,7 +584,7 @@ func (c *SlurmNodesController) processSlurmNodeMaintenance(
 }
 
 func (c *SlurmNodesController) processMaintenance(
-	_ context.Context,
+	ctx context.Context,
 	k8sNode *corev1.Node,
 	drainFn, undrainFn func() error,
 ) error {
@@ -601,16 +597,18 @@ func (c *SlurmNodesController) processMaintenance(
 
 	// HardwareIssuesSuspected is deliberately not a maintenance condition: the platform replaces such
 	// nodes itself after Compute SetUnhealthy succeeds, so soperator must keep the K8s node alive.
-	var maintenanceCondition corev1.NodeCondition
-	for _, cond := range k8sNode.Status.Conditions {
-		if cond.Type == c.MaintenanceConditionType {
-			maintenanceCondition = cond
-			break
-		}
+	conditionType, scheduled := c.MaintenanceConditionTypes.scheduledBy(k8sNode)
+	if !scheduled {
+		return undrainFn()
 	}
 
-	if maintenanceCondition == (corev1.NodeCondition{}) || maintenanceCondition.Status == corev1.ConditionFalse {
-		return undrainFn()
+	if conditionType == consts.DeprecatedMaintenanceConditionType {
+		log.FromContext(ctx).WithName("SlurmNodesController.processMaintenance").Info(
+			"Maintenance is reported by the deprecated node condition",
+			"node", k8sNode.Name,
+			"conditionType", conditionType,
+			"replacementConditionType", consts.ComputeMaintenanceConditionType,
+		)
 	}
 
 	return drainFn()

@@ -45,7 +45,6 @@ import (
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/cli"
-	"nebius.ai/slurm-operator/internal/consts"
 	"nebius.ai/slurm-operator/internal/controller/soperatorchecks"
 	"nebius.ai/slurm-operator/internal/controllerconfig"
 	"nebius.ai/slurm-operator/internal/controllersenabled"
@@ -116,7 +115,7 @@ func main() {
 		enabledNodeReplacement      bool
 		deleteNotReadyNodes         bool
 		notReadyTimeout             time.Duration
-		maintenanceConditionType    string
+		maintenanceConditionTypes   string
 		maintenanceIgnoreNodeLabels string
 		controllersFlag             string
 
@@ -169,7 +168,7 @@ func main() {
 	flag.BoolVar(&deleteNotReadyNodes, "delete-not-ready-nodes", true, "If set, NotReady nodes will be deleted after the not-ready timeout is reached. If false, they will be marked as NotReady but not deleted.")
 	flag.Float64Var(&ephemeralStorageThreshold, "ephemeral-storage-threshold", 85.0, "The threshold percentage for ephemeral storage usage warnings (default 85%)")
 	flag.Float64Var(&ephemeralStorageResumeThreshold, "ephemeral-storage-resume-threshold", 80.0, "The threshold percentage below which a drained node is resumed (default 80%). Must be less than ephemeral-storage-threshold to avoid flapping.")
-	flag.StringVar(&maintenanceConditionType, "maintenance-condition-type", string(consts.DefaultMaintenanceConditionType), "The condition type for scheduled maintenance")
+	flag.StringVar(&maintenanceConditionTypes, "maintenance-condition-type", soperatorchecks.DefaultMaintenanceConditionTypes().String(), "Comma-separated list of node condition types that report scheduled maintenance. Maintenance is scheduled while any of them is True.")
 	flag.StringVar(&maintenanceIgnoreNodeLabels, "maintenance-ignore-node-labels", os.Getenv("MAINTENANCE_IGNORE_NODE_LABELS"), "Comma-separated list of node label key=value pairs to ignore during maintenance (e.g., 'env=prod,tier=critical')")
 	flag.IntVar(&kubeletPort, "kubelet-port", kubeletclient.DefaultPort, "The kubelet port used for pod ephemeral storage stats on nodes that do not advertise a kubelet endpoint.")
 	flag.DurationVar(&kubeletTimeout, "kubelet-request-timeout", 10*time.Second, "The timeout for a single kubelet stats request. Kubelet builds the summary from cAdvisor, which is slow on busy nodes.")
@@ -217,6 +216,11 @@ func main() {
 				setupLog.Info("controller disabled", "controller", name, "source", controllersSource)
 			}
 		}
+	}
+
+	parsedMaintenanceConditionTypes, err := soperatorchecks.ParseMaintenanceConditionTypes(maintenanceConditionTypes)
+	if err != nil {
+		cli.Fail(setupLog, err, "invalid maintenance-condition-type")
 	}
 
 	// Validate ephemeral storage threshold
@@ -311,7 +315,7 @@ func main() {
 			requeueAfterSlurmNodes,
 			enabledNodeReplacement,
 			mgr.GetAPIReader(),
-			corev1.NodeConditionType(maintenanceConditionType),
+			parsedMaintenanceConditionTypes,
 		).SetupWithManager(mgr, maxConcurrency, cacheSyncTimeout); err != nil {
 			cli.Fail(setupLog, err, "unable to create slurm nodes controller", "controller", soperatorchecks.SlurmNodesControllerName)
 		}
@@ -323,7 +327,7 @@ func main() {
 			mgr.GetEventRecorderFor(soperatorchecks.K8SNodesControllerName),
 			notReadyTimeout,
 			deleteNotReadyNodes,
-			corev1.NodeConditionType(maintenanceConditionType),
+			parsedMaintenanceConditionTypes,
 			maintenanceIgnoreNodeLabels,
 		).SetupWithManager(mgr, maxConcurrency, cacheSyncTimeout); err != nil {
 			cli.Fail(setupLog, err, "unable to create k8s nodes controller", "controller", soperatorchecks.K8SNodesControllerName)
