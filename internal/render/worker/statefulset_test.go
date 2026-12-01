@@ -1543,7 +1543,6 @@ func TestRenderNodeSetStatefulSet_CustomLabelsAndAnnotations(t *testing.T) {
 	result, err := worker.RenderNodeSetStatefulSet(
 		nodeSet,
 		&slurmv1.Secrets{},
-		consts.CGroupV2,
 		false,
 		false,
 	)

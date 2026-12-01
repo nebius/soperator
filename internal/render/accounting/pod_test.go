@@ -135,7 +135,7 @@ func Test_BasePodTemplateSpec_CustomLabelsAndAnnotations(t *testing.T) {
 	testAcc.Annotations = map[string]string{"gcore.com/note": "abc"}
 
 	result, err := accounting.BasePodTemplateSpec(
-		defaultNameCluster, &testAcc, defaultNodeFilter, defaultVolumeSources, matchLabels,
+		defaultNameCluster, &testAcc, &values.SlurmController{}, defaultNodeFilter, defaultVolumeSources, matchLabels,
 	)
 	assert.NoError(t, err)
 
