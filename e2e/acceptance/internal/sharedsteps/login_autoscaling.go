@@ -2,9 +2,9 @@ package sharedsteps
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,9 +17,13 @@ import (
 )
 
 const (
+	// Keep these expectations in sync with provisioning in internal/e2e/values.go
+	// in the Soperator repository; this module is also used independently.
+	loginAutoscalingInitialSize          = int32(2)
+	loginAutoscalingMaxReplicas          = int32(3)
 	loginAutoscalingTargetCPU            = int32(10)
 	loginAutoscalingTimeout              = 10 * time.Minute
-	loginAutoscalingCleanupTimeout       = 5 * time.Minute
+	loginAutoscalingCleanupTimeout       = 30 * time.Minute
 	loginAutoscalingObservationPeriod    = 15 * time.Second
 	loginAutoscalingObservationPoll      = 3 * time.Second
 	loginAutoscalingPressurePercent      = int64(30)
@@ -32,7 +36,7 @@ type LoginAutoscaling struct {
 
 	initialConfigCaptured bool
 	initialSize           int32
-	initialAutoscaling    json.RawMessage
+	initialHelmValues     map[string]any
 	statefulSetName       string
 	maxReplicas           int32
 	pressurePods          []string
@@ -50,16 +54,16 @@ func NewLoginAutoscaling(
 }
 
 func (s *LoginAutoscaling) RegisterSteps(sc *godog.ScenarioContext) {
-	sc.Step(`^the login workload is ready for an autoscaling lifecycle test$`, s.selectReadyLoginWorkload)
-	sc.Step(`^login autoscaling is enabled with one additional replica of capacity$`, s.enableLoginAutoscaling)
-	sc.Step(`^the login workload remains at its default replica count without pressure$`, s.checkLoginDoesNotScaleWithoutPressure)
+	sc.Step(`^login autoscaling is configured but disabled$`, s.selectReadyLoginWorkload)
+	sc.Step(`^login autoscaling is enabled through Helm values$`, s.enableLoginAutoscaling)
+	sc.Step(`^the login workload remains at its minimum replica count without pressure$`, s.checkLoginDoesNotScaleWithoutPressure)
 	sc.Step(`^CPU pressure is created on the login pods$`, s.createLoginCPUPressure)
 	sc.Step(`^the login workload scales to its autoscaling maximum$`, s.waitForLoginScaleUp)
 	sc.Step(`^CPU pressure is removed from the login pods$`, s.removeLoginCPUPressure)
 	sc.Step(`^the login workload does not scale down automatically$`, s.checkLoginDoesNotScaleDown)
-	sc.Step(`^the fixed login size is changed while autoscaling is enabled$`, s.changeFixedLoginSize)
+	sc.Step(`^the fixed login size is changed through Helm values$`, s.changeFixedLoginSize)
 	sc.Step(`^the autoscaled login pods are preserved without recreation$`, s.checkAutoscaledLoginPodsPreserved)
-	sc.Step(`^login autoscaling is disabled$`, s.disableLoginAutoscaling)
+	sc.Step(`^login autoscaling is disabled through Helm values$`, s.disableLoginAutoscaling)
 	sc.Step(`^the login workload scales down to the fixed size$`, s.waitForLoginScaleDown)
 }
 
@@ -68,19 +72,17 @@ func (s *LoginAutoscaling) CleanupAndReset(ctx context.Context) {
 	defer cancel()
 
 	if err := s.removeLoginCPUPressure(cleanupCtx); err != nil {
-		s.runtime.Logf("cleanup: remove login CPU pressure: %v", err)
+		s.runtime.Logf("Cleanup: remove login CPU pressure: %v", err)
 	}
 	if s.initialConfigCaptured {
 		if err := s.restoreInitialLoginConfig(cleanupCtx); err != nil {
-			s.runtime.Logf("cleanup: restore initial login configuration: %v", err)
-		} else if err := s.waitForInitialLoginConfig(cleanupCtx); err != nil {
-			s.runtime.Logf("cleanup: wait for initial login configuration: %v", err)
+			s.runtime.Logf("Cleanup: restore initial login configuration: %v", err)
 		}
 	}
 
 	s.initialConfigCaptured = false
 	s.initialSize = 0
-	s.initialAutoscaling = nil
+	s.initialHelmValues = nil
 	s.statefulSetName = ""
 	s.maxReplicas = 0
 	s.pressurePods = nil
@@ -88,67 +90,59 @@ func (s *LoginAutoscaling) CleanupAndReset(ctx context.Context) {
 }
 
 func (s *LoginAutoscaling) selectReadyLoginWorkload(ctx context.Context) error {
-	var cluster kubeobjects.SlurmCluster
-	if err := s.kubectl.GetJSON(ctx, &cluster,
-		"get", "slurmcluster", s.info.SlurmClusterName,
-		"-n", framework.SoperatorNamespace, "-o", "json",
-	); err != nil {
-		return fmt.Errorf("get SlurmCluster: %w", err)
-	}
-	s.initialSize = cluster.Spec.SlurmNodes.Login.Size
-	if s.initialSize < 1 {
-		s.runtime.Logf("acceptance: login nodes are disabled, skipping login autoscaling scenario")
-		return godog.ErrSkip
-	}
-	s.initialConfigCaptured = true
-	s.initialAutoscaling = append(json.RawMessage(nil), cluster.Spec.SlurmNodes.Login.Autoscaling...)
-	initialAutoscalingEnabled, err := loginFeatureEnabled(s.initialAutoscaling)
+	s.initialSize = loginAutoscalingInitialSize
+	s.maxReplicas = loginAutoscalingMaxReplicas
+
+	release, exists, err := s.loginHelmRelease(ctx, loginAutoscalingParentRelease)
 	if err != nil {
 		return err
 	}
-	if initialAutoscalingEnabled {
-		if err := s.patchLogin(ctx, map[string]any{
-			"autoscaling": map[string]any{"enabled": false},
-		}); err != nil {
-			return err
-		}
-		s.runtime.Logf("login autoscaling: disabled the initial HPA for the test baseline")
+	if !exists {
+		s.runtime.Logf("Login autoscaling: HelmRelease %s/%s is absent, skipping scenario",
+			clusterCreationHelmNamespace, loginAutoscalingParentRelease)
+		return godog.ErrSkip
 	}
 
-	if err := s.runtime.WaitFor(ctx, fmt.Sprintf("ready login StatefulSet with its default %d replicas", s.initialSize),
-		loginAutoscalingTimeout, framework.DefaultPollInterval,
-		func(waitCtx context.Context) (bool, error) {
-			statefulSet, err := s.loginStatefulSet(waitCtx)
-			if err != nil {
-				return false, err
-			}
-			pods, err := s.loginPods(waitCtx)
-			if err != nil {
-				return false, err
-			}
-			if statefulSet.Spec.Replicas == nil || *statefulSet.Spec.Replicas != s.initialSize ||
-				statefulSet.Status.ReadyReplicas != s.initialSize || int32(len(pods)) != s.initialSize {
-				return false, fmt.Errorf("StatefulSet spec=%v ready=%d, login pods=%d, expected default size %d",
-					replicaValue(statefulSet.Spec.Replicas), statefulSet.Status.ReadyReplicas, len(pods), s.initialSize)
-			}
-			for _, pod := range pods {
-				if pod.Status.Phase != corev1.PodRunning || !kubeobjects.PodReady(pod) {
-					return false, fmt.Errorf("login pod %s phase=%s ready=%t", pod.Name, pod.Status.Phase, kubeobjects.PodReady(pod))
-				}
-			}
-			s.statefulSetName = statefulSet.Metadata.Name
-			return true, nil
-		},
-	); err != nil {
+	var cluster kubeobjects.SlurmCluster
+	if err = s.kubectl.GetJSON(ctx, &cluster, "get", "slurmcluster", s.info.SlurmClusterName,
+		"-n", framework.SoperatorNamespace, "-o", "json"); err != nil {
+		return fmt.Errorf("read provisioned login autoscaling: %w", err)
+	}
+
+	if err = s.validateLoginAutoscalingConfig(cluster, s.initialSize, false); err != nil {
+		s.runtime.Logf("Login autoscaling: SlurmCluster %s/%s lacks the test settings, skipping scenario: %v",
+			framework.SoperatorNamespace, s.info.SlurmClusterName, err)
+
+		return godog.ErrSkip
+	}
+
+	if err := loginHelmReleaseReady(release); err != nil {
 		return err
 	}
-	if err := s.waitForLoginHPARemoval(ctx); err != nil {
+
+	s.initialHelmValues = release.Spec.Values
+
+	statefulSet, err := s.loginStatefulSet(ctx)
+	if err != nil {
 		return err
 	}
-	s.maxReplicas = s.initialSize + 1
-	s.runtime.Logf("login autoscaling: selected StatefulSet=%s min=%d max=%d",
-		s.statefulSetName, s.initialSize, s.maxReplicas)
-	return nil
+
+	s.statefulSetName = statefulSet.Metadata.Name
+
+	if err := s.waitForReadyLoginReplicas(ctx, s.initialSize); err != nil {
+		return err
+	}
+	return s.waitForLoginHPARemoval(ctx)
+}
+
+func (s *LoginAutoscaling) enableLoginAutoscaling(ctx context.Context) error {
+	// Capture cleanup responsibility before a patch can apply and then report an error.
+	s.initialConfigCaptured = true
+	if err := s.updateLoginHelmValues(ctx, s.initialSize, true, false); err != nil {
+		return err
+	}
+
+	return s.waitForLoginHPA(ctx)
 }
 
 func (s *LoginAutoscaling) checkLoginDoesNotScaleWithoutPressure(ctx context.Context) error {
@@ -162,25 +156,8 @@ func (s *LoginAutoscaling) checkLoginDoesNotScaleWithoutPressure(ctx context.Con
 	return s.observePodSnapshot(ctx, snapshotPods(pods), loginAutoscalingObservationPeriod)
 }
 
-func (s *LoginAutoscaling) enableLoginAutoscaling(ctx context.Context) error {
-	if s.statefulSetName == "" {
-		return fmt.Errorf("login workload is not selected")
-	}
-	// This intentionally differs from both the live and maximum replica counts. Autoscaling must ignore it until disabled.
-	testFixedSize := s.maxReplicas + 1
-	if err := s.patchLogin(ctx, map[string]any{
-		"size": testFixedSize,
-		"autoscaling": map[string]any{
-			"enabled":                        true,
-			"minReplicas":                    s.initialSize,
-			"maxReplicas":                    s.maxReplicas,
-			"targetCPUUtilizationPercentage": loginAutoscalingTargetCPU,
-		},
-	}); err != nil {
-		return err
-	}
-
-	return s.runtime.WaitFor(ctx, "login HPA with configured replica bounds",
+func (s *LoginAutoscaling) waitForLoginHPA(ctx context.Context) error {
+	return s.runtime.WaitFor(ctx, "login HPA with configured bounds and SSHD CPU target",
 		loginAutoscalingTimeout, framework.DefaultPollInterval,
 		func(waitCtx context.Context) (bool, error) {
 			hpa, exists, err := s.loginHPA(waitCtx, s.statefulSetName)
@@ -190,12 +167,20 @@ func (s *LoginAutoscaling) enableLoginAutoscaling(ctx context.Context) error {
 			if !exists {
 				return false, fmt.Errorf("login HPA %s does not exist", s.statefulSetName)
 			}
-			if hpa.Spec.MinReplicas == nil || *hpa.Spec.MinReplicas != s.initialSize ||
-				hpa.Spec.MaxReplicas != s.maxReplicas {
+			if hpa.Spec.MinReplicas == nil || *hpa.Spec.MinReplicas != s.initialSize || hpa.Spec.MaxReplicas != s.maxReplicas {
 				return false, fmt.Errorf("login HPA bounds min=%v max=%d, expected min=%d max=%d",
 					replicaValue(hpa.Spec.MinReplicas), hpa.Spec.MaxReplicas, s.initialSize, s.maxReplicas)
 			}
-			return true, nil
+			if slices.ContainsFunc(hpa.Spec.Metrics, func(metric autoscalingv2.MetricSpec) bool {
+				cpu := metric.ContainerResource
+				return metric.Type == autoscalingv2.ContainerResourceMetricSourceType && cpu != nil &&
+					cpu.Container == loginSSHDContainer && cpu.Name == corev1.ResourceCPU &&
+					cpu.Target.Type == autoscalingv2.UtilizationMetricType && cpu.Target.AverageUtilization != nil &&
+					*cpu.Target.AverageUtilization == loginAutoscalingTargetCPU
+			}) {
+				return true, nil
+			}
+			return false, fmt.Errorf("login HPA has no SSHD CPU utilization target of %d", loginAutoscalingTargetCPU)
 		},
 	)
 }
@@ -227,7 +212,7 @@ func (s *LoginAutoscaling) createLoginCPUPressure(ctx context.Context) error {
 		); err != nil {
 			return fmt.Errorf("create CPU pressure in login pod %s: %w", pod.Name, err)
 		}
-		s.runtime.Logf("login autoscaling: started %d CPU pressure processes in pod %s", processes, pod.Name)
+		s.runtime.Logf("Login autoscaling: started %d CPU pressure processes in pod %s", processes, pod.Name)
 	}
 	return nil
 }
@@ -322,7 +307,7 @@ func (s *LoginAutoscaling) checkLoginDoesNotScaleDown(ctx context.Context) error
 }
 
 func (s *LoginAutoscaling) changeFixedLoginSize(ctx context.Context) error {
-	return s.patchLogin(ctx, map[string]any{"size": s.initialSize})
+	return s.updateLoginHelmValues(ctx, 1, true, false)
 }
 
 func (s *LoginAutoscaling) checkAutoscaledLoginPodsPreserved(ctx context.Context) error {
@@ -330,16 +315,14 @@ func (s *LoginAutoscaling) checkAutoscaledLoginPodsPreserved(ctx context.Context
 }
 
 func (s *LoginAutoscaling) disableLoginAutoscaling(ctx context.Context) error {
-	return s.patchLogin(ctx, map[string]any{
-		"autoscaling": map[string]any{"enabled": false},
-	})
+	return s.updateLoginHelmValues(ctx, 1, false, false)
 }
 
 func (s *LoginAutoscaling) waitForLoginScaleDown(ctx context.Context) error {
 	if err := s.waitForLoginHPARemoval(ctx); err != nil {
 		return err
 	}
-	return s.waitForReadyLoginReplicas(ctx, s.initialSize)
+	return s.waitForReadyLoginReplicas(ctx, 1)
 }
 
 func (s *LoginAutoscaling) waitForLoginHPARemoval(ctx context.Context) error {
@@ -411,33 +394,14 @@ func (s *LoginAutoscaling) observePodSnapshot(ctx context.Context, expected map[
 }
 
 func (s *LoginAutoscaling) restoreInitialLoginConfig(ctx context.Context) error {
-	if err := s.patchLogin(ctx, map[string]any{
-		"size":        s.initialSize,
-		"autoscaling": nil,
-	}); err != nil {
+	if err := s.updateLoginHelmValues(ctx, s.initialSize, false, true); err != nil {
 		return err
 	}
-	if len(s.initialAutoscaling) == 0 || string(s.initialAutoscaling) == "null" {
-		return nil
-	}
-	var autoscaling any
-	if err := json.Unmarshal(s.initialAutoscaling, &autoscaling); err != nil {
-		return fmt.Errorf("decode initial login autoscaling configuration: %w", err)
-	}
-	return s.patchLogin(ctx, map[string]any{"autoscaling": autoscaling})
-}
 
-func (s *LoginAutoscaling) waitForInitialLoginConfig(ctx context.Context) error {
-	enabled, err := loginFeatureEnabled(s.initialAutoscaling)
-	if err != nil {
+	if err := s.waitForLoginHPARemoval(ctx); err != nil {
 		return err
 	}
-	if err := s.waitLoginHPA(ctx, s.statefulSetName, enabled, loginAutoscalingCleanupTimeout); err != nil {
-		return err
-	}
-	if enabled {
-		return nil
-	}
+
 	return s.waitForReadyLoginReplicas(ctx, s.initialSize)
 }
 

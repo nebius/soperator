@@ -5,9 +5,18 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	ctyjson "github.com/zclconf/go-cty/cty/json"
+)
+
+// Keep these provisioning expectations in sync with
+// e2e/acceptance/internal/sharedsteps/login_autoscaling.go in the standalone module.
+const (
+	loginAutoscalingInitialSize = 2
+	loginAutoscalingMaxReplicas = 3
+	loginAutoscalingTargetCPU   = 10
 )
 
 func readTFVars(filename string) (map[string]interface{}, error) {
@@ -54,7 +63,12 @@ func readTFVars(filename string) (map[string]interface{}, error) {
 	return varsMap, nil
 }
 
-func overrideTestValues(tfVars map[string]interface{}, cfg Config) map[string]interface{} {
+func overrideTestValues(tfVars map[string]interface{}, cfg Config) (map[string]interface{}, error) {
+	version, err := semver.NewVersion(cfg.SoperatorVersion)
+	if err != nil {
+		return nil, fmt.Errorf("parse SOPERATOR_VERSION %q: %w", cfg.SoperatorVersion, err)
+	}
+
 	tfVars["active_checks_scope"] = "testing"
 	tfVars["tailscale_enabled"] = true
 	tfVars["slurm_sssd_enabled"] = true
@@ -206,10 +220,26 @@ func overrideTestValues(tfVars map[string]interface{}, cfg Config) map[string]in
 	}
 	tfVars["slurm_nodesets_partitions"] = partitions
 
+	if version.Major() >= 5 {
+		login, _ := tfVars["slurm_nodeset_login"].(map[string]any)
+		if login == nil {
+			login = make(map[string]any)
+		}
+		login["size"] = loginAutoscalingInitialSize
+		// The scenario enables this low target through Helm, then restores the disabled baseline.
+		login["autoscaling"] = map[string]any{
+			"enabled":                           false,
+			"min_size":                          loginAutoscalingInitialSize,
+			"max_size":                          loginAutoscalingMaxReplicas,
+			"target_cpu_utilization_percentage": loginAutoscalingTargetCPU,
+		}
+		tfVars["slurm_nodeset_login"] = login
+	}
+
 	tfVars["slurm_login_ssh_root_public_keys"] = []string{cfg.SSHPublicKey}
 	tfVars["cleanup_bucket_on_destroy"] = true
 
-	return tfVars
+	return tfVars, nil
 }
 
 func gpuClusterValue(infinibandFabric string) interface{} {

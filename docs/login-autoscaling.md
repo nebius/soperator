@@ -32,10 +32,27 @@ Apply these settings through the configuration source that manages your cluster
 (for example, Helm values managed by Terraform or GitOps), so they are not overwritten
 by the next deployment.
 
+> [!WARNING]
+> The chart now renders `autoscaling.enabled: false` by default. If you previously
+> enabled login autoscaling by patching the `SlurmCluster` directly, move your
+> autoscaling settings into Helm values before upgrading to the chart with these
+> defaults. Otherwise, the upgrade disables autoscaling: Soperator removes the HPA
+> and returns the login workload to its configured `size`. If this reduces the pod
+> count, sessions and processes on the removed pods are interrupted.
+>
+> For Helm-managed clusters, set `slurmNodes.login.autoscaling` in the `slurm-cluster`
+> chart values. For Flux deployments using `soperator-fluxcd`, set it through the
+> parent HelmRelease's
+> `spec.values.slurmCluster.overrideValues.slurmNodes.login.autoscaling` in the
+> configuration source that manages that HelmRelease. Preserve the existing bounds
+> and CPU target as well as `enabled: true`.
+
 ### Helm
 
 Merge this fragment into your existing `slurm-cluster` chart values, retaining the
-rest of your cluster configuration:
+rest of your cluster configuration.
+The chart defaults to disabled, a minimum of 1 pod, a maximum of 10 pods,
+and a CPU utilization target of 70%:
 
 ```yaml
 slurmNodes:
@@ -75,7 +92,7 @@ in control.
 ### Terraform
 
 For deployments using `nebius-solutions-library`, configure login autoscaling in
-[`soperator/installations/example/terraform.tfvars`](https://github.com/nebius/nebius-solutions-library/blob/e4e0b7e1dcdf2d00a1c44f027c20fd8edec4e43a/soperator/installations/example/terraform.tfvars).
+[`soperator/installations/example/terraform.tfvars`](https://github.com/nebius/nebius-solutions-library/blob/main/soperator/installations/example/terraform.tfvars).
 Use a repository revision that includes support for `slurm_nodeset_login.autoscaling`.
 Add this block inside the existing `slurm_nodeset_login` object, preserving its
 `size`, `resource`, and `boot_disk` settings:
@@ -88,6 +105,10 @@ autoscaling = {
   target_cpu_utilization_percentage = 70
 }
 ```
+
+Omitting `autoscaling` or its `enabled` field leaves autoscaling disabled.
+Within the block, `min_size`, `max_size`, and `target_cpu_utilization_percentage`
+default to 1, 10, and 70 respectively.
 
 These settings configure login-pod autoscaling and map to the HPA bounds and CPU
 target shown above. They do not configure Kubernetes node-group scaling limits.
