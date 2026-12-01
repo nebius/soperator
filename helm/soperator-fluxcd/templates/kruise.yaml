@@ -32,19 +32,9 @@ spec:
   timeout: {{ .Values.soperator.kruise.timeout }}
   releaseName: {{ .Values.soperator.kruise.releaseName }}
   {{- include "soperator-fluxcd.targetNamespace" .Values.slurmCluster.namespace | nindent 2 }}
-  {{- $values := .Values.soperator.kruise.values }}
-  {{- if hasKey .Values.soperator.kruise "overrideValues" }}
-    {{- $legacyValues := .Values.soperator.kruise.overrideValues }}
-    {{- if eq $legacyValues nil }}
-      {{- $values = $legacyValues }}
-    {{- else }}
-      {{- $values = deepCopy ($values | default dict) }}
-      {{- include "soperator-fluxcd.mergeKruiseOverrides" (dict "values" $values "overrides" $legacyValues) }}
-    {{- end }}
-  {{- end }}
   valuesFrom:
     {{- include "soperator-fluxcd.valuesFrom" (dict "name" $valuesName "references" .Values.soperator.kruise.valuesFrom) | nindent 4 }}
 ---
-{{- $valuesYaml := toYaml ($values | default dict) }}
+{{- $valuesYaml := toYaml (.Values.soperator.kruise.values | default dict) }}
 {{ include "soperator-fluxcd.valuesConfigMap" (dict "name" $valuesName "root" $ "yaml" $valuesYaml) }}
 {{- end }}

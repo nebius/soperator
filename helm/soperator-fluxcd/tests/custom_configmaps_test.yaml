@@ -137,23 +137,19 @@ tests:
             optional: true
             valuesKey: values.yaml
 
-  - it: should keep using legacy overrideValues when values are absent
+  - it: should ignore legacy overrideValues
     set:
       customConfigmaps:
         enabled: true
         overrideValues:
-          namespace: override-namespace
           configMaps:
             motd:
               enabled: false
     documentSelector: *baseConfigMap
     asserts:
       - equal:
-          path: data["values.yaml"].namespace
-          value: override-namespace
-      - equal:
-          path: data["values.yaml"].configMaps.motd.enabled
-          value: false
+          path: data["values.yaml"]
+          value: {}
 
   - it: should have correct install and upgrade settings
     set:

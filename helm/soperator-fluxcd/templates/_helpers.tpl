@@ -75,50 +75,6 @@ metadata:
 {{- end -}}
 
 {{/*
-Apply the platform defaults before the child chart values. Existing legacy maps
-replace the whole base configuration.
-*/}}
-{{- define "soperator-fluxcd.platformValues" -}}
-{{- with .component.overrideValues -}}
-  {{- toYaml . -}}
-{{- else -}}
-  {{- $defaults := deepCopy (.component.defaultValues | default dict) -}}
-  {{- if .prometheusEnabled -}}
-    {{- $defaults = mustMergeOverwrite $defaults (.component.prometheusValues | default dict) -}}
-  {{- end -}}
-  {{- $resolved := tpl (toYaml $defaults) .root | fromYaml -}}
-  {{- mustMergeOverwrite $resolved (.component.values | default dict) | toYaml -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-Merge into a copy of the Kruise values using Helm's null handling for old overrides.
-*/}}
-{{- define "soperator-fluxcd.mergeKruiseOverrides" -}}
-{{- range $key, $override := .overrides -}}
-  {{- $value := get $.values $key -}}
-  {{- if and (eq $override nil) (hasKey $.values $key) -}}
-    {{- $_ := unset $.values $key -}}
-  {{- else if and (kindIs "map" $value) (kindIs "map" $override) -}}
-    {{- include "soperator-fluxcd.mergeKruiseOverrides" (dict "values" $value "overrides" $override) -}}
-  {{- else -}}
-    {{- $_ := set $.values $key $override -}}
-  {{- end -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-Keep existing overrides effective until their callers can switch to values.
-*/}}
-{{- define "soperator-fluxcd.valuesWithLegacyOverride" -}}
-{{- if ne .values nil -}}
-  {{- toYaml .values -}}
-{{- else if .overrideValues -}}
-  {{- toYaml .overrideValues -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
 Create chart name and version as used by the chart label.
 */}}
 {{- define "soperator-fluxcd.chart" -}}

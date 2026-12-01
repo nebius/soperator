@@ -23,18 +23,16 @@ tests:
           path: spec.targetNamespace
           value: workload
 
-  - it: should use the cert-manager namespace for its leader election defaults
+  - it: should keep the cert-manager leader election namespace in sync with its release namespace
     template: templates/cert-manager.yaml
-    set:
-      certManager.namespace: certificates
     asserts:
       - equal:
           path: spec.targetNamespace
-          value: certificates
+          value: cert-manager-system
         documentSelector: *helmRelease
       - equal:
           path: data["values.yaml"].global.leaderElection.namespace
-          value: certificates
+          value: cert-manager-system
         documentSelector: &baseConfigMap {path: kind, value: ConfigMap, matchMany: true}
 
   - it: should pass explicit metrics endpoints and Grafana discovery namespaces

@@ -67,13 +67,12 @@ When upgrading from inline values, check for overlapping keys in existing extern
 | `otelcol-nccl-profiles-cm` | `observability.ncclProfiles.configMap` |
 | `otelcol-nccl-profiles` | `observability.ncclProfiles.collector` |
 
-During migration, `customConfigmaps` and `soperator.monitoringDashboards` read `overrideValues` when `values` is absent or `null`.
-Move existing overrides to `values`. An explicit `values: {}` takes precedence over the legacy override.
+The chart writes each component's `values` to its generated ConfigMap as is. Helm merges a profile's `values` with the chart defaults, so a partial override keeps the other defaults, and `null` removes a default key.
 
-`certManager`, `mariadbOperator`, and `backup` apply their `defaultValues` before the component's native `values`.
-Cert-manager and k8up also apply `prometheusValues` when `observability.prometheusOperator.enabled` is true.
-Existing nonempty `overrideValues` for these three components still replace the full map written to their generated ConfigMaps.
-Kruise merges legacy overrides with its moved defaults so partial resource overrides retain the image and CRD settings.
+No component reads `overrideValues`, and the chart ignores it without an error. Before upgrading, move `overrideValues` to `values` under `certManager`, `mariadbOperator`, `backup`, `customConfigmaps`, `soperator.monitoringDashboards`, and `soperator.kruise`.
+A nonempty legacy `overrideValues` of `certManager`, `mariadbOperator`, or `backup` replaced the whole generated map. After the move to `values`, the omitted keys get the chart defaults. Set a key to `null` to omit its default.
+The former `defaultValues` and `prometheusValues` of these three components are now part of their `values`. When changing `certManager.namespace`, set `certManager.values.global.leaderElection.namespace` to the same namespace.
+The former `backup.prometheusValues.k8up.metrics` settings are removed because the k8up chart reads metrics settings from the top-level `metrics` key and ignored them. The k8up cleanup image under `backup.values.cleanup` no longer depends on `observability.prometheusOperator.enabled`.
 Tailscale passes its Raw-chart resources through `tailscale.values.resources` and resolves the namespace references in that map.
 The `ns` and `tsa-token-writer` ConfigMaps hold generated Bedag Raw resources. The former derives its Namespace list from the component namespaces. The latter derives the writer's Deployment and namespace-scoped RBAC from `observability.tsaToken`. Its dependency list is configured through `observability.tsaToken.writer.dependsOn`.
 

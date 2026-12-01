@@ -62,21 +62,14 @@ certManager:
     - name: '{{ include "soperator-fluxcd.fullname" . }}-ns'
     - name: >-
         {{ if and .Values.observability.enabled .Values.observability.prometheusOperator.enabled }} {{ include "soperator-fluxcd.fullname" . }}-prometheus-operator-crds {{ end }}
-  defaultValues:
+  values:
     enableCertificateOwnerRef: true
-    startupapicheck:
-      enabled: true
     crds:
       enabled: true
     global:
       leaderElection:
-        namespace: '{{ .Values.certManager.namespace | default .Release.Namespace }}'
-  prometheusValues:
-    prometheus:
-      enabled: true
-      servicemonitor:
-        enabled: false
-  values:
+        # Keep in sync with certManager.namespace.
+        namespace: cert-manager-system
     # kubernetes.io/os is the chart's own default and has to be repeated here: setting
     # nodeSelector replaces it wholesale.
     nodeSelector:
@@ -130,6 +123,7 @@ certManager:
         requests:
           cpu: 100m
     startupapicheck:
+      enabled: true
       # A one-shot Job, so it gets the pin but no anti-affinity term.
       nodeSelector:
         kubernetes.io/os: linux
@@ -169,7 +163,7 @@ backup:
     - name: '{{ if .Values.certManager.enabled }}{{ include "soperator-fluxcd.fullname" . }}-cert-manager{{ end }}'
     - name: >-
         {{ if and .Values.observability.enabled .Values.observability.prometheusOperator.enabled }} {{ include "soperator-fluxcd.fullname" . }}-prometheus-operator-crds {{ end }}
-  defaultValues:
+  values:
     image:
       registry: cr.nebius.cloud
       repository: soperator/k8up
@@ -179,24 +173,11 @@ backup:
         repository: cr.nebius.cloud/soperator/k8up
         tag: v2.13.1-ca-fix
       skipWithoutAnnotation: true
-  prometheusValues:
-    k8up:
-      metrics:
-        grafanaDashboard:
-          additionalLabels:
-            grafana_dashboard: "1"
-          enabled: true
-          namespace: '{{ .Values.observability.vmStack.namespace | default .Release.Namespace }}'
-        prometheusRule:
-          enabled: false
-        serviceMonitor:
-          enabled: true
     cleanup:
       pullPolicy: IfNotPresent
       registry: cr.nebius.cloud/soperator-proxy-docker-io
       repository: alpine/k8s
       tag: 1.36.4
-  values:
     nodeSelector:
       slurm.nebius.ai/nodeset: system
     affinity:
@@ -265,12 +246,6 @@ mariadbOperator:
     - name: '{{ include "soperator-fluxcd.fullname" . }}-ns'
     - name: '{{ include "soperator-fluxcd.fullname" . }}-mariadb-operator-crds'
     - name: '{{ if .Values.certManager.enabled }}{{ include "soperator-fluxcd.fullname" . }}-cert-manager{{ end }}'
-  defaultValues:
-    webhook:
-      cert:
-        certManager:
-          enabled: true
-      enabled: true
   values:
     nodeSelector:
       slurm.nebius.ai/nodeset: system
@@ -287,6 +262,10 @@ mariadbOperator:
       requests:
         cpu: 100m
     webhook:
+      enabled: true
+      cert:
+        certManager:
+          enabled: true
       nodeSelector:
         slurm.nebius.ai/nodeset: system
       affinity:

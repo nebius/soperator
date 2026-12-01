@@ -14,8 +14,6 @@ set:
 tests:
   - it: should put operator CRDs and cert-manager before the MariaDB webhook
     template: templates/mariadb-operator.yaml
-    set:
-      mariadbOperator.values: null
     asserts:
       - equal:
           path: spec.dependsOn
@@ -41,19 +39,18 @@ tests:
           value: true
         documentSelector: *baseConfigMap
 
-  - it: should allow native cert-manager values to override the platform defaults
+  - it: should allow native cert-manager values to override the chart defaults
     template: templates/cert-manager.yaml
     set:
       certManager.values.startupapicheck.enabled: false
-      certManager.values.prometheus.enabled: false
     asserts:
       - equal:
           path: data["values.yaml"].startupapicheck.enabled
           value: false
         documentSelector: *baseConfigMap
       - equal:
-          path: data["values.yaml"].prometheus.enabled
-          value: false
+          path: data["values.yaml"].startupapicheck.nodeSelector["slurm.nebius.ai/nodeset"]
+          value: system
         documentSelector: *baseConfigMap
       - equal:
           path: data["values.yaml"].crds.enabled
@@ -66,22 +63,30 @@ tests:
             - name: platform-prometheus-operator-crds
         documentSelector: *helmRelease
 
+  - it: should drop a cert-manager default cleared with null
+    template: templates/cert-manager.yaml
+    set:
+      certManager.values.crds: null
+    documentSelector: *baseConfigMap
+    asserts:
+      - notExists:
+          path: data["values.yaml"].crds
+      - equal:
+          path: data["values.yaml"].enableCertificateOwnerRef
+          value: true
+
   - it: should skip the CRD dependency when observability is disabled
     template: templates/cert-manager.yaml
     set:
       observability.enabled: false
+    documentSelector: *helmRelease
     asserts:
       - equal:
           path: spec.dependsOn
           value:
             - name: platform-ns
-        documentSelector: *helmRelease
-      - equal:
-          path: data["values.yaml"].prometheus.enabled
-          value: true
-        documentSelector: *baseConfigMap
 
-  - it: should omit k8up metrics and cleanup defaults when Prometheus is disabled
+  - it: should keep the k8up cleanup image when Prometheus is disabled
     template: templates/backup.yaml
     set:
       observability.prometheusOperator.enabled: false
@@ -92,19 +97,19 @@ tests:
             - name: platform-ns
             - name: platform-cert-manager
         documentSelector: *helmRelease
-      - notExists:
-          path: data["values.yaml"].k8up.metrics
-        documentSelector: *baseConfigMap
-      - notExists:
+      - equal:
           path: data["values.yaml"].cleanup
+          value:
+            pullPolicy: IfNotPresent
+            registry: cr.nebius.cloud/soperator-proxy-docker-io
+            repository: alpine/k8s
+            tag: 1.36.4
         documentSelector: *baseConfigMap
 
-  - it: should apply k8up overrides without losing image and metrics defaults
+  - it: should apply k8up overrides without losing image defaults
     template: templates/backup.yaml
     set:
       backup.values.k8up.skipWithoutAnnotation: false
-      backup.values.k8up.metrics.serviceMonitor.enabled: false
-      observability.vmStack.namespace: metrics
     documentSelector: *baseConfigMap
     asserts:
       - equal:
@@ -114,11 +119,8 @@ tests:
           path: data["values.yaml"].k8up.backupImage.tag
           value: v2.13.1-ca-fix
       - equal:
-          path: data["values.yaml"].k8up.metrics.serviceMonitor.enabled
-          value: false
-      - equal:
-          path: data["values.yaml"].k8up.metrics.grafanaDashboard.namespace
-          value: metrics
+          path: data["values.yaml"].image.tag
+          value: v2.14.0-ca-fix
 
   - it: should skip optional cert-manager dependencies when it is disabled
     templates:
@@ -133,10 +135,10 @@ tests:
           content:
             name: platform-cert-manager
 
-  - it: should merge the Pro Kruise resource override with saved chart defaults
+  - it: should merge a partial Kruise resource override with the chart defaults
     template: templates/kruise.yaml
     set:
-      soperator.kruise.overrideValues.manager.resources.requests.cpu: 2000m
+      soperator.kruise.values.manager.resources.requests.cpu: 2000m
     documentSelector: *baseConfigMap
     asserts:
       - equal:
@@ -162,10 +164,10 @@ tests:
           path: data["values.yaml"].helmHooks.image.tag
           value: v0.1.0-ca-fix
 
-  - it: should remove Kruise defaults cleared by a legacy null override
+  - it: should drop a Kruise default cleared with null
     template: templates/kruise.yaml
     set:
-      soperator.kruise.overrideValues.manager.nodeSelector: null
+      soperator.kruise.values.manager.nodeSelector: null
     documentSelector: *baseConfigMap
     asserts:
       - equal:
@@ -182,6 +184,24 @@ tests:
               requests:
                 cpu: 1000m
                 memory: 2Gi
+
+  - it: should ignore legacy overrideValues of platform components
+    templates:
+      - templates/cert-manager.yaml
+      - templates/mariadb-operator.yaml
+      - templates/backup.yaml
+      - templates/kruise.yaml
+    set:
+      certManager.overrideValues.legacy: true
+      mariadbOperator.overrideValues.legacy: true
+      backup.overrideValues.legacy: true
+      soperator.kruise.overrideValues.legacy: true
+    documentSelector: *baseConfigMap
+    asserts:
+      - notExists:
+          path: data["values.yaml"].legacy
+      - isNotNullOrEmpty:
+          path: data["values.yaml"]
 
   - it: should accept an explicit empty Tailscale resources list
     template: templates/tailscale.yaml
