@@ -106,16 +106,10 @@ type SlurmClusterSpec struct {
 	// All options are provided as a raw string.
 	// Soperator does not guarantee the validity of the raw configuration.
 	// Raw config is appended to the generated cgroup.conf content.
+	// CgroupPlugin is managed by Soperator, which always uses cgroup/v2, so a CgroupPlugin line here is ignored.
 	//
 	// +kubebuilder:validation:Optional
 	CustomCgroupConfig *string `json:"customCgroupConfig,omitempty"`
-
-	// CgroupVersion defines the version of the cgroup used by Slurm workers.
-	//
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:default="v2"
-	// +kubebuilder:validation:Enum="v1";"v2"
-	CgroupVersion string `json:"cgroupVersion,omitempty"`
 
 	// PAMSlurmAdopt controls whether SSH sessions on worker nodes must belong to a running Slurm job.
 	// Eligible sessions are adopted into the job's external step and inherit its cgroup constraints.
@@ -1092,6 +1086,15 @@ type SlurmNodeController struct {
 	// +kubebuilder:validation:Optional
 	HostUsers *bool `json:"hostUsers,omitempty"`
 
+	// TerminationGracePeriodSeconds is the time allowed for the controller pod to shut down,
+	// including saving slurmctld state, before Kubernetes forcibly terminates it.
+	// Zero requests immediate termination.
+	//
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:default=120
+	TerminationGracePeriodSeconds *int64 `json:"terminationGracePeriodSeconds,omitempty"`
+
 	// Slurmctld represents the Slurm control daemon configuration
 	//
 	// +kubebuilder:validation:Required
@@ -1215,6 +1218,22 @@ type SlurmNodeLogin struct {
 	// +kubebuilder:validation:Optional
 	UserIsolation *LoginUserIsolation `json:"userIsolation,omitempty"`
 
+	// UpdateStrategy selects delayed operator-managed replacement (delayedRollout) or immediate
+	// StatefulSet rolling replacement (rollingUpdate). Omitted values default to delayedRollout.
+	//
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Enum=delayedRollout;rollingUpdate
+	// +kubebuilder:default="delayedRollout"
+	UpdateStrategy consts.UpdateStrategy `json:"updateStrategy,omitempty"`
+
+	// UpdatePolicy controls delayed replacement of outdated login pods when UpdateStrategy is delayedRollout.
+	// Omitted settings use the default notice without a maintenance schedule.
+	// Policy edits recalculate existing deadlines from each pod's original announcement time.
+	// A recalculated deadline may move earlier or later; the announcement time is preserved.
+	//
+	// +kubebuilder:validation:Optional
+	UpdatePolicy *LoginUpdatePolicy `json:"updatePolicy,omitempty"`
+
 	// Autoscaling defines CPU-based horizontal scaling for login pods
 	//
 	// +kubebuilder:validation:Optional
@@ -1225,6 +1244,28 @@ type SlurmNodeLogin struct {
 	//
 	// +kubebuilder:validation:Optional
 	Docker *LoginDocker `json:"docker,omitempty"`
+}
+
+// LoginUpdatePolicy defines when outdated login pods are replaced with the delayedRollout strategy.
+// Authorized early restart requests bypass the notice period and maintenance schedule.
+type LoginUpdatePolicy struct {
+	// MinNotice is the minimum delay before an automatic replacement, expressed as a Go duration.
+	// An explicit zero disables the delay; omitted values default to 720h (30 days).
+	//
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:default="720h"
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('0s')",message="minNotice must not be negative"
+	MinNotice *metav1.Duration `json:"minNotice,omitempty"`
+
+	// Schedule optionally aligns replacement with the first maintenance time at or after the notice period.
+	// When omitted, the deadline is exactly MinNotice after announcement.
+	// A configured value must be a nonempty standard five-field cron expression.
+	// Cron defaults to UTC and accepts a CRON_TZ or TZ timezone prefix.
+	// Aliases and interval descriptors are not supported.
+	//
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MinLength=1
+	Schedule *string `json:"schedule,omitempty"`
 }
 
 // LoginAutoscaling defines CPU-based horizontal scaling for login pods.
