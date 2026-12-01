@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/cucumber/godog"
@@ -463,32 +464,34 @@ func (*memoryCleanupRuntime) WaitFor(ctx context.Context, _ string, _, _ time.Du
 }
 
 func TestMemoryCleanupSurvivesCancellationAndReportsFailure(t *testing.T) {
-	for _, failure := range []error{nil, assert.AnError} {
-		runtime := &memoryCleanupRuntime{err: failure}
-		s := NewMemoryIsolation(nil, runtime, framework.NewSlurmClient(runtime), nil, nil)
-		s.worker = framework.WorkerInfo{Name: "worker-0"}
-		s.workdir = "/artifacts/memory"
-		s.execution = "Docker"
-		s.containerLabel = "owned-label"
-		s.jobs = []memoryJob{{SbatchJob: framework.SbatchJob{ID: "42"}}, {SbatchJob: framework.SbatchJob{ID: "43"}}}
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		err := cleanupStepFamily(ctx, s)
-		if failure == nil {
-			require.NoError(t, err)
-		} else {
-			require.ErrorContains(t, err, failure.Error())
+	synctest.Test(t, func(t *testing.T) {
+		for _, failure := range []error{nil, assert.AnError} {
+			runtime := &memoryCleanupRuntime{err: failure}
+			s := NewMemoryIsolation(nil, runtime, framework.NewSlurmClient(runtime), nil, nil)
+			s.worker = framework.WorkerInfo{Name: "worker-0"}
+			s.workdir = "/artifacts/memory"
+			s.execution = "Docker"
+			s.containerLabel = "owned-label"
+			s.jobs = []memoryJob{{SbatchJob: framework.SbatchJob{ID: "42"}}, {SbatchJob: framework.SbatchJob{ID: "43"}}}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			err := cleanupStepFamily(ctx, s)
+			if failure == nil {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, failure.Error())
+			}
+			commands := strings.Join(runtime.commands, "\n")
+			assert.Contains(t, commands, "scancel '42'")
+			assert.Contains(t, commands, "scancel '43'")
+			assert.Contains(t, commands, "observer.stop")
+			assert.Contains(t, commands, "label=soperator.e2e.memory=owned-label")
+			assert.Contains(t, commands, "docker rm -f 'owned-container'")
+			assert.Empty(t, s.jobs)
+			assert.Empty(t, s.workdir)
+			count := len(runtime.commands)
+			require.NoError(t, cleanupStepFamily(t.Context(), s))
+			assert.Len(t, runtime.commands, count, "cleanup must be idempotent")
 		}
-		commands := strings.Join(runtime.commands, "\n")
-		assert.Contains(t, commands, "scancel '42'")
-		assert.Contains(t, commands, "scancel '43'")
-		assert.Contains(t, commands, "observer.stop")
-		assert.Contains(t, commands, "label=soperator.e2e.memory=owned-label")
-		assert.Contains(t, commands, "docker rm -f 'owned-container'")
-		assert.Empty(t, s.jobs)
-		assert.Empty(t, s.workdir)
-		count := len(runtime.commands)
-		require.NoError(t, cleanupStepFamily(t.Context(), s))
-		assert.Len(t, runtime.commands, count, "cleanup must be idempotent")
-	}
+	})
 }
