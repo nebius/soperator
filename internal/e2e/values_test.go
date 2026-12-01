@@ -29,9 +29,10 @@ func TestOverrideTestValuesNFS(t *testing.T) {
 					"node_group": map[string]interface{}{"resource": map[string]interface{}{"platform": "cpu-d3"}},
 				},
 			}
-			result := overrideTestValues(map[string]interface{}{"nfs_in_k8s": nfs}, Config{
+			result, err := overrideTestValues(map[string]interface{}{"nfs_in_k8s": nfs}, Config{
 				SoperatorVersion: "4.1.12-r2012dad5", SoperatorUnstable: tc.unstable, NFSVersion: tc.version,
 			})
+			require.NoError(t, err)
 			assert.Equal(t, map[string]interface{}{
 				"enabled": tc.enabled,
 				"spec": map[string]interface{}{
@@ -55,17 +56,20 @@ func TestOverrideTestValuesKeepsReleaseDefaultNFS(t *testing.T) {
 	}
 	for _, unstable := range []bool{false, true} {
 		nfs := map[string]interface{}{"enabled": true, "spec": newSpec()}
-		result := overrideTestValues(map[string]interface{}{"nfs_in_k8s": nfs}, Config{
+		result, err := overrideTestValues(map[string]interface{}{"nfs_in_k8s": nfs}, Config{
 			SoperatorVersion: "5.0.0", SoperatorUnstable: unstable, NFSVersion: "1.2.3",
 		})
+		require.NoError(t, err)
 		assert.Equal(t, map[string]interface{}{"enabled": true, "spec": newSpec()}, result["nfs_in_k8s"])
 	}
 }
 
 func TestOverrideTestValuesWithoutNFS(t *testing.T) {
-	result := overrideTestValues(map[string]interface{}{}, Config{NFSVersion: "1.2.2"})
+	result, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", NFSVersion: "1.2.2"})
+	require.NoError(t, err)
 	assert.NotContains(t, result, "nfs_in_k8s")
-	result = overrideTestValues(map[string]interface{}{"nfs_in_k8s": nil}, Config{NFSVersion: "1.2.2"})
+	result, err = overrideTestValues(map[string]interface{}{"nfs_in_k8s": nil}, Config{SoperatorVersion: "5.0.0", NFSVersion: "1.2.2"})
+	require.NoError(t, err)
 	assert.Nil(t, result["nfs_in_k8s"])
 	for _, nfs := range []map[string]interface{}{
 		{"enabled": false},
@@ -75,13 +79,15 @@ func TestOverrideTestValuesWithoutNFS(t *testing.T) {
 		for key, value := range nfs {
 			expected[key] = value
 		}
-		result = overrideTestValues(map[string]interface{}{"nfs_in_k8s": nfs}, Config{NFSVersion: "1.2.2"})
+		result, err = overrideTestValues(map[string]interface{}{"nfs_in_k8s": nfs}, Config{SoperatorVersion: "5.0.0", NFSVersion: "1.2.2"})
+		require.NoError(t, err)
 		assert.Equal(t, expected, result["nfs_in_k8s"])
 	}
 }
 
 func TestOverrideTestValuesUsesTestingActiveChecksScope(t *testing.T) {
-	result := overrideTestValues(map[string]interface{}{}, Config{})
+	result, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0"})
+	require.NoError(t, err)
 	assert.Equal(t, "testing", result["active_checks_scope"])
 }
 
@@ -90,11 +96,12 @@ func TestOverrideTestValuesDefaultSSSD(t *testing.T) {
 		validProfile(),
 		{NodeSets: []NodeSetDef{{Name: "cpu", Platform: "cpu-d3", Preset: "16vcpu-64gb", Size: 1}}},
 	} {
-		vars := overrideTestValues(map[string]interface{}{
+		vars, err := overrideTestValues(map[string]interface{}{
 			"slurm_sssd_enabled":                     false,
 			"slurm_sssd_conf_secret_ref_name":        "external-config",
 			"slurm_sssd_ldap_ca_config_map_ref_name": "external-ca",
-		}, Config{Profile: profile})
+		}, Config{SoperatorVersion: "5.0.0", Profile: profile})
+		require.NoError(t, err)
 		assert.Equal(t, true, vars["slurm_sssd_enabled"])
 		assert.Equal(t, "", vars["slurm_sssd_conf_secret_ref_name"])
 		assert.Equal(t, "", vars["slurm_sssd_ldap_ca_config_map_ref_name"])
@@ -102,7 +109,8 @@ func TestOverrideTestValuesDefaultSSSD(t *testing.T) {
 }
 
 func TestOverrideTestValuesEnablesTailscale(t *testing.T) {
-	result := overrideTestValues(map[string]interface{}{"tailscale_enabled": false}, Config{})
+	result, err := overrideTestValues(map[string]interface{}{"tailscale_enabled": false}, Config{SoperatorVersion: "5.0.0"})
+	require.NoError(t, err)
 	assert.Equal(t, true, result["tailscale_enabled"])
 }
 
@@ -111,7 +119,8 @@ func TestOverrideTestValuesSSHFeatures(t *testing.T) {
 		validProfile(),
 		{NodeSets: []NodeSetDef{{Name: "cpu", Platform: "cpu-d3", Preset: "16vcpu-64gb", Size: 1}}},
 	} {
-		vars := overrideTestValues(map[string]interface{}{}, Config{Profile: profile})
+		vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", Profile: profile})
+		require.NoError(t, err)
 		assert.Equal(t, map[string]interface{}{
 			"enabled": true,
 			"spec": map[string]interface{}{
@@ -131,6 +140,7 @@ func TestOverrideTestValuesSSHFeatures(t *testing.T) {
 func TestOverrideTestValuesCreatesWorkerPartitions(t *testing.T) {
 	tfVars := map[string]interface{}{}
 	cfg := Config{
+		SoperatorVersion: "5.0.0",
 		Profile: Profile{
 			NodeSets: []NodeSetDef{
 				{Name: "cpu", Platform: "cpu-d3", Preset: "16vcpu-64gb", Size: 1},
@@ -139,7 +149,8 @@ func TestOverrideTestValuesCreatesWorkerPartitions(t *testing.T) {
 		},
 	}
 
-	got := overrideTestValues(tfVars, cfg)
+	got, err := overrideTestValues(tfVars, cfg)
+	require.NoError(t, err)
 	workers, ok := got["slurm_nodeset_workers"].([]interface{})
 	if !ok {
 		t.Fatalf("slurm_nodeset_workers has type %T, want []interface{}", got["slurm_nodeset_workers"])
@@ -218,7 +229,8 @@ func TestOverrideTestValuesLocalNVMe(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, config.Profiles["UK_B300"], profile)
 
-			vars := overrideTestValues(map[string]interface{}{}, Config{Profile: profile})
+			vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", Profile: profile})
+			require.NoError(t, err)
 			data, err := json.Marshal(vars)
 			require.NoError(t, err)
 			var decoded struct {
@@ -237,6 +249,61 @@ func TestOverrideTestValuesLocalNVMe(t *testing.T) {
 			assert.NotContains(t, cpu, "local_nvme")
 			assert.JSONEq(t, `true`, string(gpu["create_partition"]))
 			assert.JSONEq(t, `true`, string(cpu["create_partition"]))
+		})
+	}
+}
+
+func TestOverrideTestValuesLoginAutoscaling(t *testing.T) {
+	for _, version := range []string{"5.0.0", "5.0.0-rabcdef", "v5.1.0", "6.0.0-rc.1"} {
+		t.Run(version, func(t *testing.T) {
+			for _, original := range []map[string]any{nil, {
+				"size": float64(7), "resource": map[string]any{"platform": "cpu-g1"},
+				"node_group_enabled": false, "placement_policy_nodes": []string{"host"},
+				"autoscaling": map[string]any{"enabled": false, "max_size": 10},
+			}} {
+				vars := map[string]any{"slurm_nodeset_login": original}
+				result, err := overrideTestValues(vars, Config{SoperatorVersion: version})
+				require.NoError(t, err)
+				got := result["slurm_nodeset_login"].(map[string]any)
+				assert.Equal(t, loginAutoscalingInitialSize, got["size"])
+				assert.Equal(t, map[string]any{
+					"enabled":                           false,
+					"min_size":                          loginAutoscalingInitialSize,
+					"max_size":                          loginAutoscalingMaxReplicas,
+					"target_cpu_utilization_percentage": loginAutoscalingTargetCPU,
+				}, got["autoscaling"])
+				if original != nil {
+					assert.Equal(t, map[string]any{"platform": "cpu-g1"}, got["resource"])
+					assert.Equal(t, false, got["node_group_enabled"])
+					assert.Equal(t, []string{"host"}, got["placement_policy_nodes"])
+				}
+			}
+		})
+	}
+	for _, version := range []string{"4.1.18", "4.1.18-rabcdef"} {
+		t.Run(version, func(t *testing.T) {
+			vars := map[string]any{}
+			result, err := overrideTestValues(vars, Config{SoperatorVersion: version})
+			require.NoError(t, err)
+			assert.NotContains(t, result, "slurm_nodeset_login")
+			login := map[string]any{"size": 7, "autoscaling": nil}
+			vars["slurm_nodeset_login"] = login
+			result, err = overrideTestValues(vars, Config{SoperatorVersion: version})
+			require.NoError(t, err)
+			assert.Equal(t, map[string]any{"size": 7, "autoscaling": nil}, result["slurm_nodeset_login"])
+		})
+	}
+}
+
+func TestOverrideTestValuesRejectsInvalidSoperatorVersion(t *testing.T) {
+	for _, version := range []string{"", "invalid", "5.0.0-", " 5.0.0 "} {
+		t.Run(version, func(t *testing.T) {
+			vars := map[string]any{"active_checks_scope": "original"}
+			result, err := overrideTestValues(vars, Config{SoperatorVersion: version})
+			require.ErrorContains(t, err, fmt.Sprintf("parse SOPERATOR_VERSION %q:", version))
+			assert.ErrorContains(t, err, "invalid semantic version")
+			assert.Nil(t, result)
+			assert.Equal(t, map[string]any{"active_checks_scope": "original"}, vars)
 		})
 	}
 }
