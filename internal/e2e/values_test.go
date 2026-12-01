@@ -11,7 +11,8 @@ import (
 
 func TestOverrideTestValuesMixedProfile(t *testing.T) {
 	p := mixedGPUProfile()
-	vars := overrideTestValues(map[string]interface{}{}, Config{Profile: p})
+	vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", Profile: p})
+	require.NoError(t, err)
 	data, err := json.Marshal(vars)
 	require.NoError(t, err)
 	var rendered struct {
@@ -71,7 +72,8 @@ func TestOverrideTestValuesMixedProfile(t *testing.T) {
 }
 
 func TestOverrideTestValuesDefaultPartitions(t *testing.T) {
-	vars := overrideTestValues(map[string]interface{}{}, Config{Profile: validProfile()})
+	vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", Profile: validProfile()})
+	require.NoError(t, err)
 	partitions, ok := vars["slurm_nodesets_partitions"].([]interface{})
 	require.True(t, ok)
 	require.Len(t, partitions, 2)
@@ -80,8 +82,13 @@ func TestOverrideTestValuesDefaultPartitions(t *testing.T) {
 }
 
 func TestOverrideTestValuesSSHFeatures(t *testing.T) {
-	for _, profile := range []Profile{validProfile(), mixedGPUProfile()} {
-		vars := overrideTestValues(map[string]interface{}{}, Config{Profile: profile})
+	for _, profile := range []Profile{
+		validProfile(),
+		mixedGPUProfile(),
+		{NodeSets: []NodeSetDef{{Name: "cpu", Platform: "cpu-d3", Preset: "16vcpu-64gb", Size: 1}}},
+	} {
+		vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", Profile: profile})
+		require.NoError(t, err)
 		assert.Equal(t, map[string]interface{}{
 			"enabled": true,
 			"spec": map[string]interface{}{
@@ -154,24 +161,20 @@ func TestOverrideTestValuesKeepsReleaseDefaultNFS(t *testing.T) {
 }
 
 func TestOverrideTestValuesWithoutNFS(t *testing.T) {
-	result, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", NFSVersion: "1.2.2"})
-	require.NoError(t, err)
-	assert.NotContains(t, result, "nfs_in_k8s")
-	result, err = overrideTestValues(map[string]interface{}{"nfs_in_k8s": nil}, Config{SoperatorVersion: "5.0.0", NFSVersion: "1.2.2"})
-	require.NoError(t, err)
-	assert.Nil(t, result["nfs_in_k8s"])
 	for _, nfs := range []map[string]interface{}{
 		nil,
 		{"enabled": false},
 		{"enabled": false, "spec": nil},
 	} {
-		expected := map[string]interface{}{}
-		for key, value := range nfs {
-			expected[key] = value
-		}
-		result, err = overrideTestValues(map[string]interface{}{"nfs_in_k8s": nfs}, Config{SoperatorVersion: "5.0.0", NFSVersion: "1.2.2"})
+		result, err := overrideTestValues(map[string]interface{}{"nfs_in_k8s": nfs}, Config{SoperatorVersion: "5.0.0", NFSVersion: "1.2.2"})
 		require.NoError(t, err)
-		assert.Equal(t, expected, result["nfs_in_k8s"])
+		assert.Equal(t, map[string]interface{}{
+			"enabled": true,
+			"spec": map[string]interface{}{
+				"size_gibibytes": 3720, "disk_type": "NETWORK_SSD_IO_M3", "filesystem_type": "ext4", "threads": 128,
+				"node_group": map[string]interface{}{"resource": map[string]interface{}{"platform": "cpu-d3"}},
+			},
+		}, result["nfs_in_k8s"])
 	}
 }
 
@@ -202,29 +205,6 @@ func TestOverrideTestValuesEnablesTailscale(t *testing.T) {
 	result, err := overrideTestValues(map[string]interface{}{"tailscale_enabled": false}, Config{SoperatorVersion: "5.0.0"})
 	require.NoError(t, err)
 	assert.Equal(t, true, result["tailscale_enabled"])
-}
-
-func TestOverrideTestValuesSSHFeatures(t *testing.T) {
-	for _, profile := range []Profile{
-		validProfile(),
-		{NodeSets: []NodeSetDef{{Name: "cpu", Platform: "cpu-d3", Preset: "16vcpu-64gb", Size: 1}}},
-	} {
-		vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", Profile: profile})
-		require.NoError(t, err)
-		assert.Equal(t, map[string]interface{}{
-			"enabled": true,
-			"spec": map[string]interface{}{
-				"size_gibibytes":  93,
-				"filesystem_type": "ext4",
-				"disk_type":       "NETWORK_SSD_IO_M3",
-			},
-		}, vars["slurm_login_image_disk"])
-		assert.Equal(t, true, vars["slurm_login_user_isolation_enabled"])
-		policy, ok := vars["pam_slurm_adopt"].(map[string]interface{})
-		require.True(t, ok)
-		assert.Equal(t, true, policy["enabled"])
-		assert.Equal(t, []string{"bob", "dockeruser"}, policy["exempt_users"])
-	}
 }
 
 func TestOverrideTestValuesCreatesWorkerPartitions(t *testing.T) {

@@ -2,7 +2,6 @@ package sharedsteps
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -104,7 +103,7 @@ func (s *LoginAutoscaling) selectReadyLoginWorkload(ctx context.Context) error {
 		return godog.ErrSkip
 	}
 
-	var cluster kubeobjects.LoginAutoscalingCluster
+	var cluster kubeobjects.SlurmCluster
 	if err = s.kubectl.GetJSON(ctx, &cluster, "get", "slurmcluster", s.info.SlurmClusterName,
 		"-n", framework.SoperatorNamespace, "-o", "json"); err != nil {
 		return fmt.Errorf("read provisioned login autoscaling: %w", err)
@@ -175,7 +174,7 @@ func (s *LoginAutoscaling) waitForLoginHPA(ctx context.Context) error {
 			if slices.ContainsFunc(hpa.Spec.Metrics, func(metric autoscalingv2.MetricSpec) bool {
 				cpu := metric.ContainerResource
 				return metric.Type == autoscalingv2.ContainerResourceMetricSourceType && cpu != nil &&
-					cpu.Container == loginAutoscalingSSHDContainer && cpu.Name == corev1.ResourceCPU &&
+					cpu.Container == loginSSHDContainer && cpu.Name == corev1.ResourceCPU &&
 					cpu.Target.Type == autoscalingv2.UtilizationMetricType && cpu.Target.AverageUtilization != nil &&
 					*cpu.Target.AverageUtilization == loginAutoscalingTargetCPU
 			}) {
@@ -392,57 +391,6 @@ func (s *LoginAutoscaling) observePodSnapshot(ctx context.Context, expected map[
 		case <-ticker.C:
 		}
 	}
-}
-
-func (s *LoginAutoscaling) loginStatefulSet(ctx context.Context) (kubeobjects.LoginStatefulSet, error) {
-	var statefulSets kubeobjects.LoginStatefulSetList
-	if err := s.kubectl.GetJSON(ctx, &statefulSets,
-		"get", kruiseStatefulSetResource,
-		"-n", framework.SoperatorNamespace,
-		"-l", s.loginSelector(), "-o", "json",
-	); err != nil {
-		return kubeobjects.LoginStatefulSet{}, fmt.Errorf("list login StatefulSets: %w", err)
-	}
-	if len(statefulSets.Items) != 1 {
-		return kubeobjects.LoginStatefulSet{}, fmt.Errorf("found %d login StatefulSets, expected 1", len(statefulSets.Items))
-	}
-	return statefulSets.Items[0], nil
-}
-
-func (s *LoginAutoscaling) loginPods(ctx context.Context) ([]corev1.Pod, error) {
-	var pods corev1.PodList
-	if err := s.kubectl.GetJSON(ctx, &pods,
-		"get", "pods", "-n", framework.SoperatorNamespace,
-		"-l", s.loginSelector(), "-o", "json",
-	); err != nil {
-		return nil, fmt.Errorf("list login pods: %w", err)
-	}
-	return pods.Items, nil
-}
-
-func (s *LoginAutoscaling) loginHPA(ctx context.Context) (autoscalingv2.HorizontalPodAutoscaler, bool, error) {
-	var hpa autoscalingv2.HorizontalPodAutoscaler
-	output, err := s.runtime.Kubectl().Run(ctx,
-		"get", loginAutoscalingHPAResource, s.statefulSetName,
-		"-n", framework.SoperatorNamespace, "--ignore-not-found", "-o", "json",
-	)
-	if err != nil {
-		return hpa, false, fmt.Errorf("get login HPA: %w", err)
-	}
-	if strings.TrimSpace(output) == "" {
-		return hpa, false, nil
-	}
-	if err := json.Unmarshal([]byte(output), &hpa); err != nil {
-		return hpa, false, fmt.Errorf("decode login HPA: %w", err)
-	}
-	return hpa, true, nil
-}
-
-func (s *LoginAutoscaling) loginSelector() string {
-	return fmt.Sprintf("%s=%s,%s=%s",
-		loginAutoscalingInstanceLabel, s.info.SlurmClusterName,
-		loginAutoscalingComponentLabel, loginAutoscalingComponentLabelValue,
-	)
 }
 
 func (s *LoginAutoscaling) restoreInitialLoginConfig(ctx context.Context) error {
