@@ -1,7 +1,7 @@
 # syntax=docker.io/docker/dockerfile-upstream:1.20.0
 
-# https://github.com/nebius/ml-containers/pull/129
-FROM cr.nebius.cloud/ml-containers/ansible_roles:noble-20261120080005 AS sansible
+# https://github.com/nebius/ml-containers/tree/refs/heads/fix_nccl_test_checksum
+FROM cr.nebius.cloud/ml-containers/ansible_roles:noble-20261201091619 AS sansible
 
 # Install common packages
 RUN apt update && \

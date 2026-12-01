@@ -15,7 +15,7 @@ checks:
       - --not-ready-timeout=15m
       - --delete-not-ready-nodes=true
       - --leader-elect
-      - --maintenance-condition-type=NebiusMaintenanceScheduled
+      - --maintenance-condition-type=NebiusComputeMaintenanceScheduled,NebiusMaintenanceScheduled
     controllersEnabled:
       slurmapiclients: true
       slurmnodes: true

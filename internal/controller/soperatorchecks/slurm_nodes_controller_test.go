@@ -367,16 +367,54 @@ func TestSlurmNodesController_processMaintenance(t *testing.T) {
 			expectDrain: false,
 		},
 		{
-			name: "maintenance scheduled drains",
+			name: "compute maintenance scheduled drains",
 			conditions: []corev1.NodeCondition{
-				{Type: consts.DefaultMaintenanceConditionType, Status: corev1.ConditionTrue},
+				{Type: consts.ComputeMaintenanceConditionType, Status: corev1.ConditionTrue},
 			},
 			expectDrain: true,
 		},
 		{
-			name: "maintenance finished undrains",
+			name: "deprecated maintenance scheduled drains",
 			conditions: []corev1.NodeCondition{
-				{Type: consts.DefaultMaintenanceConditionType, Status: corev1.ConditionFalse},
+				{Type: consts.DeprecatedMaintenanceConditionType, Status: corev1.ConditionTrue},
+			},
+			expectDrain: true,
+		},
+		{
+			name: "both maintenance conditions scheduled drains",
+			conditions: []corev1.NodeCondition{
+				{Type: consts.ComputeMaintenanceConditionType, Status: corev1.ConditionTrue},
+				{Type: consts.DeprecatedMaintenanceConditionType, Status: corev1.ConditionTrue},
+			},
+			expectDrain: true,
+		},
+		{
+			name: "maintenance cleared on one condition but scheduled on the other drains",
+			conditions: []corev1.NodeCondition{
+				{Type: consts.ComputeMaintenanceConditionType, Status: corev1.ConditionFalse},
+				{Type: consts.DeprecatedMaintenanceConditionType, Status: corev1.ConditionTrue},
+			},
+			expectDrain: true,
+		},
+		{
+			name: "maintenance finished on both conditions undrains",
+			conditions: []corev1.NodeCondition{
+				{Type: consts.ComputeMaintenanceConditionType, Status: corev1.ConditionFalse},
+				{Type: consts.DeprecatedMaintenanceConditionType, Status: corev1.ConditionFalse},
+			},
+			expectDrain: false,
+		},
+		{
+			name: "compute maintenance reset to unknown after repair undrains",
+			conditions: []corev1.NodeCondition{
+				{Type: consts.ComputeMaintenanceConditionType, Status: corev1.ConditionUnknown},
+			},
+			expectDrain: false,
+		},
+		{
+			name: "unrelated condition type is not maintenance",
+			conditions: []corev1.NodeCondition{
+				{Type: "MaintenanceScheduled", Status: corev1.ConditionTrue},
 			},
 			expectDrain: false,
 		},
@@ -391,7 +429,7 @@ func TestSlurmNodesController_processMaintenance(t *testing.T) {
 			name: "hardware issues with maintenance scheduled drains",
 			conditions: []corev1.NodeCondition{
 				{Type: consts.HardwareIssuesSuspected, Status: corev1.ConditionTrue},
-				{Type: consts.DefaultMaintenanceConditionType, Status: corev1.ConditionTrue},
+				{Type: consts.ComputeMaintenanceConditionType, Status: corev1.ConditionTrue},
 			},
 			expectDrain: true,
 		},
@@ -399,7 +437,7 @@ func TestSlurmNodesController_processMaintenance(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			controller := &SlurmNodesController{MaintenanceConditionType: consts.DefaultMaintenanceConditionType}
+			controller := &SlurmNodesController{MaintenanceConditionTypes: DefaultMaintenanceConditionTypes()}
 			k8sNode := &corev1.Node{Status: corev1.NodeStatus{Conditions: tt.conditions}}
 
 			var drained, undrained bool
@@ -497,7 +535,7 @@ func TestSlurmNodesController_processSetUnhealthy_reassignedInstanceUndrains(t *
 		time.Minute,
 		true,
 		apiReader,
-		"",
+		nil,
 	)
 
 	err := controller.processSetUnhealthy(ctx, k8sNode, slurmClusterName, slurmapi.Node{
@@ -574,7 +612,7 @@ func TestSlurmNodesController_processSetUnhealthy_missingWorkerPodFallsBackToSet
 		time.Minute,
 		true,
 		apiReader,
-		"",
+		nil,
 	)
 
 	err := controller.processSetUnhealthy(ctx, k8sNode, slurmClusterName, slurmapi.Node{
@@ -644,7 +682,7 @@ func TestSlurmNodesController_processSetUnhealthy_missingWorkerPodUndrainsWhenCu
 		time.Minute,
 		true,
 		apiReader,
-		"",
+		nil,
 	)
 
 	err := controller.processSetUnhealthy(ctx, k8sNode, slurmClusterName, slurmapi.Node{
@@ -742,7 +780,7 @@ func newSlurmNodesControllerForUnhealthyTest(
 		time.Minute,
 		true,
 		k8sClient,
-		"",
+		nil,
 	)
 
 	return controller, k8sClient, slurmClusterName, k8sNode, slurmNodes[0]
@@ -792,7 +830,7 @@ func TestSlurmNodesController_processK8SNodesMaintenance_readsNodesFromCache(t *
 		WithScheme(scheme).
 		WithObjects(
 			newNode("instance-maintenance", corev1.NodeCondition{
-				Type:   consts.DefaultMaintenanceConditionType,
+				Type:   consts.ComputeMaintenanceConditionType,
 				Status: corev1.ConditionTrue,
 			}),
 			newNode("instance-healthy"),
@@ -834,7 +872,7 @@ func TestSlurmNodesController_processK8SNodesMaintenance_readsNodesFromCache(t *
 		true,
 		// Nodes must come from the cached client, so an empty uncached reader is enough here.
 		fake.NewClientBuilder().WithScheme(scheme).Build(),
-		"",
+		nil,
 	)
 
 	require.NoError(t, controller.processK8SNodesMaintenance(ctx))
