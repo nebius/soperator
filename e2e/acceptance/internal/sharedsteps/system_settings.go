@@ -980,7 +980,11 @@ func (s *SystemSettings) nvidiaLibrariesJobsFindNonPlaceholderLibraries() error 
 }
 
 func (s *SystemSettings) runLoginSSH(ctx context.Context, command string) (string, error) {
-	sshCommand := rootLoginSSHCommand(command)
+	sshCommand := fmt.Sprintf(
+		"ssh -o BatchMode=yes -o LogLevel=ERROR -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null %s %s",
+		framework.ShellQuote("127.0.0.1"),
+		framework.ShellQuote(command),
+	)
 	output, err := s.runtime.Jail().RunWithDefaultRetry(ctx, sshCommand)
 	if err != nil {
 		return "", fmt.Errorf("collect settings over SSH from login node: %w", err)

@@ -372,8 +372,3 @@ func runSSHCommand(
 
 	return runtime.Jail().Run(ctx, runAsLoginUser(userName, sshCommand))
 }
-
-func rootLoginSSHCommand(command string) string {
-	return fmt.Sprintf("ssh -o BatchMode=yes -o LogLevel=ERROR -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null %s %s",
-		framework.ShellQuote("127.0.0.1"), framework.ShellQuote(command))
-}

@@ -47,11 +47,29 @@ func TestMemoryReservationHookHandlesFocusedScenarioLocations(t *testing.T) {
 	}
 }
 
-const memoryTestLimit = int64(8 * 1024 * 1024 * 1024)
+const memoryJobLimit = int64(1024 * 1024 * 1024)
 
 func memoryTestSnapshot() memorySnapshot {
-	return memorySnapshot{Cgroup: "/sys/fs/cgroup/slurm/job_42", Maximum: strconv.FormatInt(memoryTestLimit, 10),
-		Current: memoryTestLimit / 3, Events: map[string]int64{"max": 0, "oom": 0, "oom_kill": 0}}
+	return memorySnapshot{Cgroup: "/sys/fs/cgroup/slurm/job_42", Maximum: strconv.FormatInt(memoryJobLimit, 10),
+		Current: memoryJobLimit / 3, Events: map[string]int64{"max": 0, "oom": 0, "oom_kill": 0}}
+}
+
+func TestMemoryUsesConfiguredWorkerLimit(t *testing.T) {
+	for _, limit := range []int64{8193 * 1024 * 1024, 1435 * memoryJobLimit} {
+		state := memoryTestSnapshot()
+		state.Maximum, state.Current = strconv.FormatInt(limit, 10), limit/3
+		ready := memoryWorkload{PID: 123, StartTicks: "456"}
+		workload := ready
+		workload.Allocated, workload.HeldSeconds = limit/4, 3
+		require.NoError(t, validateMemoryBelow(workload, ready, state, limit))
+		state.Maximum = strconv.FormatInt(memoryJobLimit, 10)
+		require.Error(t, validateMemoryLimit(state, limit), "a 1GiB cap must not satisfy an all-memory request")
+		host := memoryTestHost()
+		host.Available = limit + memoryHeadroom
+		require.NoError(t, validateMemoryHostBaseline(host, limit))
+		host.Available--
+		require.Error(t, validateMemoryHostBaseline(host, limit))
+	}
 }
 
 func TestMemoryLimitRejectsMissingEnforcementAndUsableSwap(t *testing.T) {
@@ -65,21 +83,21 @@ func TestMemoryLimitRejectsMissingEnforcementAndUsableSwap(t *testing.T) {
 		func(s *memorySnapshot) { s.Swap = true },
 	} {
 		state := memoryTestSnapshot()
-		require.NoError(t, validateMemoryLimit(state, memoryTestLimit))
+		require.NoError(t, validateMemoryLimit(state, memoryJobLimit))
 		change(&state)
-		require.Error(t, validateMemoryLimit(state, memoryTestLimit))
+		require.Error(t, validateMemoryLimit(state, memoryJobLimit))
 	}
 	state := memoryTestSnapshot()
 	state.Swap = true
 	state.SwapLimits = map[string]string{"job": "max", "ancestor": "0"}
-	require.NoError(t, validateMemoryLimit(state, memoryTestLimit), "an inherited swap prohibition is sufficient")
+	require.NoError(t, validateMemoryLimit(state, memoryJobLimit), "an inherited swap prohibition is sufficient")
 }
 
 func TestMemoryBelowLimitRequiresHeldMemoryInSameProcess(t *testing.T) {
 	ready := memoryWorkload{PID: 123, StartTicks: "456"}
 	workload := ready
-	workload.Allocated, workload.HeldSeconds = memoryTestLimit/4, 3
-	require.NoError(t, validateMemoryBelow(workload, ready, memoryTestSnapshot(), memoryTestSnapshot(), memoryTestLimit/4))
+	workload.Allocated, workload.HeldSeconds = memoryJobLimit/4, 3
+	require.NoError(t, validateMemoryBelow(workload, ready, memoryTestSnapshot(), memoryJobLimit))
 	for _, change := range []func(*memoryWorkload){
 		func(w *memoryWorkload) { w.PID++ },
 		func(w *memoryWorkload) { w.StartTicks = "reused PID" },
@@ -88,21 +106,21 @@ func TestMemoryBelowLimitRequiresHeldMemoryInSameProcess(t *testing.T) {
 	} {
 		invalid := workload
 		change(&invalid)
-		require.Error(t, validateMemoryBelow(invalid, ready, memoryTestSnapshot(), memoryTestSnapshot(), memoryTestLimit/4))
+		require.Error(t, validateMemoryBelow(invalid, ready, memoryTestSnapshot(), memoryJobLimit))
 	}
 	state := memoryTestSnapshot()
 	state.Events["oom_kill"] = 1
-	require.Error(t, validateMemoryBelow(workload, ready, memoryTestSnapshot(), state, memoryTestLimit/4))
+	require.Error(t, validateMemoryBelow(workload, ready, state, memoryJobLimit))
 	state = memoryTestSnapshot()
 	state.Current = workload.Allocated - 1
-	require.Error(t, validateMemoryBelow(workload, ready, memoryTestSnapshot(), state, memoryTestLimit/4))
+	require.Error(t, validateMemoryBelow(workload, ready, state, memoryJobLimit))
 }
 
 func memoryTestOOM() memoryObservation {
 	before, after := memoryTestSnapshot(), memoryTestSnapshot()
 	before.Events["oom"], before.Events["oom_kill"] = 2, 2
 	after.Events["oom"], after.Events["oom_kill"] = 3, 3
-	return memoryObservation{Before: before, After: after, Finished: true, SampledPeak: memoryTestLimit + 4096}
+	return memoryObservation{Before: before, After: after, Finished: true, SampledPeak: memoryJobLimit + 4096}
 }
 
 func TestMemoryOOMRejectsTimeoutsAndUnrelatedKills(t *testing.T) {
@@ -115,16 +133,16 @@ func TestMemoryOOMRejectsTimeoutsAndUnrelatedKills(t *testing.T) {
 		func(o *memoryObservation) { o.After.Events["oom"] = o.Before.Events["oom"] },
 	} {
 		observation := memoryTestOOM()
-		require.NoError(t, validateMemoryOOM(observation, observation.Before.Cgroup, memoryTestLimit), "transient kernel memory.max overshoot is allowed")
+		require.NoError(t, validateMemoryOOM(observation, observation.Before.Cgroup, memoryJobLimit), "transient kernel memory.max overshoot is allowed")
 		change(&observation)
-		require.Error(t, validateMemoryOOM(observation, observation.Before.Cgroup, memoryTestLimit))
+		require.Error(t, validateMemoryOOM(observation, observation.Before.Cgroup, memoryJobLimit))
 	}
 }
 
 func memoryTestHost() memoryHost {
 	first := int64(1)
 	return memoryHost{BootID: "boot", Kernel: "kernel", FirstSequence: &first, LastSequence: 100,
-		Available: 4 * memoryTestLimit, Processes: map[string]memoryHostProcess{
+		Available: 4 * memoryJobLimit, Processes: map[string]memoryHostProcess{
 			"10": {Command: "kubelet", StartTicks: "1"}, "11": {Command: "slurmd", StartTicks: "2"},
 			"12": {Command: "nvidia-hostengine", StartTicks: "3"},
 		}}
@@ -134,15 +152,15 @@ func memoryTestHostAfter() memoryHost {
 	after := memoryTestHost()
 	after.LastSequence = 102
 	after.OOMMessages = []memoryKernelMessage{
-		{Sequence: 101, Message: "oom-kill:constraint=CONSTRAINT_MEMCG,oom_memcg=/slurm/job_42,task_memcg=/slurm/job_42/step_0/user,task=sopmem-12345678,pid=300"},
-		{Sequence: 102, Message: "Memory cgroup out of memory: Killed process 300 (sopmem-12345678) total-vm:1234kB"},
+		{Sequence: 101, Message: "oom-kill:constraint=CONSTRAINT_MEMCG,oom_memcg=/slurm/job_42,task_memcg=/slurm/job_42/step_0/user,task=python3,pid=300"},
+		{Sequence: 102, Message: "Memory cgroup out of memory: Killed process 300 (python3) total-vm:1234kB"},
 	}
 	return after
 }
 
 func TestMemoryHostRequiresCompleteAttributedOOMAndStableServices(t *testing.T) {
 	before := memoryTestHost()
-	require.NoError(t, validateMemoryHostBaseline(before, "kubelet", "slurmd"))
+	require.NoError(t, validateMemoryHostBaseline(before, memoryJobLimit))
 	for _, change := range []func(*memoryHost){
 		func(h *memoryHost) { h.BootID = "new boot" },
 		func(h *memoryHost) {
@@ -162,12 +180,12 @@ func TestMemoryHostRequiresCompleteAttributedOOMAndStableServices(t *testing.T) 
 		func(h *memoryHost) { h.OOMMessages = h.OOMMessages[:1] },
 	} {
 		after := memoryTestHostAfter()
-		require.NoError(t, validateMemoryHost(before, after, memoryTestSnapshot().Cgroup, "/slurm/job_42/step_0/user", "sopmem-12345678"))
+		require.NoError(t, validateMemoryHost(before, after, memoryTestSnapshot().Cgroup))
 		change(&after)
-		require.Error(t, validateMemoryHost(before, after, memoryTestSnapshot().Cgroup, "/slurm/job_42/step_0/user", "sopmem-12345678"))
+		require.Error(t, validateMemoryHost(before, after, memoryTestSnapshot().Cgroup))
 	}
-	before.Available = 0
-	require.Error(t, validateMemoryHostBaseline(before, "kubelet", "slurmd"))
+	before.Available = memoryJobLimit
+	require.Error(t, validateMemoryHostBaseline(before, memoryJobLimit))
 }
 
 func memoryTestHealth() memoryHealth {
@@ -223,11 +241,12 @@ func TestMemoryJobCommandsQuotePathsAndPreserveOOMExit(t *testing.T) {
 	require.NoError(t, os.Mkdir(directory, 0o755))
 	for _, execution := range []string{"native", "Enroot", "Docker"} {
 		command := "SLURM_JOB_ID=42\npython3() { return 0; }\ntimeout() { return 0; }\nsrun() { printf '<%s>\\n' \"$@\"; return 137; }\n" +
-			memoryJobCommand(directory, execution, "owned-label", "sopmem-12345678")
+			memoryJobCommand(directory, execution, "owned-label", 1435*memoryJobLimit)
 		output, err := exec.CommandContext(t.Context(), "bash", "-c", command).CombinedOutput()
 		require.ErrorContains(t, err, "exit status 137", string(output))
 		assert.Contains(t, string(output), "<"+filepath.Join(directory, "probe.py")+">")
 		assert.Contains(t, string(output), "<"+directory+">")
+		assert.Contains(t, string(output), "<1540819517440>")
 		switch execution {
 		case "Enroot":
 			assert.Contains(t, string(output), "<--container-mounts="+directory+":"+directory+">")
@@ -259,9 +278,8 @@ class ProbeTests(unittest.TestCase):
             root = pathlib.Path(directory)
             (root / "target.start").touch()
             (root / "target.exceed").touch()
-            (root / "target.limits.json").write_text(json.dumps({"limit": 8192, "below_bytes": 2048}))
-            with mock.patch.object(probe, "MIB", 1024), mock.patch.object(probe, "set_name"), mock.patch.object(probe, "identity", return_value={"pid": 1}), mock.patch.object(probe.time, "sleep"):
-                self.assertEqual(probe.target(root, "sopmem-12345678"), 42)
+            with mock.patch.object(probe, "MIB", 1024), mock.patch.object(probe, "identity", return_value={"pid": 1}), mock.patch.object(probe.time, "sleep"):
+                self.assertEqual(probe.target(root, 8192), 42)
             self.assertEqual(json.loads((root / "target.bypassed.json").read_text())["allocated"], 10240)
 
     def observation(self, action):
@@ -336,72 +354,6 @@ class ProbeTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 probe.locate(work, "target", "456", proc)
 
-    def test_allocator_touches_every_page_and_retains_earlier_blocks(self):
-        blocks = []
-        page = probe.os.sysconf("SC_PAGE_SIZE")
-        self.assertEqual(probe.allocate(blocks, 2 * page), 2 * page)
-        self.assertEqual(blocks[0][::page], b"aa")
-        self.assertEqual(probe.allocate(blocks, 3 * page), 3 * page)
-        self.assertEqual(sum(len(block) for block in blocks), 3 * page)
-        self.assertEqual(blocks[1][::page], b"a")
-        for block in blocks:
-            block.close()
-
-    def test_effective_limit_includes_ancestors_and_equal_limits(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            child = root / "child"
-            child.mkdir()
-            for group in (root, child):
-                (group / "memory.max").write_text("8192")
-                (group / "memory.current").write_text("1024")
-                (group / "memory.events").write_text("oom 0\noom_kill 0\nmax 0\n")
-            (root / "swaps").write_text("Filename Type Size Used Priority\n")
-            state = probe.snapshot(child, root, root / "swaps")
-            self.assertEqual(state["cgroup"], str(root))
-            (child / "memory.max").write_text("4096")
-            state = probe.snapshot(child, root, root / "swaps")
-            self.assertEqual((state["cgroup"], state["maximum"]), (str(child), "4096"))
-            for group in (root, child):
-                (group / "memory.max").write_text("max")
-            with self.assertRaises(AssertionError):
-                probe.snapshot(child, root, root / "swaps")
-
-    def test_supervisor_timeout_reaps_its_child(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            (root / "probe.py").write_text("import time; time.sleep(60)")
-            with mock.patch.object(probe, "identity", return_value={"pid": 1}):
-                probe.supervise(root, "sopmem-12345678", 0)
-            result = json.loads((root / "supervisor.done.json").read_text())
-            self.assertTrue(result["timed_out"])
-            self.assertNotEqual(result["exit_code"], 0)
-            self.assertEqual(int((root / "target.exit").read_text()), result["exit_code"])
-
-    def test_stop_before_launch_does_not_create_an_allocator(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            (root / "supervisor.stop").touch()
-            with mock.patch.object(probe, "identity", return_value={"pid": 1}), mock.patch.object(probe.subprocess, "Popen") as child:
-                probe.supervise(root, "sopmem-12345678", 1)
-            child.assert_not_called()
-            self.assertTrue((root / "supervisor.done.json").exists())
-
-    def test_cleanup_process_selection_requires_owned_path_and_action(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            work = pathlib.Path("/mnt/jail/artifacts/unique")
-            for pid, args in {
-                "1": ["python3", "/artifacts/unique/probe.py", "supervise", "/artifacts/unique", "name"],
-                "2": ["python3", "/mnt/jail/artifacts/unique/probe.py", "observe", "/mnt/jail/artifacts/unique", "cgroup"],
-                "3": ["python3", "/other/probe.py", "target", "/other", "name"],
-                "4": ["python3", "/artifacts/unique/probe.py", "status", "/artifacts/unique"],
-            }.items():
-                entry = root / pid
-                entry.mkdir()
-                (entry / "cmdline").write_bytes("\0".join(args).encode())
-            self.assertEqual(sorted(probe.owned_processes(work, root)), [1, 2])
-
 sys.argv = [sys.argv[0]]
 unittest.main()
 `
@@ -412,7 +364,6 @@ unittest.main()
 type memoryCleanupRuntime struct {
 	framework.Runtime
 	commands []string
-	status   string
 	err      error
 }
 
@@ -469,7 +420,6 @@ func TestMemoryPreparesEnrootImageOutsideMeasuredJob(t *testing.T) {
 		assert.Contains(t, command, "--mem=4G")
 		assert.Contains(t, command, "ENROOT_MAX_PROCESSORS=2")
 		assert.Contains(t, command, "python3 --version")
-		assert.NotContains(t, command, "--mem=0", "image preparation remains separate from pressure")
 	}
 }
 
@@ -493,12 +443,6 @@ func (r *memoryCleanupRuntime) Jail() framework.CommandScope {
 		if strings.HasPrefix(command, "scancel ") {
 			return "", r.err
 		}
-		if strings.Contains(command, " status ") {
-			if r.status != "" {
-				return r.status, nil
-			}
-			return "[]", nil
-		}
 		if strings.HasPrefix(command, "docker ps ") {
 			return "owned-container\n", nil
 		}
@@ -506,10 +450,7 @@ func (r *memoryCleanupRuntime) Jail() framework.CommandScope {
 	})
 }
 func (r *memoryCleanupRuntime) Worker(framework.WorkerInfo) framework.CommandScope { return r.Jail() }
-func (r *memoryCleanupRuntime) WorkerPod(framework.WorkerPodInfo) framework.CommandScope {
-	return r.Jail()
-}
-func (*memoryCleanupRuntime) Logf(string, ...any) {}
+func (*memoryCleanupRuntime) Logf(string, ...any)                                  {}
 func (*memoryCleanupRuntime) WaitFor(ctx context.Context, _ string, _, _ time.Duration, condition func(context.Context) (bool, error)) error {
 	done, err := condition(ctx)
 	if err == nil && !done {
@@ -527,7 +468,7 @@ func TestMemoryCleanupSurvivesCancellationAndReportsFailure(t *testing.T) {
 			s.workdir = "/artifacts/memory"
 			s.execution = "Docker"
 			s.containerLabel = "owned-label"
-			s.jobs = []memoryJob{{SbatchJob: framework.SbatchJob{ID: "42"}}, {SbatchJob: framework.SbatchJob{ID: "43"}}}
+			s.jobs = []memoryJob{{SbatchJob: framework.SbatchJob{ID: "42"}}}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			err := cleanupStepFamily(ctx, s)
@@ -538,7 +479,6 @@ func TestMemoryCleanupSurvivesCancellationAndReportsFailure(t *testing.T) {
 			}
 			commands := strings.Join(runtime.commands, "\n")
 			assert.Contains(t, commands, "scancel '42'")
-			assert.Contains(t, commands, "scancel '43'")
 			assert.Contains(t, commands, "observer.stop")
 			assert.Contains(t, commands, "label=soperator.e2e.memory=owned-label")
 			assert.Contains(t, commands, "docker rm -f 'owned-container'")

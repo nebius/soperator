@@ -6,27 +6,16 @@ import re
 import sys
 
 
-def service_processes(proc=pathlib.Path("/proc")):
+def inspect_host(since):
     processes = {}
-    for entry in proc.glob("[0-9]*"):
+    for entry in pathlib.Path("/proc").glob("[0-9]*"):
         try:
             command = pathlib.Path((entry / "cmdline").read_bytes().split(b"\0")[0].decode()).name
-            if (entry / "comm").read_text().strip() == "sshd":
-                fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
-                parent = proc / fields[1] / "comm"
-                if parent.exists() and parent.read_text().strip().startswith("sshd"):
-                    continue
-                command = "sshd"
-            if command in ("kubelet", "nvidia-hostengine", "slurmd", "munged", "dockerd", "sshd"):
+            if command in ("kubelet", "nvidia-hostengine", "slurmd", "munged", "dockerd"):
                 start = (entry / "stat").read_text().rsplit(")", 1)[1].split()[19]
                 processes[entry.name] = {"command": command, "start_ticks": start}
         except (FileNotFoundError, ProcessLookupError):
             pass
-    return processes
-
-
-def inspect_host(since):
-    processes = service_processes()
     first, last, messages = None, -1, []
     descriptor = os.open("/dev/kmsg", os.O_RDONLY | os.O_NONBLOCK)
     try:
