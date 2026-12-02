@@ -73,6 +73,10 @@ checks:
         extraEnv:
           - name: "SBATCH_GPUS_PER_NODE"
             value: "{{ .Values.slurmJob.gpusPerNode }}"
+          # Required for every per-worker check that requests GPUs: the submit job then
+          # targets GPU nodes only and skips the run when none of them is available.
+          - name: "ACTIVE_CHECK_REQUIRES_GPU"
+            value: "true"
     failureReactions:
       drainSlurmNode:
         drainReasonPrefix: "[node_problem]"
@@ -91,6 +95,8 @@ checks:
         extraEnv:
           - name: "SBATCH_GPUS_PER_NODE"
             value: "{{ .Values.slurmJob.gpusPerNode }}"
+          - name: "ACTIVE_CHECK_REQUIRES_GPU"
+            value: "true"
     failureReactions:
       drainSlurmNode:
         drainReasonPrefix: "[node_problem]"
