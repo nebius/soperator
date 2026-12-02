@@ -205,6 +205,11 @@ also use those directories. An already materialized `namespace.yaml` may remain 
 does not use it without `NamespaceType`. Avoid custom `jailSubMounts` under the default job tmpfs paths, because the
 fresh mounts hide their contents from jobs; use another path or supply custom namespace configuration.
 
+The operator ignores NodeSet `jailSubMounts` at `/mnt/memory`, such as the memory disk that Managed Soperator requests
+by default, because workers already get a memory-backed volume there and Kubernetes would reject the duplicate mount
+path. It lists them in the NodeSet's `MountsIgnored` condition and records a `MountIgnored` warning event when that list
+changes.
+
 `sbcast` resolves destinations outside the jail, so target `/mnt/jail/tmp/file` to make the file visible to tasks as
 `/tmp/file`; the same prefix applies to `/dev/shm` and `/mnt/memory`. Standard `srun --bcast` destinations do not get
 this mapping automatically.

@@ -133,6 +133,9 @@ const (
 	ConditionNodeSetStatefulSetTerminated = "StatefulSetTerminated"
 	// ConditionNodeSetEphemeralModeApplied indicates whether the last successfully reconciled mode was ephemeral.
 	ConditionNodeSetEphemeralModeApplied = "EphemeralModeApplied"
+	// ConditionNodeSetMountsIgnored is set when jail sub-mounts at /mnt/memory are not rendered, because Soperator
+	// already mounts its memory-backed volume there.
+	ConditionNodeSetMountsIgnored = "MountsIgnored"
 )
 
 // DefaultWorkerInitRandomDelaySeconds applies when NodeSetSpec.WorkerInitRandomDelaySeconds is unset.
