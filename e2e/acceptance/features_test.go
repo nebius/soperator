@@ -250,3 +250,25 @@ func registeredStepDefinitions(t *testing.T) []*regexp.Regexp {
 	}
 	return expressions
 }
+
+func TestMemoryIsolationCoverageAndFilters(t *testing.T) {
+	for _, test := range []struct {
+		version      string
+		excludeHeavy bool
+		count        int
+	}{
+		{"4.1.14", false, 0},
+		{"5.0.0", true, 0},
+		{"5.0.0", false, 5},
+	} {
+		suite := SoperatorSuite(test.version)
+		suite.Source.Paths = []string{"features/memory_isolation.feature"}
+		suite.ExcludeHeavy = test.excludeHeavy
+		selected := selectedCases(t, suite, test.version)
+		require.Len(t, selected, test.count)
+		parts := ConcurrentSuites(suite, 8)
+		require.Len(t, parts, 2)
+		assert.Equal(t, selected, selectedCases(t, parts[0], test.version))
+		assert.Empty(t, selectedCases(t, parts[1], test.version))
+	}
+}
