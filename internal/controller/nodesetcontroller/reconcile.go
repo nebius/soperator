@@ -3,6 +3,7 @@ package nodesetcontroller
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	kruisev1b1 "github.com/openkruise/kruise-api/apps/v1beta1"
@@ -28,6 +29,8 @@ import (
 	"nebius.ai/slurm-operator/internal/utils/resourcegetter"
 	"nebius.ai/slurm-operator/internal/values"
 )
+
+const reasonMountIgnored = "MountIgnored"
 
 func (r *NodeSetReconciler) reconcile(ctx context.Context, nodeSet *slurmv1alpha1.NodeSet) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
@@ -322,6 +325,53 @@ func (r *NodeSetReconciler) updateEphemeralModeAppliedCondition(
 	})
 }
 
+// reportIgnoredJailSubMounts sets the [slurmv1alpha1.ConditionNodeSetMountsIgnored] condition. It logs and records
+// warning events only when the condition changes, not on every reconciliation.
+func (r *NodeSetReconciler) reportIgnoredJailSubMounts(
+	ctx context.Context,
+	nodeSet *slurmv1alpha1.NodeSet,
+	ignoredSubMounts []slurmv1alpha1.NodeVolumeMount,
+) error {
+	condition := metav1.Condition{
+		Type:    slurmv1alpha1.ConditionNodeSetMountsIgnored,
+		Status:  metav1.ConditionFalse,
+		Reason:  "NoMountsIgnored",
+		Message: "All jail sub-mounts are rendered",
+	}
+	var messages []string
+	for _, subMount := range ignoredSubMounts {
+		messages = append(messages, fmt.Sprintf(
+			"Ignored jail sub-mount %q at %s: Soperator already mounts a memory-backed volume there",
+			subMount.Name, subMount.MountPath,
+		))
+	}
+	if len(messages) > 0 {
+		condition.Status = metav1.ConditionTrue
+		condition.Reason = reasonMountIgnored
+		condition.Message = strings.Join(messages, "; ")
+	}
+
+	var changed bool
+	if err := r.patchStatus(ctx, nodeSet, func(status *slurmv1alpha1.NodeSetStatus) bool {
+		changed = status.SetCondition(condition)
+		return changed
+	}); err != nil {
+		return err
+	}
+	if !changed {
+		return nil
+	}
+
+	for i, subMount := range ignoredSubMounts {
+		log.FromContext(ctx).Info("Ignoring jail sub-mount at the Soperator in-memory volume path",
+			"name", subMount.Name,
+			"mountPath", subMount.MountPath,
+		)
+		r.Recorder.Event(nodeSet, corev1.EventTypeWarning, reasonMountIgnored, messages[i])
+	}
+	return nil
+}
+
 // executeReconciliation reconciles all resources necessary for deploying Slurm NodeSet workers
 func (r NodeSetReconciler) executeReconciliation(
 	ctx context.Context,
@@ -536,6 +586,11 @@ func (r NodeSetReconciler) executeReconciliation(
 				// config the operator never writes would time out every worker init container.
 				topologyEnabled := cluster.Spec.Topology != nil &&
 					len(cluster.Spec.Topology.Topologies) > 0
+
+				ignoredSubMounts := worker.DropInMemoryJailSubMounts(nodeSetValues)
+				if err := r.reportIgnoredJailSubMounts(stepCtx, nodeSet, ignoredSubMounts); err != nil {
+					return fmt.Errorf("reporting ignored jail sub-mounts: %w", err)
+				}
 
 				desired, err := worker.RenderNodeSetStatefulSet(
 					nodeSetValues,
