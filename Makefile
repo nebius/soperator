@@ -47,6 +47,8 @@ VERSION		= $(VERSION_BASE)
 
 IMAGE_VERSION			= $(VERSION)-slurm$(SLURM_VERSION)
 GO_CONST_VERSION_FILE	= internal/consts/version.go
+# The file name has no unstable suffix: the release workflow reads the file of the released version.
+RELEASE_NOTES_FILE		= release-notes/$(VERSION_BASE).md
 GITHUB_REPO				= ghcr.io/nebius/soperator
 NEBIUS_REPO				= cr.nebius.cloud/soperator
 IMAGE_REPO				= $(NEBIUS_REPO)
@@ -381,6 +383,14 @@ sync-version: yq ## Sync versions from file
 	@echo "	VersionCR = \"$(OPERATOR_IMAGE_TAG)\""          >> $(GO_CONST_VERSION_FILE)
 	@echo ')'                                               >> $(GO_CONST_VERSION_FILE)
 	@# endregion internal/consts
+
+	@# region release-notes
+	@if [ ! -f "$(RELEASE_NOTES_FILE)" ]; then \
+		echo "Creating $(RELEASE_NOTES_FILE)"; \
+		mkdir -p "$(dir $(RELEASE_NOTES_FILE))"; \
+		echo '# Soperator $(patsubst %.0,%,$(VERSION_BASE)) release notes' > "$(RELEASE_NOTES_FILE)"; \
+	fi
+	@# endregion release-notes
 
 .PHONY: sync-version-from-scratch
 sync-version-from-scratch: generate manifests helm mock sync-version ## Regenerates all resources and syncs versions to them
