@@ -35,6 +35,6 @@ spec:
   valuesFrom:
     {{- include "soperator-fluxcd.valuesFrom" (dict "name" $valuesName "references" .Values.soperator.monitoringDashboards.valuesFrom) | nindent 4 }}
 ---
-{{- $valuesYaml := include "soperator-fluxcd.valuesWithLegacyOverride" .Values.soperator.monitoringDashboards | default "{}" }}
+{{- $valuesYaml := toYaml (.Values.soperator.monitoringDashboards.values | default dict) }}
 {{ include "soperator-fluxcd.valuesConfigMap" (dict "name" $valuesName "root" $ "yaml" $valuesYaml) }}
 {{- end }}

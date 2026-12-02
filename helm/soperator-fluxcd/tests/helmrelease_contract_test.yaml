@@ -164,42 +164,32 @@ tests:
           path: data["values.yaml"].checks.nodeSelector["slurm.nebius.ai/nodeset"]
           value: system
 
-  - it: should prefer dashboard values over legacy overrides
+  - it: should forward dashboard values
     template: templates/monitoring-dashboards.yaml
     set:
       soperator.monitoringDashboards.values.namePrefix: test-dashboards
-      soperator.monitoringDashboards.overrideValues.namePrefix: legacy-dashboards
     documentSelector: *baseConfigMap
     asserts:
       - equal:
           path: data["values.yaml"].namePrefix
           value: test-dashboards
 
-  - it: should use legacy dashboard overrides when values are absent
-    template: templates/monitoring-dashboards.yaml
-    set:
-      soperator.monitoringDashboards.overrideValues.namePrefix: legacy-dashboards
-    documentSelector: *baseConfigMap
-    asserts:
-      - equal:
-          path: data["values.yaml"].namePrefix
-          value: legacy-dashboards
-
   - it: should forward the native Enroot override from values
     template: templates/soperator-custom-configmaps.yaml
     set:
       customConfigmaps.values.enroot.useDedicatedImageStorage: false
-      customConfigmaps.overrideValues.enroot.useDedicatedImageStorage: true
     documentSelector: *baseConfigMap
     asserts:
       - equal:
           path: data["values.yaml"].enroot.useDedicatedImageStorage
           value: false
 
-  - it: should respect an empty values map even with legacy overrides present
-    template: templates/soperator-custom-configmaps.yaml
+  - it: should ignore legacy overrideValues of dashboards and custom ConfigMaps
+    templates:
+      - templates/monitoring-dashboards.yaml
+      - templates/soperator-custom-configmaps.yaml
     set:
-      customConfigmaps.values: {}
+      soperator.monitoringDashboards.overrideValues.namePrefix: legacy-dashboards
       customConfigmaps.overrideValues.enroot.useDedicatedImageStorage: false
     documentSelector: *baseConfigMap
     asserts:

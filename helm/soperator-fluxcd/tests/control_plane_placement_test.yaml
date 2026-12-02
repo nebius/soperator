@@ -198,18 +198,14 @@ tests:
           path: data["values.yaml"]
           value: {}
 
-  # overrideValues is the documented full escape hatch, so it drops the pin along with
-  # everything else the template would have rendered.
-  - it: should let overrideValues replace the placement
+  - it: should drop the backup placement cleared with null and keep the other defaults
     template: templates/backup.yaml
     set:
-      backup.overrideValues:
-        k8up:
-          skipWithoutAnnotation: false
+      backup.values.nodeSelector: null
     documentSelector: *baseConfigMap
     asserts:
       - notExists:
           path: data["values.yaml"].nodeSelector
       - equal:
           path: data["values.yaml"].k8up.skipWithoutAnnotation
-          value: false
+          value: true
