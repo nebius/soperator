@@ -42,6 +42,11 @@ func TestOTelCollectorRelay(t *testing.T) {
 					"--show-only", "templates/helmrepository.yaml",
 					"--set", fmt.Sprintf("observability.publicEndpointEnabled=%t", public),
 				}
+				region := "eu-north1"
+				if collector.key == "jailLogs" && public {
+					region = "eu-west1"
+					flags = append(flags, "--set-string", prefix+".region="+region)
+				}
 				exporters := []string{collector.localExporter}
 				if public {
 					exporters = append(exporters, "otlp")
@@ -69,6 +74,11 @@ func TestOTelCollectorRelay(t *testing.T) {
 				relay := renderCollectorRelay(t, chart, release, umbrella)
 				require.NotContains(t, relay.Receivers, "zipkin")
 				if collector.key == "jailLogs" {
+					for _, receiver := range []string{"filelog", "filelog/health_checker"} {
+						require.Contains(t, relay.Receivers[receiver]["operators"], map[string]any{
+							"type": "add", "field": `resource["region"]`, "value": region,
+						}, receiver)
+					}
 					for _, disabled := range []string{"otlp", "jaeger", "prometheus"} {
 						require.NotContains(t, relay.Receivers, disabled)
 					}
@@ -131,7 +141,7 @@ func requiredString(t *testing.T, obj *unstructured.Unstructured, fields ...stri
 }
 
 type collectorRelay struct {
-	Receivers  map[string]any
+	Receivers  map[string]map[string]any
 	Exporters  map[string]map[string]any
 	Processors map[string]any
 	Service    struct {

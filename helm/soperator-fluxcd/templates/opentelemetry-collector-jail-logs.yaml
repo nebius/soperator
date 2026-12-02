@@ -37,6 +37,15 @@ spec:
   valuesFrom:
     {{- include "soperator-fluxcd.valuesFrom" (dict "name" $valuesName "references" $collector.valuesFrom) | nindent 4 }}
 ---
-{{- $valuesYaml := include "soperator-fluxcd.otelCollectorValues" (dict "root" $ "collector" "jailLogs" "values" $collector.values) }}
+{{- $values := deepCopy ($collector.values | default dict) }}
+{{- $receivers := ($values.config).receivers | default dict }}
+{{- range $name := list "filelog" "filelog/health_checker" }}
+  {{- range (index $receivers $name).operators }}
+    {{- if and (eq .type "add") (eq .field `resource["region"]`) (not (hasKey . "value")) }}
+      {{- $_ := set . "value" $collector.region }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- $valuesYaml := include "soperator-fluxcd.otelCollectorValues" (dict "root" $ "collector" "jailLogs" "values" $values) }}
 {{ include "soperator-fluxcd.valuesConfigMap" (dict "name" $valuesName "root" $ "yaml" $valuesYaml) }}
 {{- end }}

@@ -799,6 +799,7 @@ observability:
         mode: warn
     jailLogs:
       enabled: true
+      region: eu-north1
       version: 0.149.*
       interval: 15m
       timeout: 30m
@@ -964,7 +965,6 @@ observability:
                   value: "soperator"
                 - type: add
                   field: resource["region"]
-                  value: "eu-north1"
                 - id: extract_directory
                   type: regex_parser
                   parse_from: attributes["log.file.path"]
@@ -1087,7 +1087,6 @@ observability:
                   value: "soperator"
                 - type: add
                   field: resource["region"]
-                  value: "eu-north1"
                 # Add log_type
                 - type: add
                   field: resource["log_type"]
