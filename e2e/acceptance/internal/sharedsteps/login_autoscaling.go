@@ -2,7 +2,6 @@ package sharedsteps
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -30,17 +29,10 @@ const (
 	loginAutoscalingPressurePercent      = int64(30)
 	loginAutoscalingMaxPressureProcesses = int32(16)
 	loginAutoscalingPressurePIDFile      = "/tmp/soperator-acceptance-login-autoscaling.pids"
-	loginAutoscalingHPAResource          = "horizontalpodautoscalers.autoscaling"
-	loginAutoscalingSSHDContainer        = "sshd"
-	loginAutoscalingInstanceLabel        = "app.kubernetes.io/instance"
-	loginAutoscalingComponentLabel       = "app.kubernetes.io/component"
-	loginAutoscalingComponentLabelValue  = "login"
 )
 
 type LoginAutoscaling struct {
-	info    *framework.ClusterInfo
-	runtime framework.Runtime
-	kubectl *framework.KubectlClient
+	loginWorkload
 
 	initialConfigCaptured bool
 	initialSize           int32
@@ -57,9 +49,7 @@ func NewLoginAutoscaling(
 	kubectl *framework.KubectlClient,
 ) *LoginAutoscaling {
 	return &LoginAutoscaling{
-		info:    info,
-		runtime: runtime,
-		kubectl: kubectl,
+		loginWorkload: loginWorkload{info: info, runtime: runtime, kubectl: kubectl},
 	}
 }
 
@@ -113,7 +103,7 @@ func (s *LoginAutoscaling) selectReadyLoginWorkload(ctx context.Context) error {
 		return godog.ErrSkip
 	}
 
-	var cluster kubeobjects.LoginAutoscalingCluster
+	var cluster kubeobjects.SlurmCluster
 	if err = s.kubectl.GetJSON(ctx, &cluster, "get", "slurmcluster", s.info.SlurmClusterName,
 		"-n", framework.SoperatorNamespace, "-o", "json"); err != nil {
 		return fmt.Errorf("read provisioned login autoscaling: %w", err)
@@ -170,7 +160,7 @@ func (s *LoginAutoscaling) waitForLoginHPA(ctx context.Context) error {
 	return s.runtime.WaitFor(ctx, "login HPA with configured bounds and SSHD CPU target",
 		loginAutoscalingTimeout, framework.DefaultPollInterval,
 		func(waitCtx context.Context) (bool, error) {
-			hpa, exists, err := s.loginHPA(waitCtx)
+			hpa, exists, err := s.loginHPA(waitCtx, s.statefulSetName)
 			if err != nil {
 				return false, err
 			}
@@ -184,7 +174,7 @@ func (s *LoginAutoscaling) waitForLoginHPA(ctx context.Context) error {
 			if slices.ContainsFunc(hpa.Spec.Metrics, func(metric autoscalingv2.MetricSpec) bool {
 				cpu := metric.ContainerResource
 				return metric.Type == autoscalingv2.ContainerResourceMetricSourceType && cpu != nil &&
-					cpu.Container == loginAutoscalingSSHDContainer && cpu.Name == corev1.ResourceCPU &&
+					cpu.Container == loginSSHDContainer && cpu.Name == corev1.ResourceCPU &&
 					cpu.Target.Type == autoscalingv2.UtilizationMetricType && cpu.Target.AverageUtilization != nil &&
 					*cpu.Target.AverageUtilization == loginAutoscalingTargetCPU
 			}) {
@@ -218,7 +208,7 @@ func (s *LoginAutoscaling) createLoginCPUPressure(ctx context.Context) error {
 		s.pressurePods = append(s.pressurePods, pod.Name)
 		if _, err := s.runtime.Kubectl().Run(ctx,
 			"exec", "-n", framework.SoperatorNamespace, pod.Name,
-			"-c", loginAutoscalingSSHDContainer, "--", "sh", "-c", script,
+			"-c", loginSSHDContainer, "--", "sh", "-c", script,
 		); err != nil {
 			return fmt.Errorf("create CPU pressure in login pod %s: %w", pod.Name, err)
 		}
@@ -234,7 +224,7 @@ func (s *LoginAutoscaling) waitForLoginScaleUp(ctx context.Context) error {
 	if err := s.runtime.WaitFor(ctx, "login HPA to report maximum desired replicas",
 		loginAutoscalingTimeout, framework.DefaultPollInterval,
 		func(waitCtx context.Context) (bool, error) {
-			hpa, exists, err := s.loginHPA(waitCtx)
+			hpa, exists, err := s.loginHPA(waitCtx, s.statefulSetName)
 			if err != nil {
 				return false, err
 			}
@@ -268,7 +258,7 @@ func (s *LoginAutoscaling) removeLoginCPUPressure(ctx context.Context) error {
 		)
 		if _, err := s.runtime.Kubectl().Run(ctx,
 			"exec", "-n", framework.SoperatorNamespace, podName,
-			"-c", loginAutoscalingSSHDContainer, "--", "sh", "-c", script,
+			"-c", loginSSHDContainer, "--", "sh", "-c", script,
 		); err != nil {
 			problems = append(problems, fmt.Sprintf("%s: %v", podName, err))
 			remainingPods = append(remainingPods, podName)
@@ -285,7 +275,7 @@ func (s *LoginAutoscaling) checkLoginDoesNotScaleDown(ctx context.Context) error
 	if err := s.runtime.WaitFor(ctx, "login CPU utilization below the HPA target",
 		loginAutoscalingTimeout, framework.DefaultPollInterval,
 		func(waitCtx context.Context) (bool, error) {
-			hpa, exists, err := s.loginHPA(waitCtx)
+			hpa, exists, err := s.loginHPA(waitCtx, s.statefulSetName)
 			if err != nil {
 				return false, err
 			}
@@ -294,7 +284,7 @@ func (s *LoginAutoscaling) checkLoginDoesNotScaleDown(ctx context.Context) error
 			}
 			for _, metric := range hpa.Status.CurrentMetrics {
 				if metric.Type != autoscalingv2.ContainerResourceMetricSourceType || metric.ContainerResource == nil ||
-					metric.ContainerResource.Container != loginAutoscalingSSHDContainer ||
+					metric.ContainerResource.Container != loginSSHDContainer ||
 					metric.ContainerResource.Name != corev1.ResourceCPU {
 					continue
 				}
@@ -336,13 +326,7 @@ func (s *LoginAutoscaling) waitForLoginScaleDown(ctx context.Context) error {
 }
 
 func (s *LoginAutoscaling) waitForLoginHPARemoval(ctx context.Context) error {
-	return s.runtime.WaitFor(ctx, "login HPA removal",
-		loginAutoscalingTimeout, framework.DefaultPollInterval,
-		func(waitCtx context.Context) (bool, error) {
-			_, exists, err := s.loginHPA(waitCtx)
-			return !exists, err
-		},
-	)
+	return s.waitLoginHPA(ctx, s.statefulSetName, false, loginAutoscalingTimeout)
 }
 
 func (s *LoginAutoscaling) waitForReadyLoginReplicas(ctx context.Context, expected int32) error {
@@ -409,57 +393,6 @@ func (s *LoginAutoscaling) observePodSnapshot(ctx context.Context, expected map[
 	}
 }
 
-func (s *LoginAutoscaling) loginStatefulSet(ctx context.Context) (kubeobjects.LoginStatefulSet, error) {
-	var statefulSets kubeobjects.LoginStatefulSetList
-	if err := s.kubectl.GetJSON(ctx, &statefulSets,
-		"get", kruiseStatefulSetResource,
-		"-n", framework.SoperatorNamespace,
-		"-l", s.loginSelector(), "-o", "json",
-	); err != nil {
-		return kubeobjects.LoginStatefulSet{}, fmt.Errorf("list login StatefulSets: %w", err)
-	}
-	if len(statefulSets.Items) != 1 {
-		return kubeobjects.LoginStatefulSet{}, fmt.Errorf("found %d login StatefulSets, expected 1", len(statefulSets.Items))
-	}
-	return statefulSets.Items[0], nil
-}
-
-func (s *LoginAutoscaling) loginPods(ctx context.Context) ([]corev1.Pod, error) {
-	var pods corev1.PodList
-	if err := s.kubectl.GetJSON(ctx, &pods,
-		"get", "pods", "-n", framework.SoperatorNamespace,
-		"-l", s.loginSelector(), "-o", "json",
-	); err != nil {
-		return nil, fmt.Errorf("list login pods: %w", err)
-	}
-	return pods.Items, nil
-}
-
-func (s *LoginAutoscaling) loginHPA(ctx context.Context) (autoscalingv2.HorizontalPodAutoscaler, bool, error) {
-	var hpa autoscalingv2.HorizontalPodAutoscaler
-	output, err := s.runtime.Kubectl().Run(ctx,
-		"get", loginAutoscalingHPAResource, s.statefulSetName,
-		"-n", framework.SoperatorNamespace, "--ignore-not-found", "-o", "json",
-	)
-	if err != nil {
-		return hpa, false, fmt.Errorf("get login HPA: %w", err)
-	}
-	if strings.TrimSpace(output) == "" {
-		return hpa, false, nil
-	}
-	if err := json.Unmarshal([]byte(output), &hpa); err != nil {
-		return hpa, false, fmt.Errorf("decode login HPA: %w", err)
-	}
-	return hpa, true, nil
-}
-
-func (s *LoginAutoscaling) loginSelector() string {
-	return fmt.Sprintf("%s=%s,%s=%s",
-		loginAutoscalingInstanceLabel, s.info.SlurmClusterName,
-		loginAutoscalingComponentLabel, loginAutoscalingComponentLabelValue,
-	)
-}
-
 func (s *LoginAutoscaling) restoreInitialLoginConfig(ctx context.Context) error {
 	if err := s.updateLoginHelmValues(ctx, s.initialSize, false, true); err != nil {
 		return err
@@ -474,7 +407,7 @@ func (s *LoginAutoscaling) restoreInitialLoginConfig(ctx context.Context) error 
 
 func loginPressureProcessCount(pod corev1.Pod) (int32, error) {
 	for _, container := range pod.Spec.Containers {
-		if container.Name != loginAutoscalingSSHDContainer {
+		if container.Name != loginSSHDContainer {
 			continue
 		}
 		cpuRequest := container.Resources.Requests.Cpu().MilliValue()
@@ -493,20 +426,5 @@ func loginPressureProcessCount(pod corev1.Pod) (int32, error) {
 		}
 		return processes, nil
 	}
-	return 0, fmt.Errorf("login pod %s has no %s container", pod.Name, loginAutoscalingSSHDContainer)
-}
-
-func snapshotPods(pods []corev1.Pod) map[string]string {
-	snapshot := make(map[string]string, len(pods))
-	for _, pod := range pods {
-		snapshot[pod.Name] = string(pod.UID)
-	}
-	return snapshot
-}
-
-func replicaValue(replicas *int32) any {
-	if replicas == nil {
-		return "<nil>"
-	}
-	return *replicas
+	return 0, fmt.Errorf("login pod %s has no %s container", pod.Name, loginSSHDContainer)
 }

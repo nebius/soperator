@@ -9,6 +9,102 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestOverrideTestValuesMixedProfile(t *testing.T) {
+	p := mixedGPUProfile()
+	vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", Profile: p})
+	require.NoError(t, err)
+	data, err := json.Marshal(vars)
+	require.NoError(t, err)
+	var rendered struct {
+		Workers []struct {
+			Name     string `json:"name"`
+			Size     int    `json:"size"`
+			Resource struct {
+				Platform string `json:"platform"`
+				Preset   string `json:"preset"`
+			} `json:"resource"`
+			GPUCluster *struct {
+				Fabric string `json:"infiniband_fabric"`
+			} `json:"gpu_cluster"`
+			CreatePartition bool `json:"create_partition"`
+		} `json:"slurm_nodeset_workers"`
+		Partitions []struct {
+			Name             string   `json:"name"`
+			IsAll            bool     `json:"is_all"`
+			SlurmNodeSetRefs []string `json:"slurm_nodeset_refs"`
+			Topology         string   `json:"topology"`
+			Config           string   `json:"config"`
+		} `json:"slurm_nodesets_partitions"`
+	}
+	require.NoError(t, json.Unmarshal(data, &rendered))
+	require.Len(t, rendered.Workers, 3)
+	var total int
+	for i, worker := range rendered.Workers {
+		ns := p.NodeSets[i]
+		assert.Equal(t, ns.Name, worker.Name)
+		assert.Equal(t, ns.Size, worker.Size)
+		assert.Equal(t, ns.Platform, worker.Resource.Platform)
+		assert.Equal(t, ns.Preset, worker.Resource.Preset)
+		assert.True(t, worker.CreatePartition)
+		total += worker.Size
+		if ns.InfinibandFabric == "" {
+			assert.Nil(t, worker.GPUCluster)
+			continue
+		}
+		require.NotNil(t, worker.GPUCluster)
+		assert.Equal(t, ns.InfinibandFabric, worker.GPUCluster.Fabric)
+	}
+	assert.Equal(t, 6, total)
+	require.Len(t, rendered.Partitions, 4)
+	assert.Equal(t, "main", rendered.Partitions[0].Name)
+	assert.True(t, rendered.Partitions[0].IsAll)
+	assert.Contains(t, rendered.Partitions[0].Config, "Default=YES")
+	assert.Equal(t, "hidden", rendered.Partitions[1].Name)
+	assert.True(t, rendered.Partitions[1].IsAll)
+	assert.Contains(t, rendered.Partitions[1].Config, "Hidden=YES")
+	for i, partition := range rendered.Partitions[2:] {
+		assert.Equal(t, p.Partitions[i].Name, partition.Name)
+		assert.Equal(t, p.Partitions[i].NodeSets, partition.SlurmNodeSetRefs)
+		assert.False(t, partition.IsAll)
+		assert.Equal(t, "flat", partition.Topology)
+		assert.Contains(t, partition.Config, "Default=NO")
+	}
+}
+
+func TestOverrideTestValuesDefaultPartitions(t *testing.T) {
+	vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", Profile: validProfile()})
+	require.NoError(t, err)
+	partitions, ok := vars["slurm_nodesets_partitions"].([]interface{})
+	require.True(t, ok)
+	require.Len(t, partitions, 2)
+	assert.Equal(t, "main", partitions[0].(map[string]interface{})["name"])
+	assert.Equal(t, "hidden", partitions[1].(map[string]interface{})["name"])
+}
+
+func TestOverrideTestValuesSSHFeatures(t *testing.T) {
+	for _, profile := range []Profile{
+		validProfile(),
+		mixedGPUProfile(),
+		{NodeSets: []NodeSetDef{{Name: "cpu", Platform: "cpu-d3", Preset: "16vcpu-64gb", Size: 1}}},
+	} {
+		vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", Profile: profile})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]interface{}{
+			"enabled": true,
+			"spec": map[string]interface{}{
+				"size_gibibytes":  93,
+				"filesystem_type": "ext4",
+				"disk_type":       "NETWORK_SSD_IO_M3",
+			},
+		}, vars["slurm_login_image_disk"])
+		assert.Equal(t, true, vars["slurm_login_user_isolation_enabled"])
+		policy, ok := vars["pam_slurm_adopt"].(map[string]interface{})
+		require.True(t, ok)
+		assert.Equal(t, true, policy["enabled"])
+		assert.Equal(t, []string{"bob", "dockeruser"}, policy["exempt_users"])
+	}
+}
+
 func TestOverrideTestValuesNFS(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -34,7 +130,7 @@ func TestOverrideTestValuesNFS(t *testing.T) {
 			})
 			require.NoError(t, err)
 			assert.Equal(t, map[string]interface{}{
-				"enabled": tc.enabled,
+				"enabled": true,
 				"spec": map[string]interface{}{
 					"version": tc.version, "use_stable_repo": !tc.unstable,
 					"size_gibibytes": 3720, "threads": 32, "disk_type": "NETWORK_SSD_IO_M3",
@@ -42,36 +138,6 @@ func TestOverrideTestValuesNFS(t *testing.T) {
 				},
 			}, result["nfs_in_k8s"])
 		})
-	}
-}
-
-func TestOverrideTestValuesProfilePartitions(t *testing.T) {
-	p := validProfile()
-	p.NodeSets = []NodeSetDef{
-		{Name: "worker-h100", Platform: "gpu-h100-sxm", Preset: "8gpu-128vcpu-1600gb", Size: 2},
-		{Name: "worker-h200", Platform: "gpu-h200-sxm", Preset: "8gpu-128vcpu-1600gb", Size: 2},
-		{Name: "worker-cpu", Platform: "cpu-d3", Preset: "8vcpu-32gb", Size: 2},
-	}
-	p.Partitions = []PartitionDef{
-		{Name: "gpu", NodeSets: []string{"worker-h100", "worker-h200"}},
-		{Name: "cpu", NodeSets: []string{"worker-cpu"}},
-		{Name: "h100", NodeSets: []string{"worker-h100"}},
-		{Name: "h200", NodeSets: []string{"worker-h200"}},
-	}
-	require.NoError(t, p.Validate())
-	vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", Profile: p})
-	require.NoError(t, err)
-	partitions := vars["slurm_nodesets_partitions"].([]interface{})
-	require.Len(t, partitions, 6)
-	assert.Equal(t, "main", partitions[0].(map[string]interface{})["name"])
-	assert.Equal(t, "hidden", partitions[1].(map[string]interface{})["name"])
-	for i, partition := range p.Partitions {
-		got := partitions[i+2].(map[string]interface{})
-		assert.Equal(t, partition.Name, got["name"])
-		assert.Equal(t, partition.NodeSets, got["slurm_nodeset_refs"])
-		assert.Equal(t, false, got["is_all"])
-		assert.Equal(t, "flat", got["topology"])
-		assert.Contains(t, got["config"], "Default=NO")
 	}
 }
 
@@ -95,23 +161,20 @@ func TestOverrideTestValuesKeepsReleaseDefaultNFS(t *testing.T) {
 }
 
 func TestOverrideTestValuesWithoutNFS(t *testing.T) {
-	result, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", NFSVersion: "1.2.2"})
-	require.NoError(t, err)
-	assert.NotContains(t, result, "nfs_in_k8s")
-	result, err = overrideTestValues(map[string]interface{}{"nfs_in_k8s": nil}, Config{SoperatorVersion: "5.0.0", NFSVersion: "1.2.2"})
-	require.NoError(t, err)
-	assert.Nil(t, result["nfs_in_k8s"])
 	for _, nfs := range []map[string]interface{}{
+		nil,
 		{"enabled": false},
 		{"enabled": false, "spec": nil},
 	} {
-		expected := map[string]interface{}{}
-		for key, value := range nfs {
-			expected[key] = value
-		}
-		result, err = overrideTestValues(map[string]interface{}{"nfs_in_k8s": nfs}, Config{SoperatorVersion: "5.0.0", NFSVersion: "1.2.2"})
+		result, err := overrideTestValues(map[string]interface{}{"nfs_in_k8s": nfs}, Config{SoperatorVersion: "5.0.0", NFSVersion: "1.2.2"})
 		require.NoError(t, err)
-		assert.Equal(t, expected, result["nfs_in_k8s"])
+		assert.Equal(t, map[string]interface{}{
+			"enabled": true,
+			"spec": map[string]interface{}{
+				"size_gibibytes": 3720, "disk_type": "NETWORK_SSD_IO_M3", "filesystem_type": "ext4", "threads": 128,
+				"node_group": map[string]interface{}{"resource": map[string]interface{}{"platform": "cpu-d3"}},
+			},
+		}, result["nfs_in_k8s"])
 	}
 }
 
@@ -142,29 +205,6 @@ func TestOverrideTestValuesEnablesTailscale(t *testing.T) {
 	result, err := overrideTestValues(map[string]interface{}{"tailscale_enabled": false}, Config{SoperatorVersion: "5.0.0"})
 	require.NoError(t, err)
 	assert.Equal(t, true, result["tailscale_enabled"])
-}
-
-func TestOverrideTestValuesSSHFeatures(t *testing.T) {
-	for _, profile := range []Profile{
-		validProfile(),
-		{NodeSets: []NodeSetDef{{Name: "cpu", Platform: "cpu-d3", Preset: "16vcpu-64gb", Size: 1}}},
-	} {
-		vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", Profile: profile})
-		require.NoError(t, err)
-		assert.Equal(t, map[string]interface{}{
-			"enabled": true,
-			"spec": map[string]interface{}{
-				"size_gibibytes":  93,
-				"filesystem_type": "ext4",
-				"disk_type":       "NETWORK_SSD_IO_M3",
-			},
-		}, vars["slurm_login_image_disk"])
-		assert.Equal(t, true, vars["slurm_login_user_isolation_enabled"])
-		policy, ok := vars["pam_slurm_adopt"].(map[string]interface{})
-		require.True(t, ok)
-		assert.Equal(t, true, policy["enabled"])
-		assert.Equal(t, []string{"bob", "dockeruser"}, policy["exempt_users"])
-	}
 }
 
 func TestOverrideTestValuesCreatesWorkerPartitions(t *testing.T) {

@@ -64,7 +64,7 @@ func TestDropInMemoryJailSubMounts(t *testing.T) {
 	assert.Equal(t, []string{"memory", "memory-slash"}, droppedNames)
 	assert.Equal(t, []string{"memory-nested", "memory-data"}, keptNames)
 
-	sts, err := worker.RenderNodeSetStatefulSet(nodeSet, &slurmv1.Secrets{}, consts.CGroupV2, false, false)
+	sts, err := worker.RenderNodeSetStatefulSet(nodeSet, &slurmv1.Secrets{}, false, false)
 	require.NoError(t, err)
 	for _, volume := range sts.Spec.Template.Spec.Volumes {
 		assert.NotContains(t, []string{"memory", "memory-slash"}, volume.Name)

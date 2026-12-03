@@ -16,6 +16,7 @@ controllerManager:
       # - --static-worker-recreate-delay=100s
     controllersEnabled:
       cluster: true
+      loginupdate: true
       nodeconfigurator: true
       nodeset: true
       rollingupdate: true
@@ -36,7 +37,7 @@ controllerManager:
       topologyLabelPrefix: "topology.nebius.com"
     image:
       repository: cr.nebius.cloud/soperator/slurm-operator
-      tag: 5.0.0
+      tag: 5.1.0
     imagePullPolicy: Always
     imagePullSecrets: []
     resources:

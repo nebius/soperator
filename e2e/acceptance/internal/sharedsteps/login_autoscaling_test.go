@@ -54,7 +54,7 @@ func TestValidateLoginAutoscalingConfig(t *testing.T) {
 			if f.raw != "" {
 				config = f.raw
 			}
-			var cluster kubeobjects.LoginAutoscalingCluster
+			var cluster kubeobjects.SlurmCluster
 			cluster.Spec.SlurmNodes.Login.Size = f.size
 			cluster.Spec.SlurmNodes.Login.Autoscaling = jsontext.Value(config)
 			steps := LoginAutoscaling{initialSize: loginAutoscalingInitialSize, maxReplicas: loginAutoscalingMaxReplicas}
@@ -72,7 +72,7 @@ func TestValidateLoginAutoscalingConfigUsesScenarioBounds(t *testing.T) {
 	steps := LoginAutoscaling{initialSize: 4, maxReplicas: 6}
 	for _, enabled := range []bool{true, false} {
 		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
-			var cluster kubeobjects.LoginAutoscalingCluster
+			var cluster kubeobjects.SlurmCluster
 			cluster.Spec.SlurmNodes.Login.Size = 1
 			cluster.Spec.SlurmNodes.Login.Autoscaling = jsontext.Value(fmt.Sprintf(
 				`{"enabled":%t,"minReplicas":%d,"maxReplicas":%d,"targetCPUUtilizationPercentage":%d}`,
@@ -241,7 +241,7 @@ func TestLoginHelmUpdateRetries(t *testing.T) {
 					return "", nil
 				}
 			})
-			steps := LoginAutoscaling{runtime: runtime}
+			steps := LoginAutoscaling{loginWorkload: loginWorkload{runtime: runtime}}
 
 			err := steps.changeFixedLoginSize(t.Context())
 
@@ -282,7 +282,11 @@ func TestLoginAutoscalingCleanupAfterEnablementFailure(t *testing.T) {
 	})
 	var release loginHelmRelease
 	require.NoError(t, json.Unmarshal([]byte(original), &release))
-	steps := LoginAutoscaling{runtime: runtime, initialSize: loginAutoscalingInitialSize, initialHelmValues: release.Spec.Values}
+	steps := LoginAutoscaling{
+		loginWorkload:     loginWorkload{runtime: runtime},
+		initialSize:       loginAutoscalingInitialSize,
+		initialHelmValues: release.Spec.Values,
+	}
 
 	require.ErrorIs(t, steps.enableLoginAutoscaling(t.Context()), stop)
 	require.True(t, steps.initialConfigCaptured)
@@ -319,7 +323,11 @@ func TestLoginAutoscalingCleanupSkipsWaitAfterRestoreFailure(t *testing.T) {
 					return "", nil
 				}
 			})
-			steps := LoginAutoscaling{runtime: runtime, initialConfigCaptured: true, initialSize: loginAutoscalingInitialSize}
+			steps := LoginAutoscaling{
+				loginWorkload:         loginWorkload{runtime: runtime},
+				initialConfigCaptured: true,
+				initialSize:           loginAutoscalingInitialSize,
+			}
 
 			steps.CleanupAndReset(t.Context())
 

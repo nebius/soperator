@@ -204,7 +204,7 @@ func (s *LoginAutoscaling) waitForLoginConfig(ctx context.Context, size int32, e
 	return s.runtime.WaitFor(ctx, "SlurmCluster login configuration from Helm",
 		loginAutoscalingTimeout, framework.DefaultPollInterval,
 		func(waitCtx context.Context) (bool, error) {
-			var cluster kubeobjects.LoginAutoscalingCluster
+			var cluster kubeobjects.SlurmCluster
 			if err := s.kubectl.GetJSON(waitCtx, &cluster, "get", "slurmcluster", s.info.SlurmClusterName,
 				"-n", framework.SoperatorNamespace, "-o", "json"); err != nil {
 				return false, err
@@ -214,7 +214,7 @@ func (s *LoginAutoscaling) waitForLoginConfig(ctx context.Context, size int32, e
 		})
 }
 
-func (s *LoginAutoscaling) validateLoginAutoscalingConfig(cluster kubeobjects.LoginAutoscalingCluster, size int32, enabled bool) error {
+func (s *LoginAutoscaling) validateLoginAutoscalingConfig(cluster kubeobjects.SlurmCluster, size int32, enabled bool) error {
 	login := cluster.Spec.SlurmNodes.Login
 	var autoscaling struct {
 		Enabled   *bool `json:"enabled"`

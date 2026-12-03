@@ -27723,14 +27723,6 @@ spec:
           spec:
             description: SlurmClusterSpec defines the desired state of SlurmCluster
             properties:
-              cgroupVersion:
-                default: v2
-                description: CgroupVersion defines the version of the cgroup used
-                  by Slurm workers.
-                enum:
-                - v1
-                - v2
-                type: string
               crVersion:
                 description: CRVersion defines the version of the Operator the Custom
                   Resource belongs to
@@ -27741,6 +27733,7 @@ spec:
                   All options are provided as a raw string.
                   Soperator does not guarantee the validity of the raw configuration.
                   Raw config is appended to the generated cgroup.conf content.
+                  CgroupPlugin is managed by Soperator, which always uses cgroup/v2, so a CgroupPlugin line here is ignored.
                 type: string
               customSlurmConfig:
                 description: |-
@@ -40130,6 +40123,15 @@ spec:
                         description: SSSDLdapCAConfigMapRefName is the name of the
                           ConfigMap containing LDAP CA certificates for the sssd sidecar.
                         type: string
+                      terminationGracePeriodSeconds:
+                        default: 120
+                        description: |-
+                          TerminationGracePeriodSeconds is the time allowed for the controller pod to shut down,
+                          including saving slurmctld state, before Kubernetes forcibly terminates it.
+                          Zero requests immediate termination.
+                        format: int64
+                        minimum: 0
+                        type: integer
                       volumes:
                         description: Volumes represents the volume configurations
                           for the controller node
@@ -47841,6 +47843,41 @@ spec:
                       sssdLdapCAConfigMapRefName:
                         description: SSSDLdapCAConfigMapRefName is the name of the
                           ConfigMap containing LDAP CA certificates for the sssd sidecar.
+                        type: string
+                      updatePolicy:
+                        description: |-
+                          UpdatePolicy controls delayed replacement of outdated login pods when UpdateStrategy is delayedRollout.
+                          Omitted settings use the default notice without a maintenance schedule.
+                          Policy edits recalculate existing deadlines from each pod's original announcement time.
+                          A recalculated deadline may move earlier or later; the announcement time is preserved.
+                        properties:
+                          minNotice:
+                            default: 720h
+                            description: |-
+                              MinNotice is the minimum delay before an automatic replacement, expressed as a Go duration.
+                              An explicit zero disables the delay; omitted values default to 720h (30 days).
+                            type: string
+                            x-kubernetes-validations:
+                            - message: minNotice must not be negative
+                              rule: duration(self) >= duration('0s')
+                          schedule:
+                            description: |-
+                              Schedule optionally aligns replacement with the first maintenance time at or after the notice period.
+                              When omitted, the deadline is exactly MinNotice after announcement.
+                              A configured value must be a nonempty standard five-field cron expression.
+                              Cron defaults to UTC and accepts a CRON_TZ or TZ timezone prefix.
+                              Aliases and interval descriptors are not supported.
+                            minLength: 1
+                            type: string
+                        type: object
+                      updateStrategy:
+                        default: delayedRollout
+                        description: |-
+                          UpdateStrategy selects delayed operator-managed replacement (delayedRollout) or immediate
+                          StatefulSet rolling replacement (rollingUpdate). Omitted values default to delayedRollout.
+                        enum:
+                        - delayedRollout
+                        - rollingUpdate
                         type: string
                       userIsolation:
                         description: UserIsolation defines per-user cgroup resource
