@@ -88,21 +88,14 @@ func BuildSlurmClusterFrom(ctx context.Context, cluster *slurmv1.SlurmCluster, n
 		),
 	}
 
-	// Apply cluster-wide ExtraLabels/ExtraAnnotations to every component.
-	for _, m := range []*map[string]string{
-		&res.NodeController.Labels, &res.NodeAccounting.Labels, &res.NodeRest.Labels,
-		&res.NodeLogin.Labels, &res.SlurmExporter.Labels, &res.SConfigController.Labels,
-		&res.PopulateJail.Labels,
-	} {
-		*m = mergeClusterExtra(cluster.Spec.ExtraLabels, *m)
-	}
-	for _, m := range []*map[string]string{
-		&res.NodeController.Annotations, &res.NodeAccounting.Annotations, &res.NodeRest.Annotations,
-		&res.NodeLogin.Annotations, &res.SlurmExporter.Annotations, &res.SConfigController.Annotations,
-		&res.PopulateJail.Annotations,
-	} {
-		*m = mergeClusterExtra(cluster.Spec.ExtraAnnotations, *m)
-	}
+	labels, annotations := cluster.Spec.ExtraLabels, cluster.Spec.ExtraAnnotations
+	res.NodeController.Labels, res.NodeController.Annotations = labels, annotations
+	res.NodeAccounting.Labels, res.NodeAccounting.Annotations = labels, annotations
+	res.NodeRest.Labels, res.NodeRest.Annotations = labels, annotations
+	res.NodeLogin.Labels, res.NodeLogin.Annotations = labels, annotations
+	res.SlurmExporter.Labels, res.SlurmExporter.Annotations = labels, annotations
+	res.SConfigController.Labels, res.SConfigController.Annotations = labels, annotations
+	res.PopulateJail.Labels, res.PopulateJail.Annotations = labels, annotations
 
 	if err := res.Validate(ctx); err != nil {
 		logger.Error(err, "SlurmCluster validation failed")

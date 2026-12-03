@@ -1,8 +1,6 @@
 package sconfigcontroller
 
 import (
-	"maps"
-
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -43,18 +41,12 @@ func BasePodTemplateSpec(
 		}
 	}
 
-	labels := maps.Clone(matchLabels)
-	common.MergeExtraLabels(labels, sConfigController.Labels)
-
-	annotations := map[string]string{
-		consts.AnnotationDefaultContainerName: consts.ContainerNameSConfigController,
-	}
-	common.MergeExtraAnnotations(annotations, sConfigController.Annotations)
-
 	res := &corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{
-			Labels:      labels,
-			Annotations: annotations,
+			Labels: common.WithExtra(matchLabels, sConfigController.Labels),
+			Annotations: common.WithExtra(map[string]string{
+				consts.AnnotationDefaultContainerName: consts.ContainerNameSConfigController,
+			}, sConfigController.Annotations),
 		},
 		Spec: corev1.PodSpec{
 			HostUsers:         sConfigController.HostUsers,

@@ -17,7 +17,7 @@ func RenderK8sCronJob(
 	clusterExtraLabels, clusterExtraAnnotations map[string]string,
 ) (batchv1.CronJob, error) {
 	labels := common.RenderLabels(consts.ComponentTypeSoperatorChecks, check.Spec.SlurmClusterRefName)
-	common.MergeExtraLabels(labels, clusterExtraLabels)
+	labels = common.WithExtra(labels, clusterExtraLabels)
 
 	var podTemplateSpec corev1.PodTemplateSpec
 

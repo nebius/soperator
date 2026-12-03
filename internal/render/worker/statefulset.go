@@ -32,7 +32,7 @@ func RenderNodeSetStatefulSet(
 	labels := common.RenderLabels(consts.ComponentTypeNodeSet, nodeSet.ParentalCluster.Name)
 	labels[consts.LabelNodeSetKey] = nodeSet.Name
 	labels[consts.LabelWorkerKey] = consts.LabelWorkerValue
-	common.MergeExtraLabels(labels, nodeSet.Labels)
+	labels = common.WithExtra(labels, nodeSet.Labels)
 	matchLabels := common.RenderMatchLabels(consts.ComponentTypeNodeSet, nodeSet.ParentalCluster.Name)
 	matchLabels[consts.LabelNodeSetKey] = nodeSet.Name
 
@@ -225,9 +225,7 @@ func renderUpdateStrategies(nodeSet *values.SlurmNodeSet) (kruisev1b1.StatefulSe
 }
 
 func renderNodeSetAnnotations(nodeSet *values.SlurmNodeSet) map[string]string {
-	annotations := common.RenderDefaultContainerAnnotation(consts.ContainerNameSlurmd)
-	common.MergeExtraAnnotations(annotations, nodeSet.Annotations)
-	return annotations
+	return common.WithExtra(common.RenderDefaultContainerAnnotation(consts.ContainerNameSlurmd), nodeSet.Annotations)
 }
 
 // calculateReplicasAndReserveOrdinals calculates the replicas and reserveOrdinals for ephemeral nodes.

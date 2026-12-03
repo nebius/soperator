@@ -1,7 +1,6 @@
 package accounting
 
 import (
-	"maps"
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
@@ -90,16 +89,12 @@ func BasePodTemplateSpec(
 		})
 	}
 
-	labels := maps.Clone(matchLabels)
-	common.MergeExtraLabels(labels, accounting.Labels)
-
-	annotations := common.RenderDefaultContainerAnnotation(consts.ContainerNameAccounting)
-	common.MergeExtraAnnotations(annotations, accounting.Annotations)
-
 	res := &corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{
-			Labels:      labels,
-			Annotations: annotations,
+			Labels: common.WithExtra(matchLabels, accounting.Labels),
+			Annotations: common.WithExtra(
+				common.RenderDefaultContainerAnnotation(consts.ContainerNameAccounting), accounting.Annotations,
+			),
 		},
 		Spec: corev1.PodSpec{
 			HostUsers:         accounting.HostUsers,

@@ -37,10 +37,7 @@ func RenderStatefulSet(
 
 	labels := common.RenderLabels(consts.ComponentTypeLogin, clusterName)
 	matchLabels := common.RenderMatchLabels(consts.ComponentTypeLogin, clusterName)
-	common.MergeExtraLabels(labels, login.Labels)
-
-	annotations := renderPodAnnotations()
-	common.MergeExtraAnnotations(annotations, login.Annotations)
+	labels = common.WithExtra(labels, login.Labels)
 
 	nodeFilter := utils.MustGetBy(
 		nodeFilters,
@@ -97,7 +94,7 @@ func RenderStatefulSet(
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels:      labels,
-					Annotations: annotations,
+					Annotations: common.WithExtra(renderPodAnnotations(), login.Annotations),
 				},
 				Spec: corev1.PodSpec{
 					HostUsers:        login.HostUsers,

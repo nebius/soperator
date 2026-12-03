@@ -34,12 +34,7 @@ func RenderStatefulSet(
 
 	labels[consts.LabelControllerType] = consts.LabelControllerTypeMain
 	matchLabels[consts.LabelControllerType] = consts.LabelControllerTypeMain
-	common.MergeExtraLabels(labels, controller.Labels)
-
-	annotations := map[string]string{
-		consts.AnnotationDefaultContainerName: consts.ContainerNameSlurmctld,
-	}
-	common.MergeExtraAnnotations(annotations, controller.Annotations)
+	labels = common.WithExtra(labels, controller.Labels)
 
 	nodeFilter := sliceutils.MustGetBy(
 		nodeFilters,
@@ -108,8 +103,10 @@ func RenderStatefulSet(
 			},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels:      labels,
-					Annotations: annotations,
+					Labels: labels,
+					Annotations: common.WithExtra(map[string]string{
+						consts.AnnotationDefaultContainerName: consts.ContainerNameSlurmctld,
+					}, controller.Annotations),
 				},
 				Spec: corev1.PodSpec{
 					ReadinessGates: []corev1.PodReadinessGate{

@@ -3,7 +3,6 @@ package common
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"path"
 
 	corev1 "k8s.io/api/core/v1"
@@ -55,15 +54,12 @@ func renderVolumeClaimTemplate(
 	pvcClaimSpec corev1.PersistentVolumeClaimSpec,
 	extraLabels, extraAnnotations map[string]string,
 ) corev1.PersistentVolumeClaim {
-	labels := RenderLabels(componentType, clusterName)
-	MergeExtraLabels(labels, extraLabels)
-
 	return corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:        pvcName,
 			Namespace:   namespace,
-			Labels:      labels,
-			Annotations: maps.Clone(extraAnnotations),
+			Labels:      WithExtra(RenderLabels(componentType, clusterName), extraLabels),
+			Annotations: WithExtra(nil, extraAnnotations),
 		},
 		Spec: pvcClaimSpec,
 	}

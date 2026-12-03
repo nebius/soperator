@@ -1500,15 +1500,15 @@ func TestRenderNodeSetStatefulSet_EphemeralNodesReserveOrdinals(t *testing.T) {
 	}
 }
 
-func TestRenderNodeSetStatefulSet_CustomLabelsAndAnnotations(t *testing.T) {
-	nodeSet := &values.SlurmNodeSet{
+func newNodeSetWithExtras(labels, annotations map[string]string) *values.SlurmNodeSet {
+	return &values.SlurmNodeSet{
 		Name: "test-nodeset",
 		ParentalCluster: client.ObjectKey{
 			Namespace: "test-namespace",
 			Name:      "test-cluster",
 		},
-		Labels:      map[string]string{"gcore.com/flavor": "gpu-8x-h100"},
-		Annotations: map[string]string{"gcore.com/note": "abc"},
+		Labels:      labels,
+		Annotations: annotations,
 		ContainerSlurmd: values.Container{
 			NodeContainer: slurmv1.NodeContainer{
 				Image:           "test-image",
@@ -1539,6 +1539,10 @@ func TestRenderNodeSetStatefulSet_CustomLabelsAndAnnotations(t *testing.T) {
 		SSHDConfigMapName:        "sshd-config",
 		GPU:                      &slurmv1alpha1.GPUSpec{Enabled: false},
 	}
+}
+
+func renderNodeSetStatefulSetWithExtras(t *testing.T, nodeSet *values.SlurmNodeSet) kruisev1b1.StatefulSet {
+	t.Helper()
 
 	result, err := worker.RenderNodeSetStatefulSet(
 		nodeSet,
@@ -1548,8 +1552,63 @@ func TestRenderNodeSetStatefulSet_CustomLabelsAndAnnotations(t *testing.T) {
 	)
 	assert.NoError(t, err)
 
+	return result
+}
+
+func TestRenderNodeSetStatefulSet_CustomLabelsAndAnnotations(t *testing.T) {
+	result := renderNodeSetStatefulSetWithExtras(t, newNodeSetWithExtras(
+		map[string]string{"gcore.com/flavor": "gpu-8x-h100"},
+		map[string]string{"gcore.com/note": "abc"},
+	))
+
 	assert.Equal(t, "gpu-8x-h100", result.Labels["gcore.com/flavor"])
 	assert.Equal(t, "gpu-8x-h100", result.Spec.Template.Labels["gcore.com/flavor"])
 	assert.Equal(t, consts.LabelWorkerValue, result.Spec.Template.Labels[consts.LabelWorkerKey])
 	assert.Equal(t, "abc", result.Spec.Template.Annotations["gcore.com/note"])
+}
+
+func TestRenderNodeSetStatefulSet_ExtraLabelsDoNotOverrideSelector(t *testing.T) {
+	selector := renderNodeSetStatefulSetWithExtras(t, newNodeSetWithExtras(nil, nil)).Spec.Selector.MatchLabels
+	assert.NotEmpty(t, selector)
+
+	hijack := make(map[string]string, len(selector))
+	for k := range selector {
+		hijack[k] = "hijacked"
+	}
+
+	result := renderNodeSetStatefulSetWithExtras(t, newNodeSetWithExtras(hijack, nil))
+
+	assert.Equal(t, selector, result.Spec.Selector.MatchLabels)
+	for k, v := range selector {
+		assert.Equal(t, v, result.Spec.Template.Labels[k], "pod template label %q must match the selector", k)
+		assert.Equal(t, v, result.Labels[k], "StatefulSet label %q must not be overridden", k)
+	}
+}
+
+func TestRenderNodeSetStatefulSet_ExtraLabelsAndAnnotationsOnClaimTemplates(t *testing.T) {
+	nodeSet := newNodeSetWithExtras(
+		map[string]string{
+			"gcore.com/project-id":   "123",
+			consts.LabelComponentKey: "hijacked",
+		},
+		map[string]string{"gcore.com/note": "abc"},
+	)
+	nodeSet.CustomVolumeMounts = []slurmv1alpha1.NodeVolumeMount{{
+		Name:      "scratch",
+		MountPath: "/mnt/scratch",
+		VolumeClaimTemplateSpec: &corev1.PersistentVolumeClaimSpec{
+			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+		},
+	}}
+
+	result := renderNodeSetStatefulSetWithExtras(t, nodeSet)
+
+	if assert.Len(t, result.Spec.VolumeClaimTemplates, 1) {
+		pvc := result.Spec.VolumeClaimTemplates[0]
+		assert.Equal(t, "scratch", pvc.Name)
+		assert.Equal(t, "123", pvc.Labels["gcore.com/project-id"])
+		assert.Equal(t, "abc", pvc.Annotations["gcore.com/note"])
+		assert.Equal(t, consts.ComponentTypeNodeSet.String(), pvc.Labels[consts.LabelComponentKey],
+			"operator-owned labels must not be overridden")
+	}
 }

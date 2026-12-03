@@ -32,7 +32,7 @@ func syncManagedKeys(
 	dst *map[string]string,
 	src map[string]string,
 ) {
-	for _, k := range splitManagedKeys(dstOwner.GetAnnotations()[trackKey]) {
+	for _, k := range strings.FieldsFunc(dstOwner.GetAnnotations()[trackKey], func(r rune) bool { return r == ',' }) {
 		if _, rendered := src[k]; !rendered {
 			delete(*dst, k)
 		}
@@ -44,39 +44,25 @@ func syncManagedKeys(
 		maps.Copy(*dst, src)
 	}
 
-	record := joinManagedKeys(src)
-	setOrDeleteAnnotation(dstOwner, trackKey, record)
-	setOrDeleteAnnotation(srcOwner, trackKey, record)
-}
-
-func splitManagedKeys(record string) []string {
-	if record == "" {
-		return nil
-	}
-	return strings.Split(record, ",")
-}
-
-// joinManagedKeys serializes the keys of m, except the 'versions' annotation: it is maintained by the
-// dependency versioning, which sets it on desired only when the resource is created or replaced.
-func joinManagedKeys(m map[string]string) string {
-	keys := slices.DeleteFunc(slices.Sorted(maps.Keys(m)), func(k string) bool {
+	// The 'versions' annotation is not recorded: the dependency versioning maintains it and sets it on desired
+	// only when the resource is created or replaced.
+	keys := slices.DeleteFunc(slices.Sorted(maps.Keys(src)), func(k string) bool {
 		return k == consts.AnnotationVersions
 	})
-	return strings.Join(keys, ",")
+	record := strings.Join(keys, ",")
+	setOrDeleteAnnotation(dstOwner, trackKey, record)
+	setOrDeleteAnnotation(srcOwner, trackKey, record)
 }
 
 func setOrDeleteAnnotation(obj metav1.Object, key, value string) {
 	annotations := obj.GetAnnotations()
 	if value == "" {
-		if _, found := annotations[key]; found {
-			delete(annotations, key)
-			obj.SetAnnotations(annotations)
+		delete(annotations, key)
+	} else {
+		if annotations == nil {
+			annotations = map[string]string{}
 		}
-		return
+		annotations[key] = value
 	}
-	if annotations == nil {
-		annotations = map[string]string{}
-	}
-	annotations[key] = value
 	obj.SetAnnotations(annotations)
 }

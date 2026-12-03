@@ -48,7 +48,7 @@ func renderPodTemplateSpec(
 
 	annotations = common.RenderDefaultContainerAnnotation(check.Spec.Name)
 	annotations[consts.AnnotationActiveCheckName] = check.Name
-	common.MergeExtraAnnotations(annotations, extraAnnotations)
+	annotations = common.WithExtra(annotations, extraAnnotations)
 
 	return corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{

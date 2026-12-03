@@ -3,7 +3,9 @@ package controller
 import (
 	"testing"
 
+	kruisev1b1 "github.com/openkruise/kruise-api/apps/v1beta1"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -541,11 +543,13 @@ func TestRenderStatefulSetHostUsers(t *testing.T) {
 	}
 }
 
-func TestRenderStatefulSet_CustomLabelsAndAnnotations(t *testing.T) {
+func renderStatefulSetWithExtras(t *testing.T, labels, annotations map[string]string) kruisev1b1.StatefulSet {
+	t.Helper()
+
 	controller := &values.SlurmController{
 		K8sNodeFilterName: "test-filter",
-		Labels:            map[string]string{"gcore.com/project-id": "123"},
-		Annotations:       map[string]string{"gcore.com/note": "abc"},
+		Labels:            labels,
+		Annotations:       annotations,
 		StatefulSet: values.StatefulSet{
 			Name:           "test-controller-sts",
 			Replicas:       1,
@@ -578,9 +582,33 @@ func TestRenderStatefulSet_CustomLabelsAndAnnotations(t *testing.T) {
 	}
 
 	result, err := RenderStatefulSet("test-namespace", "test-cluster", nodeFilters, volumeSources, controller, false)
-	assert.NoError(t, err)
+	require.NoError(t, err)
+
+	return result
+}
+
+func TestRenderStatefulSet_CustomLabelsAndAnnotations(t *testing.T) {
+	result := renderStatefulSetWithExtras(t, map[string]string{"gcore.com/project-id": "123"}, map[string]string{"gcore.com/note": "abc"})
 
 	assert.Equal(t, "123", result.Labels["gcore.com/project-id"])
 	assert.Equal(t, "123", result.Spec.Template.Labels["gcore.com/project-id"])
 	assert.Equal(t, "abc", result.Spec.Template.Annotations["gcore.com/note"])
+}
+
+func TestRenderStatefulSet_ExtraLabelsDoNotOverrideSelector(t *testing.T) {
+	selector := renderStatefulSetWithExtras(t, nil, nil).Spec.Selector.MatchLabels
+	require.NotEmpty(t, selector)
+
+	hijack := make(map[string]string, len(selector))
+	for k := range selector {
+		hijack[k] = "hijacked"
+	}
+
+	result := renderStatefulSetWithExtras(t, hijack, nil)
+
+	assert.Equal(t, selector, result.Spec.Selector.MatchLabels)
+	for k, v := range selector {
+		assert.Equal(t, v, result.Spec.Template.Labels[k], "pod template label %q must match the selector", k)
+		assert.Equal(t, v, result.Labels[k], "StatefulSet label %q must not be overridden", k)
+	}
 }

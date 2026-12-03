@@ -1,8 +1,6 @@
 package rest
 
 import (
-	"maps"
-
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -34,16 +32,12 @@ func BasePodTemplateSpec(
 		return nil, err
 	}
 
-	labels := maps.Clone(matchLabels)
-	common.MergeExtraLabels(labels, valuesREST.Labels)
-
-	annotations := common.RenderDefaultContainerAnnotation(consts.ContainerNameREST)
-	common.MergeExtraAnnotations(annotations, valuesREST.Annotations)
-
 	res := &corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{
-			Labels:      labels,
-			Annotations: annotations,
+			Labels: common.WithExtra(matchLabels, valuesREST.Labels),
+			Annotations: common.WithExtra(
+				common.RenderDefaultContainerAnnotation(consts.ContainerNameREST), valuesREST.Annotations,
+			),
 		},
 		Spec: corev1.PodSpec{
 			HostUsers:         valuesREST.HostUsers,

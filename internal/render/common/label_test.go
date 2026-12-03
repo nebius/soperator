@@ -8,16 +8,24 @@ import (
 	"nebius.ai/slurm-operator/internal/render/common"
 )
 
-func TestMergeExtraLabels(t *testing.T) {
-	labels := map[string]string{"owned": "operator"}
-	common.MergeExtraLabels(labels, map[string]string{"owned": "user", "extra": "user"})
+func TestWithExtra(t *testing.T) {
+	t.Run("doesn't override base keys and doesn't modify the inputs", func(t *testing.T) {
+		base := map[string]string{"owned": "operator"}
+		extra := map[string]string{"owned": "user", "extra": "user"}
 
-	assert.Equal(t, map[string]string{"owned": "operator", "extra": "user"}, labels)
-}
+		got := common.WithExtra(base, extra)
 
-func TestMergeExtraAnnotations(t *testing.T) {
-	annotations := map[string]string{"owned": "operator"}
-	common.MergeExtraAnnotations(annotations, map[string]string{"owned": "user", "extra": "user"})
+		assert.Equal(t, map[string]string{"owned": "operator", "extra": "user"}, got)
+		assert.Equal(t, map[string]string{"owned": "operator"}, base)
+		assert.Equal(t, map[string]string{"owned": "user", "extra": "user"}, extra)
+	})
 
-	assert.Equal(t, map[string]string{"owned": "operator", "extra": "user"}, annotations)
+	t.Run("nil base", func(t *testing.T) {
+		assert.Equal(t, map[string]string{"extra": "user"}, common.WithExtra(nil, map[string]string{"extra": "user"}))
+	})
+
+	t.Run("no extra", func(t *testing.T) {
+		assert.Nil(t, common.WithExtra(nil, nil))
+		assert.Equal(t, map[string]string{"a": "b"}, common.WithExtra(map[string]string{"a": "b"}, nil))
+	})
 }
