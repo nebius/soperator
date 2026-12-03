@@ -40,6 +40,43 @@ func TestValidate_MultipleNodeSets(t *testing.T) {
 	assert.NoError(t, p.Validate())
 }
 
+func TestProfilePartitions(t *testing.T) {
+	p := validProfile()
+	p.Partitions = []PartitionDef{{Name: "gpu", NodeSets: []string{"worker-gpu"}}}
+	require.NoError(t, p.Validate())
+	raw, err := p.YAML()
+	require.NoError(t, err)
+	parsed, err := ParseProfile(raw)
+	require.NoError(t, err)
+	assert.Equal(t, p, parsed)
+}
+
+func TestValidate_Partitions(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		partitions []PartitionDef
+		wantErr    string
+	}{
+		{name: "empty name", partitions: []PartitionDef{{NodeSets: []string{"worker-gpu"}}}, wantErr: "name is required"},
+		{name: "reserved main", partitions: []PartitionDef{{Name: "main"}}, wantErr: "is reserved"},
+		{name: "reserved hidden", partitions: []PartitionDef{{Name: "HIDDEN"}}, wantErr: "is reserved"},
+		{name: "worker collision", partitions: []PartitionDef{{Name: "worker-gpu"}}, wantErr: "conflicts with a worker partition"},
+		{name: "missing refs", partitions: []PartitionDef{{Name: "gpu"}}, wantErr: "nodesets must not be empty"},
+		{name: "unknown ref", partitions: []PartitionDef{{Name: "gpu", NodeSets: []string{"missing"}}}, wantErr: "unknown nodeset"},
+		{name: "duplicate refs", partitions: []PartitionDef{{Name: "gpu", NodeSets: []string{"worker-gpu", "worker-gpu"}}}, wantErr: "duplicate nodeset"},
+		{name: "duplicate names", partitions: []PartitionDef{
+			{Name: "gpu", NodeSets: []string{"worker-gpu"}},
+			{Name: "gpu", NodeSets: []string{"worker-gpu"}},
+		}, wantErr: "duplicate name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := validProfile()
+			p.Partitions = tc.partitions
+			assert.ErrorContains(t, p.Validate(), tc.wantErr)
+		})
+	}
+}
+
 func TestValidate_EmptyNodeSets(t *testing.T) {
 	p := validProfile()
 	p.NodeSets = nil

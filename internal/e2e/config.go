@@ -22,6 +22,12 @@ type NodeSetDef struct {
 	LocalNVMe        *LocalNVMeDef `json:"local_nvme,omitempty"`
 }
 
+// PartitionDef adds a partition referencing worker NodeSets in the profile.
+type PartitionDef struct {
+	Name     string   `json:"name"`
+	NodeSets []string `json:"nodesets"`
+}
+
 // LocalNVMeDef configures local NVMe storage for a worker nodeset.
 type LocalNVMeDef struct {
 	Enabled                 bool    `json:"enabled"`
@@ -65,6 +71,7 @@ type Profile struct {
 	CapacityStrategy CapacityStrategy `json:"capacity_strategy"`
 	Labels           []string         `json:"labels"`
 	NodeSets         []NodeSetDef     `json:"nodesets"`
+	Partitions       []PartitionDef   `json:"partitions,omitempty"`
 }
 
 // HasLabel reports whether the profile carries the given label.
@@ -136,6 +143,35 @@ func (p *Profile) Validate() error {
 			return fmt.Errorf("nodeset[%d]: duplicate name %q", i, ns.Name)
 		}
 		seen[ns.Name] = struct{}{}
+	}
+	partitionNames := make(map[string]struct{}, len(p.Partitions))
+	for i, partition := range p.Partitions {
+		if partition.Name == "" {
+			return fmt.Errorf("partition[%d]: name is required", i)
+		}
+		if strings.EqualFold(partition.Name, "main") || strings.EqualFold(partition.Name, "hidden") {
+			return fmt.Errorf("partition[%d]: name %q is reserved", i, partition.Name)
+		}
+		if _, ok := partitionNames[partition.Name]; ok {
+			return fmt.Errorf("partition[%d]: duplicate name %q", i, partition.Name)
+		}
+		if _, ok := seen[partition.Name]; ok {
+			return fmt.Errorf("partition[%d]: name %q conflicts with a worker partition", i, partition.Name)
+		}
+		partitionNames[partition.Name] = struct{}{}
+		if len(partition.NodeSets) == 0 {
+			return fmt.Errorf("partition[%d] %q: nodesets must not be empty", i, partition.Name)
+		}
+		refs := make(map[string]struct{}, len(partition.NodeSets))
+		for _, name := range partition.NodeSets {
+			if _, ok := seen[name]; !ok {
+				return fmt.Errorf("partition[%d] %q: unknown nodeset %q", i, partition.Name, name)
+			}
+			if _, ok := refs[name]; ok {
+				return fmt.Errorf("partition[%d] %q: duplicate nodeset %q", i, partition.Name, name)
+			}
+			refs[name] = struct{}{}
+		}
 	}
 
 	return nil

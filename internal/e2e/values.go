@@ -200,6 +200,18 @@ func overrideTestValues(tfVars map[string]interface{}, cfg Config) (map[string]i
 		},
 	}
 
+	partitions := tfVars["slurm_nodesets_partitions"].([]interface{})
+	for _, partition := range cfg.Profile.Partitions {
+		partitions = append(partitions, map[string]interface{}{
+			"name":               partition.Name,
+			"slurm_nodeset_refs": partition.NodeSets,
+			"is_all":             false,
+			"topology":           "flat",
+			"config":             "Default=NO PriorityTier=10 PreemptMode=OFF MaxTime=INFINITE State=UP OverSubscribe=YES",
+		})
+	}
+	tfVars["slurm_nodesets_partitions"] = partitions
+
 	if version.Major() >= 5 {
 		login, _ := tfVars["slurm_nodeset_login"].(map[string]any)
 		if login == nil {

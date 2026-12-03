@@ -45,6 +45,36 @@ func TestOverrideTestValuesNFS(t *testing.T) {
 	}
 }
 
+func TestOverrideTestValuesProfilePartitions(t *testing.T) {
+	p := validProfile()
+	p.NodeSets = []NodeSetDef{
+		{Name: "worker-h100", Platform: "gpu-h100-sxm", Preset: "8gpu-128vcpu-1600gb", Size: 2},
+		{Name: "worker-h200", Platform: "gpu-h200-sxm", Preset: "8gpu-128vcpu-1600gb", Size: 2},
+		{Name: "worker-cpu", Platform: "cpu-d3", Preset: "8vcpu-32gb", Size: 2},
+	}
+	p.Partitions = []PartitionDef{
+		{Name: "gpu", NodeSets: []string{"worker-h100", "worker-h200"}},
+		{Name: "cpu", NodeSets: []string{"worker-cpu"}},
+		{Name: "h100", NodeSets: []string{"worker-h100"}},
+		{Name: "h200", NodeSets: []string{"worker-h200"}},
+	}
+	require.NoError(t, p.Validate())
+	vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", Profile: p})
+	require.NoError(t, err)
+	partitions := vars["slurm_nodesets_partitions"].([]interface{})
+	require.Len(t, partitions, 6)
+	assert.Equal(t, "main", partitions[0].(map[string]interface{})["name"])
+	assert.Equal(t, "hidden", partitions[1].(map[string]interface{})["name"])
+	for i, partition := range p.Partitions {
+		got := partitions[i+2].(map[string]interface{})
+		assert.Equal(t, partition.Name, got["name"])
+		assert.Equal(t, partition.NodeSets, got["slurm_nodeset_refs"])
+		assert.Equal(t, false, got["is_all"])
+		assert.Equal(t, "flat", got["topology"])
+		assert.Contains(t, got["config"], "Default=NO")
+	}
+}
+
 func TestOverrideTestValuesKeepsReleaseDefaultNFS(t *testing.T) {
 	// A recipe that takes the NFS version and registry from the Soperator release has neither
 	// attribute, and rejects them when set.
