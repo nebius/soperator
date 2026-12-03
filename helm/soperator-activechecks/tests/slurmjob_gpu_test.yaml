@@ -26,3 +26,40 @@ tests:
           content:
             name: SBATCH_GPUS_PER_NODE
             value: "4"
+
+  - it: should mark gpu-checks as requiring GPU
+    documentSelector:
+      path: metadata.name
+      value: soperator-gpu-checks
+    asserts:
+      - contains:
+          path: spec.slurmJobSpec.jobContainer.env
+          content:
+            name: ACTIVE_CHECK_REQUIRES_GPU
+            value: "true"
+
+  - it: should mark dcgmi-diag-r3 as requiring GPU
+    documentSelector:
+      path: metadata.name
+      value: soperator-dcgmi-diag-r3
+    set:
+      checks:
+        dcgmi-diag-r3:
+          enabled: true
+    asserts:
+      - contains:
+          path: spec.slurmJobSpec.jobContainer.env
+          content:
+            name: ACTIVE_CHECK_REQUIRES_GPU
+            value: "true"
+
+  - it: should not mark ensure-healthy-nodes as requiring GPU
+    documentSelector:
+      path: metadata.name
+      value: soperator-ensure-healthy-nodes
+    asserts:
+      - notContains:
+          path: spec.slurmJobSpec.jobContainer.env
+          content:
+            name: ACTIVE_CHECK_REQUIRES_GPU
+            value: "true"
