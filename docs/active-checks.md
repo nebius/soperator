@@ -87,6 +87,9 @@ CronJobs create Kubernetes Jobs on schedule, which either run the check directly
 - **`spec.successfulJobsHistoryLimit`** *(int32)* — How many successful Job objects to retain.
 - **`spec.failedJobsHistoryLimit`** *(int32)* — How many failed Job objects to retain.
 - **`spec.runAfterCreation`** *(bool)* — Run once immediately after the CronJob is created.
+- **`spec.updateStrategy`** *(enum: `none`|`runOnJobSpecChange`, default: `none`)* — What to do when CronJob spec is updated.  
+  - `none` - do nothing  
+  - `runOnJobSpecChange` - trigger new job execution once CronJob spec is udpated (excluding schedule).
 - **`spec.dependsOn`** *(string[])* — Names of other ActiveChecks (same namespace) that must complete before this one runs.  
   A check will not run until dependencies with `runAfterCreation: true` have reached **Complete** status. For Slurm checks, **Skipped** is also treated as ready.
 
@@ -118,6 +121,9 @@ Reactions are evaluated by the **Active Check Jobs Controller** after Slurm runs
 Affected nodes are derived from the Slurm job’s node list (`GetNodeList()`).
 
 ### `status` fields
+
+- `observedGeneration` — ActiveCheck generation last processed by the controller, including submission of any update-triggered Job.
+- `jobSpecHash` — Hash of the last processed rendered Job specification.
 
 #### `status.k8sJobsStatus`
 - **`lastTransitionTime`** *(time)* — Last status change.
@@ -240,6 +246,7 @@ Active Checks are primarily managed by three controllers. Together they implemen
     - Requeues reconciliation until Slurm cluster is available, not in maintenance, and all required checks from `dependsOn` have finished successfully.
     - Render and reconcile the CronJob (and ConfigMap if needed).
     - Optionally trigger an immediate run if `runAfterCreation` is set and no prior transition exists.
+    - If `updateStrategy` is `runOnJobSpecChange`, trigger a new run when the rendered Job specification changes, using the freshly rendered template.
 2. On delete:
     - Clean up the CronJob and inline-script ConfigMap (if any).
     - Remove the finalizer.

@@ -9915,6 +9915,17 @@ spec:
                       type: string
                   type: object
                 type: array
+              updateStrategy:
+                default: none
+                description: |-
+                  UpdateStrategy defines what should happen to ActiveCheck during its update.
+                  Current supported strategies are:
+                  - runOnJobSpecChange: starts a Job when the rendered CronJob's jobTemplate.spec changes
+                  - none: do nothing on update
+                enum:
+                - runOnJobSpecChange
+                - none
+                type: string
             required:
             - name
             - slurmClusterRefName
@@ -9985,6 +9996,10 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              jobSpecHash:
+                description: JobSpecHash identifies the last rendered job specification
+                  processed by the controller.
+                type: string
               k8sJobsStatus:
                 description: ActiveCheckK8sJobsStatus defines the observed state of
                   ActiveCheck k8s jobs.
