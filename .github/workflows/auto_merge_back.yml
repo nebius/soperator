@@ -9,10 +9,11 @@ jobs:
   create-merge-back-pr:
     name: Create merge back PR
     runs-on: self-hosted
+    environment: ci-bot
 
     permissions:
       contents: write
-      pull-requests: write
+      pull-requests: read
 
     steps:
       - name: Checkout repository
@@ -20,7 +21,17 @@ jobs:
         with:
           fetch-depth: 0
 
+      # GitHub starts no workflows for a PR opened with GITHUB_TOKEN,
+      # so the script opens the merge-back PR with a token of the CI bot app.
+      - name: Create CI bot token
+        id: ci-bot-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.CI_BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
+
       - name: Run auto merge-back workflow
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_BOT_TOKEN: ${{ steps.ci-bot-token.outputs.token }}
         run: .github/workflows/scripts/auto-merge-back.sh
