@@ -59,13 +59,20 @@ jobs:
             exit 1
           fi
 
+      # GitHub starts no workflows for a push made with GITHUB_TOKEN,
+      # so the revert commit is pushed with a token of the CI bot app.
+      - name: Create CI bot token
+        id: ci-bot-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.CI_BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
+
       - name: Checkout repository
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
           fetch-depth: 0
-          # GitHub starts no workflows for a push made with GITHUB_TOKEN,
-          # so the revert commit is pushed with the bot token.
-          token: ${{ secrets.CI_BOT_TOKEN }}
+          token: ${{ steps.ci-bot-token.outputs.token }}
 
       - name: Revert last PR
         env:

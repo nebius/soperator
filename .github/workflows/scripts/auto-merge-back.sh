@@ -19,7 +19,7 @@ set -o pipefail # Exit on pipe failure
 #
 # The workflow provides:
 # - GH_TOKEN: GITHUB_TOKEN, used for everything except opening the PR
-# - CI_BOT_TOKEN: The bot account token that opens the PR. GitHub starts
+# - CI_BOT_TOKEN: The CI bot app token that opens the PR. GitHub starts
 #   no workflows for a PR opened with GITHUB_TOKEN.
 
 # Global variables
