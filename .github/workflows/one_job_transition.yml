@@ -13,15 +13,885 @@ on:
         type: string
         default: "true"
 
-permissions: {}
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-transition-${{ inputs.unstable }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TEST_REGISTRY: "cr.nebius.cloud/e04wrchc3qa8ntn0p9"
 
 jobs:
-  usage:
-    name: Select workflow revision
+  resolve:
+    name: Resolve transition build
     runs-on: ubuntu-24.04
+    outputs:
+      source_sha: ${{ steps.resolve.outputs.source_sha }}
+      image_repo: ${{ steps.resolve.outputs.image_repo }}
+      cache_channel: ${{ steps.resolve.outputs.cache_channel }}
     steps:
-      - name: Show dispatch instructions
-        shell: bash
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_ref }}
+          persist-credentials: false
+
+      - id: resolve
+        name: Resolve source and temporary destination
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          UNSTABLE: ${{ inputs.unstable }}
+          WORKFLOW_SHA: ${{ github.sha }}
+        # language=bash
         run: |
-          echo 'Choose the CI feature branch under "Use workflow from".'
-          echo 'Set source_ref to the release branch or candidate commit to build.'
+          set -eu
+          if [[ ! "$TEST_REGISTRY" =~ ^cr\.nebius\.cloud/[a-z0-9][a-z0-9._-]*$ ||
+                "$TEST_REGISTRY" == cr.nebius.cloud/soperator || "$TEST_REGISTRY" == cr.nebius.cloud/soperator-unstable ]]; then
+            echo "::error::Set the disposable Nebius repositories in this workflow."
+            exit 1
+          fi
+          case "$UNSTABLE" in
+            true) channel=unstable ;;
+            false) channel=stable ;;
+            *) echo "::error::unstable must be true or false"; exit 1 ;;
+          esac
+          sha=$(git rev-parse HEAD)
+          {
+            echo "source_sha=$sha"
+            echo "cache_channel=$channel"
+            echo "image_repo=$TEST_REGISTRY"
+          } >> "$GITHUB_OUTPUT"
+          printf 'Workflow SHA: %s\n\nSource: %s (%s)\n\nUnstable: %s\n\nPublish to: %s\n' \
+            "$WORKFLOW_SHA" "$SOURCE_REF" "$sha" "$UNSTABLE" "$TEST_REGISTRY" >> "$GITHUB_STEP_SUMMARY"
+
+
+  pre-build:
+    needs: [resolve]
+    runs-on: ubuntu-24.04
+
+    outputs:
+      unstable: ${{ steps.set_vars.outputs.unstable }}
+      version: ${{ steps.set_vars.outputs.version }}
+      image_version: ${{ steps.set_vars.outputs.image_version }}
+      cache_tag_prefix: ${{ steps.set_vars.outputs.cache_tag_prefix }}
+      operator_image_tag: ${{ steps.set_vars.outputs.operator_image_tag }}
+      nfs_version: ${{ steps.set_vars.outputs.nfs_version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+          fetch-depth: 0 # Fetch git history for the VERSION file changes detection
+
+      - name: Install GO
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: "go.mod"
+          cache: false
+
+      - id: set_vars
+        name: Setting variables
+        env:
+          CACHE_CHANNEL: ${{ needs.resolve.outputs.cache_channel }}
+          UNSTABLE: ${{ inputs.unstable }}
+        shell: bash
+        # language=bash
+        run: |
+          version=$(make -s get-version UNSTABLE="$UNSTABLE")
+          image_version=$(make -s get-image-version UNSTABLE="$UNSTABLE")
+          stable_image_version=$(make -s get-image-version UNSTABLE=false)
+          operator_image_tag=$(make -s get-operator-tag-version UNSTABLE="$UNSTABLE")
+          nfs_version=$(make -s get-nfs-version UNSTABLE="$UNSTABLE")
+          {
+            echo "unstable=$UNSTABLE"
+            echo "version=$version"
+            echo "image_version=$image_version"
+            echo "cache_tag_prefix=$stable_image_version-cache-$CACHE_CHANNEL"
+            echo "operator_image_tag=$operator_image_tag"
+            echo "nfs_version=$nfs_version"
+          } >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$version" "$UNSTABLE" "$nfs_version" > version.txt
+
+      - name: Publish versions to summary
+        shell: bash
+        env:
+          UNSTABLE: ${{ steps.set_vars.outputs.unstable }}
+          VERSION: ${{ steps.set_vars.outputs.version }}
+          IMAGE_VERSION: ${{ steps.set_vars.outputs.image_version }}
+          OPERATOR_IMAGE_TAG: ${{ steps.set_vars.outputs.operator_image_tag }}
+          NFS_VERSION: ${{ steps.set_vars.outputs.nfs_version }}
+        # language=bash
+        run: |
+          {
+            echo "### Build Versions"
+            echo ""
+            echo "- Version: \`$VERSION\`"
+            echo "- Unstable: \`$UNSTABLE\`"
+            echo "- Image version: \`$IMAGE_VERSION\`"
+            echo "- Operator image tag: \`$OPERATOR_IMAGE_TAG\`"
+            echo "- NFS version: \`$NFS_VERSION\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload version artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: version
+          path: version.txt
+
+      - name: Run make sync-version-from-scratch
+        # language=bash
+        run: |
+          make kustomize helmify yq
+          make sync-version-from-scratch UNSTABLE=false
+
+      - name: Check for uncommitted changes
+        # language=bash
+        run: |
+          if [[ -n "$(git status --porcelain)" ]]; then
+            echo "❌ Uncommitted changes detected after make sync-version-from-scratch"
+            git status --porcelain
+            git diff
+            exit 1
+          fi
+
+  lint:
+    needs: [resolve]
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Install GO
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: "go.mod"
+          cache: false
+
+      - name: Read golangci-lint version from checkout
+        id: golangci-version
+        shell: bash
+        # language=bash
+        run: |
+          version=$(awk '$1 == "GOLANGCI_LINT_VERSION" && $2 == "?=" {print $3}' Makefile)
+          if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected exactly one golangci-lint version in Makefile" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # These steps are not a matrix to avoid allocating 3 jobs on runners for something this small
+      - name: golangci-lint on linux/amd64
+        uses: golangci/golangci-lint-action@1481404843c368bc19ca9406f87d6e0fc97bdcfd # v7
+        with:
+          version: ${{ steps.golangci-version.outputs.version }}
+        env:
+          GOARCH: amd64
+          GOOS: linux
+
+      - name: golangci-lint on linux/arm64
+        uses: golangci/golangci-lint-action@1481404843c368bc19ca9406f87d6e0fc97bdcfd # v7
+        with:
+          version: ${{ steps.golangci-version.outputs.version }}
+        env:
+          GOARCH: arm64
+          GOOS: linux
+
+      - name: golangci-lint on darwin/arm64
+        uses: golangci/golangci-lint-action@1481404843c368bc19ca9406f87d6e0fc97bdcfd # v7
+        with:
+          version: ${{ steps.golangci-version.outputs.version }}
+        env:
+          GOARCH: arm64
+          GOOS: darwin
+
+  build-e2e:
+    needs: [resolve]
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Detect E2E module layout
+        id: layout
+        shell: bash
+        # language=bash
+        run: |
+          if [[ -f e2e/go.mod ]]; then
+            echo "standalone=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "standalone=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install GO
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ steps.layout.outputs.standalone == 'true' && 'e2e/go.mod' || 'go.mod' }}
+          cache: false
+
+      - name: Check E2E module tidy
+        if: steps.layout.outputs.standalone == 'true'
+        shell: bash
+        # language=bash
+        run: |
+          go -C e2e mod tidy
+          git diff --exit-code -- e2e/go.mod e2e/go.sum
+
+      - name: Test E2E module
+        if: steps.layout.outputs.standalone == 'true'
+        shell: bash
+        # language=bash
+        run: go -C e2e test ./...
+
+      - name: Vet E2E module
+        if: steps.layout.outputs.standalone == 'true'
+        shell: bash
+        # language=bash
+        run: go -C e2e vet ./...
+
+      - name: Read golangci-lint version from checkout
+        if: steps.layout.outputs.standalone == 'true'
+        id: golangci-version
+        shell: bash
+        # language=bash
+        run: |
+          version=$(awk '$1 == "GOLANGCI_LINT_VERSION" && $2 == "?=" {print $3}' Makefile)
+          if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected exactly one golangci-lint version in Makefile" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: golangci-lint E2E module
+        if: steps.layout.outputs.standalone == 'true'
+        uses: golangci/golangci-lint-action@1481404843c368bc19ca9406f87d6e0fc97bdcfd # v7
+        with:
+          version: ${{ steps.golangci-version.outputs.version }}
+          working-directory: e2e
+
+      - name: Build E2E commands
+        if: steps.layout.outputs.standalone == 'true'
+        shell: bash
+        # language=bash
+        run: |
+          mkdir -p bin
+          go -C e2e build -o ../bin/acceptance ./cmd/acceptance
+          go build -o bin/e2e ./cmd/e2e
+
+      - name: Build E2E command (root module)
+        if: steps.layout.outputs.standalone != 'true'
+        shell: bash
+        # language=bash
+        run: go build -o /dev/null ./cmd/e2e
+
+  test-python:
+    name: Python Unit Tests
+    needs: [resolve]
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Run Python unit tests
+        shell: bash
+        # language=bash
+        run: |
+          rc=0
+          while IFS= read -r -d '' test_file; do
+            echo "::group::${test_file}"
+            PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
+              -s "$(dirname "${test_file}")" -p "$(basename "${test_file}")" -v || rc=1
+            echo "::endgroup::"
+          done < <(find . -path ./.git -prune -o -path ./e2e -prune -o \
+            -type f \( -name '*_test.py' -o -name 'test_*.py' \) -print0)
+          exit "${rc}"
+
+  build-soperator-images:
+    needs:
+      - resolve
+      - pre-build
+    runs-on: ${{ matrix.runner }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+            arch: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: arm64
+
+    env:
+      CACHE_VERSION: ${{ needs.pre-build.outputs.cache_tag_prefix }}-${{ matrix.arch }}
+      TEST_IMAGE_REPO: ${{ needs.resolve.outputs.image_repo }}
+      UNSTABLE: ${{ needs.pre-build.outputs.unstable }}
+      VERSION: ${{ needs.pre-build.outputs.version }}
+      IMAGE_VERSION: ${{ needs.pre-build.outputs.image_version }}
+      OPERATOR_IMAGE_TAG: ${{ needs.pre-build.outputs.operator_image_tag }}
+      NFS_VERSION: ${{ needs.pre-build.outputs.nfs_version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Install GO
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: "go.mod"
+          cache: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Install Nebius CLI
+        shell: bash
+        # language=bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://artifacts.nebius.cloud/cli/install.sh | bash
+          echo "$HOME/.nebius/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.nebius"
+          echo "${{ secrets.NEBIUS_CONFIG_YAML_B64 }}" | base64 -d > "$HOME/.nebius/config.yaml"
+          chmod 600 "$HOME/.nebius/config.yaml"
+
+      - name: Configure Nebius docker credential-helper for auth
+        shell: bash
+        # language=bash
+        run: nebius registry configure-helper
+
+      - name: Build and push Docker images
+        shell: bash
+        # language=bash
+        run: |
+          echo "Building for platform: ${{ matrix.platform }}"
+          
+          make sync-version IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= UNSTABLE="${UNSTABLE}"
+          
+          echo "Updating CRDs & auto-generated code (included in test step) & run tests"
+          make test-coverage UNSTABLE="${UNSTABLE}"
+          
+          echo "go base for cache - ${OPERATOR_IMAGE_TAG}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=soperator-go-base DOCKERFILE=soperator-controllers/Dockerfile \
+            IMAGE_VERSION="${OPERATOR_IMAGE_TAG}"
+          
+          echo "soperator controller - ${OPERATOR_IMAGE_TAG}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=slurm-operator DOCKERFILE=soperator-controllers/Dockerfile \
+            IMAGE_VERSION="${OPERATOR_IMAGE_TAG}"
+          
+          echo "sconfigcontroller - ${OPERATOR_IMAGE_TAG}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=sconfigcontroller DOCKERFILE=soperator-controllers/Dockerfile \
+            IMAGE_VERSION="${OPERATOR_IMAGE_TAG}"
+          
+          echo "rebooter - ${OPERATOR_IMAGE_TAG}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=rebooter DOCKERFILE=soperator-controllers/Dockerfile \
+            IMAGE_VERSION="${OPERATOR_IMAGE_TAG}"
+          
+          echo "soperatorchecks - ${OPERATOR_IMAGE_TAG}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=soperatorchecks DOCKERFILE=soperator-controllers/Dockerfile \
+            IMAGE_VERSION="${OPERATOR_IMAGE_TAG}"
+          
+          echo "soperator-exporter - ${IMAGE_VERSION}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=soperator-exporter DOCKERFILE=soperator-controllers/Dockerfile \
+            IMAGE_VERSION="${IMAGE_VERSION}"
+
+  build-slurm-images:
+    needs:
+      - resolve
+      - pre-build
+    runs-on: ${{ matrix.runner }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+            arch: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: arm64
+
+    env:
+      CACHE_VERSION: ${{ needs.pre-build.outputs.cache_tag_prefix }}-${{ matrix.arch }}
+      TEST_IMAGE_REPO: ${{ needs.resolve.outputs.image_repo }}
+      UNSTABLE: ${{ needs.pre-build.outputs.unstable }}
+      VERSION: ${{ needs.pre-build.outputs.version }}
+      IMAGE_VERSION: ${{ needs.pre-build.outputs.image_version }}
+      OPERATOR_IMAGE_TAG: ${{ needs.pre-build.outputs.operator_image_tag }}
+      NFS_VERSION: ${{ needs.pre-build.outputs.nfs_version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Install GO
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: "go.mod"
+          cache: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Install Nebius CLI
+        shell: bash
+        # language=bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://artifacts.nebius.cloud/cli/install.sh | bash
+          echo "$HOME/.nebius/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.nebius"
+          echo "${{ secrets.NEBIUS_CONFIG_YAML_B64 }}" | base64 -d > "$HOME/.nebius/config.yaml"
+          chmod 600 "$HOME/.nebius/config.yaml"
+
+      - name: Configure Nebius docker credential-helper for auth
+        shell: bash
+        # language=bash
+        run: nebius registry configure-helper
+
+      - name: Build and push Docker images
+        shell: bash
+        # language=bash
+        run: |
+          echo "Building for platform: ${{ matrix.platform }}"
+          
+          make sync-version IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= UNSTABLE="${UNSTABLE}"
+          
+          echo "munge - ${IMAGE_VERSION}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=munge DOCKERFILE=munge/munge.dockerfile IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "controller_slurmctld - ${IMAGE_VERSION}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=controller_slurmctld DOCKERFILE=controller/slurmctld.dockerfile \
+            IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "controller_slurmdbd - ${IMAGE_VERSION}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=controller_slurmdbd DOCKERFILE=accounting/slurmdbd.dockerfile \
+            IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "slurmrestd - ${IMAGE_VERSION}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=slurmrestd DOCKERFILE=restd/slurmrestd.dockerfile \
+            IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "slurm_check_job - ${IMAGE_VERSION}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=slurm_check_job \
+            DOCKERFILE=slurm_check_job/slurm_check_job.dockerfile IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "k8s_check_job - ${IMAGE_VERSION}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=k8s_check_job DOCKERFILE=k8s_check_job/k8s_check_job.dockerfile \
+            IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "sansible - ${IMAGE_VERSION}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=sansible DOCKERFILE=sansible/sansible.dockerfile \
+            IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "login_sshd - ${IMAGE_VERSION}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=login_sshd DOCKERFILE=login/sshd.dockerfile \
+            IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "worker_slurmd - ${IMAGE_VERSION}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=worker_slurmd DOCKERFILE=worker/slurmd.dockerfile \
+            IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "nfs-server - ${NFS_VERSION}"
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=nfs-server DOCKERFILE=nfs-server/nfs.dockerfile \
+            IMAGE_VERSION="${NFS_VERSION}"
+
+  build-jail-images:
+    needs:
+      - resolve
+      - pre-build
+    runs-on: ${{ matrix.runner }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+        cuda_version: ["13.0.3"]
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+            arch: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: arm64
+
+    env:
+      CACHE_VERSION: ${{ needs.pre-build.outputs.cache_tag_prefix }}-cuda${{ matrix.cuda_version }}-${{ matrix.arch }}
+      TEST_IMAGE_REPO: ${{ needs.resolve.outputs.image_repo }}
+      UNSTABLE: ${{ needs.pre-build.outputs.unstable }}
+      VERSION: ${{ needs.pre-build.outputs.version }}
+      IMAGE_VERSION: ${{ needs.pre-build.outputs.image_version }}
+      OPERATOR_IMAGE_TAG: ${{ needs.pre-build.outputs.operator_image_tag }}
+      NFS_VERSION: ${{ needs.pre-build.outputs.nfs_version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Install GO
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: "go.mod"
+          cache: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Install Nebius CLI
+        shell: bash
+        # language=bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://artifacts.nebius.cloud/cli/install.sh | bash
+          echo "$HOME/.nebius/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.nebius"
+          echo "${{ secrets.NEBIUS_CONFIG_YAML_B64 }}" | base64 -d > "$HOME/.nebius/config.yaml"
+          chmod 600 "$HOME/.nebius/config.yaml"
+
+      - name: Configure Nebius docker credential-helper for auth
+        shell: bash
+        # language=bash
+        run: nebius registry configure-helper
+
+      - name: Free Disk Space on runner
+        uses: jlumbroso/free-disk-space@v2.0.0
+        with:
+          preinstalled-runtimes: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Build and push populate_jail for ${{ matrix.arch }} CUDA ${{ matrix.cuda_version }}
+        shell: bash
+        # language=bash
+        run: |
+          set -euo pipefail
+          CUDA_TAG="cuda${{ matrix.cuda_version }}"
+          
+          echo "Building and pushing populate_jail ${IMAGE_VERSION}-${CUDA_TAG} for ${{ matrix.platform }}"
+          
+          make docker-build-and-push IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=populate_jail DOCKERFILE=jail/jail.dockerfile \
+            IMAGE_VERSION="${IMAGE_VERSION}-${CUDA_TAG}" ARCH="${{ matrix.arch }}" \
+            PLATFORM="${{ matrix.platform }}" \
+            DOCKER_BUILD_ARGS="--build-arg CUDA_VERSION=${{ matrix.cuda_version }}"
+          
+          df -h
+
+  manifest-docker-images:
+    name: Create docker-images manifests
+    needs:
+      - resolve
+      - pre-build
+      - build-soperator-images
+      - build-slurm-images
+    runs-on: ubuntu-24.04
+
+    env:
+      TEST_IMAGE_REPO: ${{ needs.resolve.outputs.image_repo }}
+      UNSTABLE: ${{ needs.pre-build.outputs.unstable }}
+      VERSION: ${{ needs.pre-build.outputs.version }}
+      IMAGE_VERSION: ${{ needs.pre-build.outputs.image_version }}
+      OPERATOR_IMAGE_TAG: ${{ needs.pre-build.outputs.operator_image_tag }}
+      NFS_VERSION: ${{ needs.pre-build.outputs.nfs_version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Install Nebius CLI
+        shell: bash
+        # language=bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://artifacts.nebius.cloud/cli/install.sh | bash
+          echo "$HOME/.nebius/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.nebius"
+          echo "${{ secrets.NEBIUS_CONFIG_YAML_B64 }}" | base64 -d > "$HOME/.nebius/config.yaml"
+          chmod 600 "$HOME/.nebius/config.yaml"
+
+      - name: Configure Nebius docker credential-helper for auth
+        shell: bash
+        # language=bash
+        run: nebius registry configure-helper
+
+      - name: Set up Docker Buildx (for imagetools)
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Create and push manifest
+        shell: bash
+        # language=bash
+        run: |
+          set -euo pipefail
+          
+          echo "Creating manifest for slurm-operator"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=slurm-operator IMAGE_VERSION="${OPERATOR_IMAGE_TAG}"
+                    
+          echo "Creating manifest for sconfigcontroller"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=sconfigcontroller IMAGE_VERSION="${OPERATOR_IMAGE_TAG}"
+          
+          echo "Creating manifest for rebooter"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=rebooter IMAGE_VERSION="${OPERATOR_IMAGE_TAG}"
+          
+          echo "Creating manifest for soperatorchecks"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=soperatorchecks IMAGE_VERSION="${OPERATOR_IMAGE_TAG}"
+          
+          echo "Creating manifest for soperator-exporter"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=soperator-exporter IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "Creating manifest for munge"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=munge IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "Creating manifest for controller_slurmctld"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=controller_slurmctld IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "Creating manifest for controller_slurmdbd"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=controller_slurmdbd IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "Creating manifest for slurmrestd"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=slurmrestd IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "Creating manifest for slurm_check_job"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=slurm_check_job IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "Creating manifest for k8s_check_job"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=k8s_check_job IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "Creating manifest for sansible"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=sansible IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "Creating manifest for login_sshd"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=login_sshd IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "Creating manifest for worker_slurmd"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=worker_slurmd IMAGE_VERSION="${IMAGE_VERSION}"
+          
+          echo "Creating manifest for nfs-server"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=nfs-server IMAGE_VERSION="${NFS_VERSION}"
+
+  manifest-populate-jail:
+    name: Create populate_jail manifests
+    needs:
+      - resolve
+      - pre-build
+      - build-jail-images
+    runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda_version: ["13.0.3"]
+
+    env:
+      TEST_IMAGE_REPO: ${{ needs.resolve.outputs.image_repo }}
+      UNSTABLE: ${{ needs.pre-build.outputs.unstable }}
+      VERSION: ${{ needs.pre-build.outputs.version }}
+      IMAGE_VERSION: ${{ needs.pre-build.outputs.image_version }}
+      OPERATOR_IMAGE_TAG: ${{ needs.pre-build.outputs.operator_image_tag }}
+      NFS_VERSION: ${{ needs.pre-build.outputs.nfs_version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Install Nebius CLI
+        shell: bash
+        # language=bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://artifacts.nebius.cloud/cli/install.sh | bash
+          echo "$HOME/.nebius/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.nebius"
+          echo "${{ secrets.NEBIUS_CONFIG_YAML_B64 }}" | base64 -d > "$HOME/.nebius/config.yaml"
+          chmod 600 "$HOME/.nebius/config.yaml"
+
+      - name: Configure Nebius docker credential-helper for auth
+        shell: bash
+        # language=bash
+        run: nebius registry configure-helper
+
+      - name: Set up Docker Buildx (for imagetools)
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Create and push manifest
+        shell: bash
+        # language=bash
+        run: |
+          set -euo pipefail
+          
+          CUDA_TAG="cuda${{ matrix.cuda_version }}"
+          
+          echo "Create manifest for populate_jail - ${IMAGE_VERSION}-${CUDA_TAG}"
+          make docker-create-manifest IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= \
+            UNSTABLE="${UNSTABLE}" IMAGE_NAME=populate_jail IMAGE_VERSION="${IMAGE_VERSION}-${CUDA_TAG}"
+
+  build-helm-charts:
+    needs:
+      - resolve
+      - pre-build
+    runs-on: ubuntu-24.04
+
+    env:
+      TEST_IMAGE_REPO: ${{ needs.resolve.outputs.image_repo }}
+      UNSTABLE: ${{ needs.pre-build.outputs.unstable }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Install GO
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: "go.mod"
+          cache: false
+
+      - name: Install Nebius CLI
+        shell: bash
+        # language=bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://artifacts.nebius.cloud/cli/install.sh | bash
+          echo "$HOME/.nebius/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.nebius"
+          echo "${{ secrets.NEBIUS_CONFIG_YAML_B64 }}" | base64 -d > "$HOME/.nebius/config.yaml"
+          chmod 600 "$HOME/.nebius/config.yaml"
+
+      - name: Configure Nebius docker credential-helper for auth
+        shell: bash
+        # language=bash
+        run: nebius registry configure-helper
+
+      - name: Run Helm Tests
+        # language=bash
+        run: make helmtest
+
+      - name: Push Helm charts
+        # language=bash
+        run: |
+          make sync-version IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= UNSTABLE="${UNSTABLE}"
+          make release-helm IMAGE_REPO="$TEST_IMAGE_REPO" GITHUB_REPO= UNSTABLE="${UNSTABLE}"
+
+  helm-api-validation:
+    needs: [resolve]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/helm-api-validation.yml
+    with:
+      checkout_ref: ${{ needs.resolve.outputs.source_sha }}
+
+  ci-success:
+    name: Transition CI Success
+    runs-on: ubuntu-24.04
+    needs:
+      - resolve
+      - pre-build
+      - lint
+      - test-python
+      - build-e2e
+      - build-slurm-images
+      - build-soperator-images
+      - build-jail-images
+      - manifest-docker-images
+      - manifest-populate-jail
+      - build-helm-charts
+      - helm-api-validation
+    if: always()
+    steps:
+      - name: Check CI status
+        shell: bash
+        # language=bash
+        run: |
+          if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" == "true" ]]; then
+            echo "Transition CI did not complete successfully"
+            exit 1
+          fi
