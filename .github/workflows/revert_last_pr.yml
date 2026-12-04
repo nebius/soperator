@@ -12,16 +12,60 @@ jobs:
       && startsWith(github.event.issue.title, 'Merge to ')
       && github.event.comment.body == '/revert-last-pr'
     runs-on: self-hosted
+    environment: ci-bot
 
     permissions:
-      contents: write
+      contents: read
       pull-requests: write
 
     steps:
+      - name: Authorize requester
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+        run: |
+          permission=$(gh api \
+            "repos/$REPOSITORY/collaborators/$COMMENTER/permission" \
+            --jq '.permission')
+
+          case "$permission" in
+            admin|maintain|write)
+              ;;
+            *)
+              echo "::error::$COMMENTER is not allowed to revert a PR"
+              exit 1
+              ;;
+          esac
+
+      # The revert is pushed to the branch of this repository named after the PR head.
+      # A fork PR can name its head after any branch here, so only merge-back PRs pass.
+      - name: Validate pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          is_merge_back=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq '
+            . as $pr
+            | .state == "open"
+              and .head.repo.full_name == .base.repo.full_name
+              and (.head.ref | startswith("merge-to-\($pr.base.ref)-from/"))')
+
+          if [[ "$is_merge_back" != "true" ]]; then
+            echo "::error::PR #$PR_NUMBER is not an open merge-back PR of $REPOSITORY"
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
           fetch-depth: 0
+          # GitHub starts no workflows for a push made with GITHUB_TOKEN,
+          # so the revert commit is pushed with the bot token.
+          token: ${{ secrets.CI_BOT_TOKEN }}
 
       - name: Revert last PR
         env:

@@ -16,6 +16,11 @@ set -o pipefail # Exit on pipe failure
 # - GITHUB_REF_NAME: The branch name (e.g., "soperator-release-1.21")
 # - GITHUB_REPOSITORY: The repository name (e.g., "nebius/soperator")
 # - GITHUB_ACTOR: The user who triggered the workflow
+#
+# The workflow provides:
+# - GH_TOKEN: GITHUB_TOKEN, used for everything except opening the PR
+# - CI_BOT_TOKEN: The bot account token that opens the PR. GitHub starts
+#   no workflows for a PR opened with GITHUB_TOKEN.
 
 # Global variables
 declare COMMIT_SHA
@@ -138,18 +143,28 @@ get_pr_info() {
     fi
 }
 
-create_merge_branch() {
-    echo "=== Creating merge-back branch ==="
-
+get_merge_branch_name() {
     # Use original PR branch name if available, otherwise use release branch with SHA
     if [ -n "${PR_HEAD_REF}" ]; then
         NEW_BRANCH="merge-to-${MERGE_TARGET}-from/pr-${PR_NUMBER}/${PR_HEAD_REF}"
     else
         NEW_BRANCH="merge-to-${MERGE_TARGET}-from/${RELEASE_BRANCH}-${COMMIT_SHORT_SHA}"
     fi
+    echo "Merge-back branch: ${NEW_BRANCH}"
+}
 
-    # Create and push the branch
-    git checkout -b "${NEW_BRANCH}"
+# Fork PRs are ignored: anyone can open one from a branch with the same name.
+find_merge_back_pr() {
+    gh pr list --head "${NEW_BRANCH}" --base "${MERGE_TARGET}" --state all \
+        --json number,isCrossRepository \
+        --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty'
+}
+
+create_merge_branch() {
+    echo "=== Creating merge-back branch ==="
+
+    # A re-run finds the branch already pushed by the failed attempt, then the push changes nothing
+    git checkout -B "${NEW_BRANCH}"
     git push origin "${NEW_BRANCH}"
 
     echo "Created branch: ${NEW_BRANCH}"
@@ -195,7 +210,7 @@ ${COMMIT_MESSAGE}
     fi
 
     # Create the PR
-    gh pr create \
+    GH_TOKEN="${CI_BOT_TOKEN}" gh pr create \
         --base "${MERGE_TARGET}" \
         --head "${NEW_BRANCH}" \
         --title "${pr_title}" \
@@ -207,16 +222,27 @@ ${COMMIT_MESSAGE}
 }
 
 main() {
-    # Skip re-runs to avoid duplicate PR creation attempts
-    if [ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ]; then
-        echo "Skipping re-run (attempt ${GITHUB_RUN_ATTEMPT}). Merge-back PRs should only be created on first run."
-        exit 0
+    # Checked before the branch is pushed, so a missing token leaves no branch without a PR
+    if [ -z "${CI_BOT_TOKEN:-}" ]; then
+        echo "Error: CI_BOT_TOKEN is not set"
+        exit 1
     fi
 
     get_commit_info
     get_merge_target
     get_github_username
     get_pr_info
+    get_merge_branch_name
+
+    # A re-run does nothing after a successful attempt, also when the PR is already merged
+    # and its branch deleted. After an attempt that failed to open the PR, it opens the PR.
+    local existing_pr
+    existing_pr=$(find_merge_back_pr)
+    if [ -n "${existing_pr}" ]; then
+        echo "Merge-back PR #${existing_pr} already exists, nothing to do"
+        exit 0
+    fi
+
     create_merge_branch
     create_pull_request
 }
