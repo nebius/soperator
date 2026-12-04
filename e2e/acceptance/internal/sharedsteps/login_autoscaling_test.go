@@ -205,6 +205,53 @@ func TestLoginAutoscalingSkipsUnsupportedConfiguration(t *testing.T) {
 	}
 }
 
+func TestLoginHelmValuesVersionCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		version, valuesKey string
+	}{
+		{"5.0.0", "overrideValues"},
+		{"5.0.1", "overrideValues"},
+		{"5.1.0", "values"},
+		{"5.10.0", "values"},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			stop := errors.New("stop before reconciliation")
+			response := `{}`
+			runtime := &loginHelmFailureRuntime{waitErr: stop}
+			runtime.kube = framework.NewArgsScope(func(_ context.Context, args ...string) (string, error) {
+				switch args[0] {
+				case "get":
+					return response, nil
+				case "patch":
+					var patch []struct {
+						Op    string          `json:"op"`
+						Value json.RawMessage `json:"value"`
+					}
+					require.NoError(t, json.Unmarshal([]byte(args[slices.Index(args, "-p")+1]), &patch))
+					require.Len(t, patch, 2)
+					if patch[1].Op == "remove" {
+						response = `{}`
+					} else {
+						response = fmt.Sprintf(`{"spec":{"values":%s}}`, patch[1].Value)
+					}
+					return "", nil
+				default:
+					t.Fatalf("unexpected command: %v", args)
+					return "", nil
+				}
+			})
+			steps := NewLoginAutoscaling(&framework.ClusterInfo{TargetSoperatorVersion: tc.version},
+				runtime, framework.NewKubectlClient(runtime))
+
+			require.ErrorIs(t, steps.updateLoginHelmValues(t.Context(), 2, true, false), stop)
+			assert.JSONEq(t, fmt.Sprintf(`{"spec":{"values":{"slurmCluster":{%q:{"slurmNodes":{"login":{"size":2,"autoscaling":{"enabled":true}}}}}}}}`, tc.valuesKey), response)
+
+			require.ErrorIs(t, steps.updateLoginHelmValues(t.Context(), 2, false, true), stop)
+			assert.JSONEq(t, `{}`, response, "restoration must remove settings added by the scenario")
+		})
+	}
+}
+
 func TestLoginHelmUpdateRetries(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -241,7 +288,10 @@ func TestLoginHelmUpdateRetries(t *testing.T) {
 					return "", nil
 				}
 			})
-			steps := LoginAutoscaling{loginWorkload: loginWorkload{runtime: runtime}}
+			steps := LoginAutoscaling{loginWorkload: loginWorkload{
+				info:    &framework.ClusterInfo{TargetSoperatorVersion: "5.0.0"},
+				runtime: runtime,
+			}}
 
 			err := steps.changeFixedLoginSize(t.Context())
 
@@ -283,7 +333,10 @@ func TestLoginAutoscalingCleanupAfterEnablementFailure(t *testing.T) {
 	var release loginHelmRelease
 	require.NoError(t, json.Unmarshal([]byte(original), &release))
 	steps := LoginAutoscaling{
-		loginWorkload:     loginWorkload{runtime: runtime},
+		loginWorkload: loginWorkload{
+			info:    &framework.ClusterInfo{TargetSoperatorVersion: "5.0.0"},
+			runtime: runtime,
+		},
 		initialSize:       loginAutoscalingInitialSize,
 		initialHelmValues: release.Spec.Values,
 	}
@@ -324,7 +377,10 @@ func TestLoginAutoscalingCleanupSkipsWaitAfterRestoreFailure(t *testing.T) {
 				}
 			})
 			steps := LoginAutoscaling{
-				loginWorkload:         loginWorkload{runtime: runtime},
+				loginWorkload: loginWorkload{
+					info:    &framework.ClusterInfo{TargetSoperatorVersion: "5.0.0"},
+					runtime: runtime,
+				},
 				initialConfigCaptured: true,
 				initialSize:           loginAutoscalingInitialSize,
 			}
