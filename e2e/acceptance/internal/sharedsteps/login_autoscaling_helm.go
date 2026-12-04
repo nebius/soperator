@@ -84,8 +84,12 @@ func (s *LoginAutoscaling) updateLoginHelmValues(ctx context.Context, size int32
 			values = make(map[string]any)
 		}
 
-		sizePath := []string{"slurmCluster", "overrideValues", "slurmNodes", "login", "size"}
-		enabledPath := []string{"slurmCluster", "overrideValues", "slurmNodes", "login", "autoscaling", "enabled"}
+		valuesKey := "values"
+		if strings.HasPrefix(s.info.TargetSoperatorVersion, "5.0.") {
+			valuesKey = "overrideValues"
+		}
+		sizePath := []string{"slurmCluster", valuesKey, "slurmNodes", "login", "size"}
+		enabledPath := []string{"slurmCluster", valuesKey, "slurmNodes", "login", "autoscaling", "enabled"}
 		if restore {
 			restoreLoginHelmValue(values, s.initialHelmValues, sizePath)
 			restoreLoginHelmValue(values, s.initialHelmValues, enabledPath)
