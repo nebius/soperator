@@ -34,8 +34,10 @@ func BasePodTemplateSpec(
 
 	res := &corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{
-			Labels:      matchLabels,
-			Annotations: common.RenderDefaultContainerAnnotation(consts.ContainerNameREST),
+			Labels: common.WithExtra(matchLabels, valuesREST.Labels),
+			Annotations: common.WithExtra(
+				common.RenderDefaultContainerAnnotation(consts.ContainerNameREST), valuesREST.Annotations,
+			),
 		},
 		Spec: corev1.PodSpec{
 			HostUsers:         valuesREST.HostUsers,

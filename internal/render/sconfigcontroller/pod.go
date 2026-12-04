@@ -43,10 +43,10 @@ func BasePodTemplateSpec(
 
 	res := &corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{
-			Labels: matchLabels,
-			Annotations: map[string]string{
+			Labels: common.WithExtra(matchLabels, sConfigController.Labels),
+			Annotations: common.WithExtra(map[string]string{
 				consts.AnnotationDefaultContainerName: consts.ContainerNameSConfigController,
-			},
+			}, sConfigController.Annotations),
 		},
 		Spec: corev1.PodSpec{
 			HostUsers:         sConfigController.HostUsers,

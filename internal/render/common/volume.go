@@ -28,6 +28,7 @@ func RenderVolumeClaimTemplates(
 	namespace,
 	clusterName string,
 	pvcTemplateSpecs []values.PVCTemplateSpec,
+	extraLabels, extraAnnotations map[string]string,
 ) []corev1.PersistentVolumeClaim {
 	var res []corev1.PersistentVolumeClaim
 	for _, template := range pvcTemplateSpecs {
@@ -36,7 +37,9 @@ func RenderVolumeClaimTemplates(
 		}
 		res = append(
 			res,
-			renderVolumeClaimTemplate(componentType, namespace, clusterName, template.Name, *template.Spec),
+			renderVolumeClaimTemplate(
+				componentType, namespace, clusterName, template.Name, *template.Spec, extraLabels, extraAnnotations,
+			),
 		)
 	}
 
@@ -49,12 +52,14 @@ func renderVolumeClaimTemplate(
 	clusterName,
 	pvcName string,
 	pvcClaimSpec corev1.PersistentVolumeClaimSpec,
+	extraLabels, extraAnnotations map[string]string,
 ) corev1.PersistentVolumeClaim {
 	return corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      pvcName,
-			Namespace: namespace,
-			Labels:    RenderLabels(componentType, clusterName),
+			Name:        pvcName,
+			Namespace:   namespace,
+			Labels:      WithExtra(RenderLabels(componentType, clusterName), extraLabels),
+			Annotations: WithExtra(nil, extraAnnotations),
 		},
 		Spec: pvcClaimSpec,
 	}

@@ -15,6 +15,8 @@ type SlurmController struct {
 	CustomInitContainers          []corev1.Container
 	HostUsers                     *bool
 	TerminationGracePeriodSeconds int64
+	Labels                        map[string]string
+	Annotations                   map[string]string
 
 	ContainerSlurmctld Container
 	ContainerMunge     Container
