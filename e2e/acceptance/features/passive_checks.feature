@@ -7,11 +7,23 @@ Feature: Passive checks
     And the CPU job Epilog check runner output is fresh and healthy
     And GPU-only passive checks are not executed for the CPU job
 
-  @soperator_version_>=4.0.0
+  @soperator_version_>=4.0.0,<5.1.0
   Scenario: drop_page_cache runs after CPU jobs
     Given a worker is selected
     When a CPU-only Slurm job runs on the selected worker
     Then the drop_page_cache passive check completed in Epilog
+
+  @soperator_version_>=5.1.0
+  Scenario: drop_page_cache runs after a whole-node job
+    Given an idle worker is selected
+    When a whole-node Slurm job runs on the selected worker
+    Then the drop_page_cache passive check completed in the whole-node job Epilog
+
+  @soperator_version_>=5.1.0
+  Scenario: drop_page_cache is skipped after a job that shares the worker
+    Given a worker is selected
+    When a CPU-only Slurm job runs on the selected worker
+    Then the drop_page_cache passive check is not executed in the CPU job Epilog
 
   @soperator_version_>=4.0.0,<5.0.0
   Scenario: Passive Prolog drains a worker when allocated memory exceeds available memory

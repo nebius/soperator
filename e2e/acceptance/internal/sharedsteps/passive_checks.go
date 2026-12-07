@@ -31,6 +31,8 @@ const (
 	allocMemPressureMargin      = uint64(2 * 1024 * 1024 * 1024)
 	allocMemPressureMinimum     = uint64(1 * 1024 * 1024 * 1024)
 	gpuCountCommand             = "set -o pipefail; timeout 30s nvidia-smi -L | wc -l"
+
+	dropPageCacheCheckName = "drop_page_cache"
 )
 
 type PassiveChecks struct {
@@ -45,6 +47,7 @@ type PassiveChecks struct {
 	cpuPrologOutput string
 	cpuEpilogOutput string
 	cpuHooksJob     framework.SbatchJob
+	wholeNodeJob    framework.SbatchJob
 
 	// Worker clock right before the last manual HealthCheckProgram run, used to tell its output from older runs.
 	hcProgramStartedAt time.Time
@@ -89,6 +92,10 @@ func (s *PassiveChecks) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the CPU job Epilog check runner output is fresh and healthy$`, s.theCPUJobEpilogCheckRunnerOutputIsFreshAndHealthy)
 	sc.Step(`^GPU-only passive checks are not executed for the CPU job$`, s.gpuOnlyPassiveChecksAreNotExecutedForTheCPUJob)
 	sc.Step(`^the drop_page_cache passive check completed in Epilog$`, s.theDropPageCachePassiveCheckCompletedInEpilog)
+	sc.Step(`^an idle worker is selected$`, s.anIdleWorkerIsSelected)
+	sc.Step(`^a whole-node Slurm job runs on the selected worker$`, s.aWholeNodeSlurmJobRunsOnTheSelectedWorker)
+	sc.Step(`^the drop_page_cache passive check completed in the whole-node job Epilog$`, s.theDropPageCachePassiveCheckCompletedInTheWholeNodeJobEpilog)
+	sc.Step(`^the drop_page_cache passive check is not executed in the CPU job Epilog$`, s.theDropPageCachePassiveCheckIsNotExecutedInTheCPUJobEpilog)
 	sc.Step(`^memory pressure is created on the selected worker$`, s.memoryPressureIsCreatedOnTheSelectedWorker)
 	sc.Step(`^an all-memory Slurm job is submitted to the selected worker$`, s.anAllMemorySlurmJobIsSubmittedToTheSelectedWorker)
 	sc.Step(`^the selected worker is drained by alloc_mem_used$`, s.theSelectedWorkerIsDrainedByAllocMemUsed)
@@ -141,6 +148,13 @@ func (s *PassiveChecks) CleanupAndReset(ctx context.Context) {
 			s.runtime.Logf("cleanup: cancel multi-node GPU job %s: %v", s.multiNodeGPUJob.ID, err)
 		}
 	}
+	if !s.wholeNodeJob.IsZero() {
+		// A job that never started would later take a whole worker away from another scenario.
+		if err := s.slurm.CancelJob(ctx, s.wholeNodeJob.ID, passiveCPUJobTimeout); err != nil {
+			framework.RecordWorkerCleanupError(ctx, err)
+			s.runtime.Logf("cleanup: cancel whole-node job %s: %v", s.wholeNodeJob.ID, err)
+		}
+	}
 	s.cleanupAndResetAllocMem(ctx)
 	s.cleanupAndResetAllocGPU(ctx)
 	s.cleanupAndResetTmpfs(ctx)
@@ -150,6 +164,7 @@ func (s *PassiveChecks) CleanupAndReset(ctx context.Context) {
 	s.cpuPrologOutput = ""
 	s.cpuEpilogOutput = ""
 	s.cpuHooksJob = framework.SbatchJob{}
+	s.wholeNodeJob = framework.SbatchJob{}
 	s.hcProgramStartedAt = time.Time{}
 	s.gpuHooksJob = framework.SbatchJob{}
 	s.gpuHealthRunIDs = nil
@@ -239,17 +254,73 @@ func (s *PassiveChecks) gpuOnlyPassiveChecksAreNotExecutedForTheCPUJob(ctx conte
 }
 
 func (s *PassiveChecks) theDropPageCachePassiveCheckCompletedInEpilog(ctx context.Context) error {
-	if s.worker.Name == "" {
-		return fmt.Errorf("worker is not selected")
-	}
 	if s.cpuHooksJob.IsZero() {
 		return fmt.Errorf("CPU hook job is not captured")
 	}
-	epilog, err := waitForHealthyCheckRunnerOutputForJob(ctx, s.runtime, s.worker, checkRunnerOutputPath(s.info.TargetSoperatorVersion, s.worker.Name, "epilog"), s.cpuHooksJob.ID, passiveCPUJobTimeout)
+	return s.dropPageCacheCompletedInEpilogOf(ctx, s.cpuHooksJob, passiveCPUJobTimeout)
+}
+
+// A whole-node job pinned to a busy worker would wait for it, so the worker must be idle already.
+func (s *PassiveChecks) anIdleWorkerIsSelected(ctx context.Context) error {
+	var (
+		workers []framework.WorkerInfo
+		err     error
+	)
+	if framework.HasWorkerReservation(ctx) {
+		workers, err = s.selector.Acquire(ctx, framework.WorkerRequirements{Count: 1, Idle: true})
+	} else {
+		var snapshot framework.WorkerSnapshot
+		if snapshot, err = s.selector.Snapshot(ctx); err == nil {
+			workers, err = snapshot.PickIdleWorkers(1)
+		}
+	}
+	if err != nil {
+		return framework.SkipIfInsufficientWorkers(s.runtime, err)
+	}
+	s.worker = workers[0]
+	s.runtime.Logf("passive checks: selected idle worker=%s", s.worker.Name)
+	return nil
+}
+
+func (s *PassiveChecks) aWholeNodeSlurmJobRunsOnTheSelectedWorker(ctx context.Context) error {
+	job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
+		JobName:      "e2e-passive-whole-node-hooks",
+		Nodes:        1,
+		Nodelist:     []string{s.worker.Name},
+		TasksPerNode: 1,
+		// Allocates every CPU of the worker, which makes the job a whole-node one on CPU and GPU workers alike.
+		Args: []string{"--exclusive"},
+		Wrap: "true",
+	})
 	if err != nil {
 		return err
 	}
-	if err := assertCheckRunnerCheckOK(epilog, "drop_page_cache"); err != nil {
+	s.wholeNodeJob = job
+	// On a GPU worker a whole-node job also runs the GPU health checks in Prolog and Epilog.
+	return framework.WaitForJobSucceeded(ctx, s.runtime, s.slurm, job, passiveGPUJobTimeout)
+}
+
+func (s *PassiveChecks) theDropPageCachePassiveCheckCompletedInTheWholeNodeJobEpilog(ctx context.Context) error {
+	return s.dropPageCacheCompletedInEpilogOf(ctx, s.wholeNodeJob, passiveGPUJobTimeout)
+}
+
+func (s *PassiveChecks) theDropPageCachePassiveCheckIsNotExecutedInTheCPUJobEpilog(ctx context.Context) error {
+	epilog, err := s.cpuCheckRunnerOutput(ctx, "epilog")
+	if err != nil {
+		return err
+	}
+	return assertCheckRunnerCheckAbsent(epilog, dropPageCacheCheckName)
+}
+
+func (s *PassiveChecks) dropPageCacheCompletedInEpilogOf(ctx context.Context, job framework.SbatchJob, timeout time.Duration) error {
+	if s.worker.Name == "" {
+		return fmt.Errorf("worker is not selected")
+	}
+	epilog, err := waitForHealthyCheckRunnerOutputForJob(ctx, s.runtime, s.worker, checkRunnerOutputPath(s.info.TargetSoperatorVersion, s.worker.Name, "epilog"), job.ID, timeout)
+	if err != nil {
+		return fmt.Errorf("epilog check_runner output of job %s: %w", job.ID, err)
+	}
+	if err := assertCheckRunnerCheckOK(epilog, dropPageCacheCheckName); err != nil {
 		return err
 	}
 	return assertLoggedCheckOutputsExist(ctx, s.runtime, s.worker, epilog)
