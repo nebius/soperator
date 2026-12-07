@@ -621,7 +621,14 @@ define install-go-tool
 @current_version="$$(go version -m "$(1)" 2>/dev/null | awk '$$1 == "mod" {print $$3}' || true)"; \
 if ! test -x "$(1)" || [ "$$current_version" != "$(3)" ]; then \
 	echo "Installing $(notdir $(1)) $(3) (found: $${current_version:-none})"; \
-	GOBIN=$(LOCALBIN) GO111MODULE=on go install $(2)@$(3); \
+	for attempt in 1 2 3; do \
+		GOBIN="$(LOCALBIN)" GO111MODULE=on go install "$(2)@$(3)" && break; \
+		status=$$?; \
+		if [ "$$attempt" -eq 3 ]; then exit "$$status"; fi; \
+		delay=$$((2 * attempt)); \
+		printf 'Retrying go install %s@%s in %ss\n' "$(2)" "$(3)" "$$delay" >&2; \
+		sleep "$$delay"; \
+	done; \
 fi
 endef
 
