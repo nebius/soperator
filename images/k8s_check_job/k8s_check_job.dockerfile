@@ -1,7 +1,7 @@
 # syntax=docker.io/docker/dockerfile-upstream:1.20.0
 
 # https://github.com/nebius/ml-containers/pull/124
-FROM cr.nebius.cloud/ml-containers/neubuntu:noble-20261028110508 AS k8s_check_job
+FROM cr.nebius.cloud/ml-containers/neubuntu:noble-20261204091019 AS k8s_check_job
 
 # Install common packages
 RUN apt update && \

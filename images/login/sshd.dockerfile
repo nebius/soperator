@@ -15,7 +15,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags='-s -w' -o soperator-docker-proxy ./cmd/soperator-docker-proxy
 
 # https://github.com/nebius/ml-containers/pull/124
-FROM cr.nebius.cloud/ml-containers/neubuntu:noble-20261028110508 AS login_pam_builder
+FROM cr.nebius.cloud/ml-containers/neubuntu:noble-20261204091019 AS login_pam_builder
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -30,8 +30,8 @@ RUN /bin/bash /usr/src/pam-soperator-jail/build_pam_soperator_jail.sh \
     /usr/src/pam-soperator-jail/pam_soperator_jail.c \
     /out
 
-# https://github.com/nebius/ml-containers/pull/129
-FROM cr.nebius.cloud/ml-containers/slurm:${SLURM_VERSION}-20261120080011 AS login_sshd
+# https://github.com/nebius/ml-containers/pull/138
+FROM cr.nebius.cloud/ml-containers/slurm:${SLURM_VERSION}-ubuntu24.04-20261208082105 AS login_sshd
 
 ARG SLURM_VERSION
 

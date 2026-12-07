@@ -1,0 +1,5 @@
+---
+
+sssd_common_version_by_ubuntu_release:
+  noble: 2.9.4-1.1ubuntu6.9
+  resolute: 2.12.0-1ubuntu5.6
