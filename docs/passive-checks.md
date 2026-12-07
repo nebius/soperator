@@ -162,6 +162,14 @@ Each `<script>.json` is one object with these fields:
 | `log` | `slurm_scripts/$worker.$name.$context.out` | Log path relative to `/opt/soperator-outputs/local`. |
 | `need_env` | `[]` | Extra variables that cost a controller RPC: `CHECKS_NODE_STATE_FLAGS`, `CHECKS_NODE_REASON`, `CHECKS_NODE_COMMENT`. |
 
+The built-in `drop_page_cache` and `drop_posix_shmem` checks clean state that all jobs on a worker share, so
+both set `skip_for_partial_cpu_jobs` and `skip_for_partial_gpu_jobs` and run only for jobs that take all GPUs
+of the node, or all its CPUs for a job without GPUs. A job that takes all GPUs counts even when it leaves some
+CPUs free, so a CPU-only job on those CPUs is not protected from the cleanup.
+`drop_page_cache` runs in the epilog and drops the page cache of the worker, so that the next job gets free
+memory fast. Since 5.1 it is skipped for smaller jobs, because the drop would take the cache away from the
+jobs that share the worker with them.
+
 ## Adding a check
 
 1. Put the script and its `<script>.json` into `helm/slurm-cluster/slurm_scripts/`. Both go through Helm

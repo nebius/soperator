@@ -900,6 +900,7 @@ slurmScripts:
       enabled: true
       customContent: null
       customConfig: null
+    # Drops the worker-wide page cache after whole-node jobs, so that it does not affect jobs sharing the worker.
     drop_page_cache.sh:
       enabled: true
       customContent: null
