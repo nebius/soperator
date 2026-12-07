@@ -1,0 +1,65 @@
+suite: test worker labels and annotations
+templates:
+  - templates/nodeset.yaml
+tests:
+  - it: should pass workerLabels and workerAnnotations to the NodeSet
+    set:
+      nodesets:
+        - name: gpu-workers
+          replicas: 1
+          workerLabels:
+            gcore.com/flavor: gpu-8x-h100
+          workerAnnotations:
+            gcore.com/note: abc
+          slurmd:
+            image:
+              repository: "test/slurm"
+            resources:
+              cpu: "4"
+              memory: "8Gi"
+            volumes:
+              spool:
+                emptyDir: {}
+              jail:
+                emptyDir: {}
+          munge:
+            image:
+              repository: "test/munge"
+            resources:
+              cpu: "1"
+              memory: "1Gi"
+    asserts:
+      - equal:
+          path: spec.workerLabels
+          value:
+            gcore.com/flavor: gpu-8x-h100
+      - equal:
+          path: spec.workerAnnotations
+          value:
+            gcore.com/note: abc
+
+  - it: should not set workerLabels when not specified
+    set:
+      nodesets:
+        - name: gpu-workers
+          replicas: 1
+          slurmd:
+            image:
+              repository: "test/slurm"
+            resources:
+              cpu: "4"
+              memory: "8Gi"
+            volumes:
+              spool:
+                emptyDir: {}
+              jail:
+                emptyDir: {}
+          munge:
+            image:
+              repository: "test/munge"
+            resources:
+              cpu: "1"
+              memory: "1Gi"
+    asserts:
+      - notExists:
+          path: spec.workerLabels

@@ -9,6 +9,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
+	"nebius.ai/slurm-operator/internal/consts"
 	"nebius.ai/slurm-operator/internal/logfield"
 )
 
@@ -49,6 +50,8 @@ func (r *CronJobReconciler) patch(existing, desired client.Object) (client.Patch
 		dst.Spec.Suspend = src.Spec.Suspend
 		dst.Spec.SuccessfulJobsHistoryLimit = src.Spec.SuccessfulJobsHistoryLimit
 		dst.Spec.FailedJobsHistoryLimit = src.Spec.FailedJobsHistoryLimit
+		syncManagedKeys(dst, src, consts.AnnotationManagedLabels, &dst.Labels, src.Labels)
+		syncPodTemplateMetadata(dst, src, &dst.Spec.JobTemplate.Spec.Template, &src.Spec.JobTemplate.Spec.Template)
 		dst.Spec.JobTemplate.Spec.Template.Spec = src.Spec.JobTemplate.Spec.Template.Spec
 
 		return res

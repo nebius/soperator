@@ -1,0 +1,74 @@
+suite: test extra labels and annotations
+templates:
+  - templates/slurm-cluster-cr.yaml
+  - templates/pvc.yaml
+tests:
+  - it: should pass extraLabels and extraAnnotations to the SlurmCluster
+    template: templates/slurm-cluster-cr.yaml
+    set:
+      clusterName: test-cluster
+      extraLabels:
+        gcore.com/project-id: "123"
+      extraAnnotations:
+        gcore.com/note: abc
+    asserts:
+      - equal:
+          path: spec.extraLabels
+          value:
+            gcore.com/project-id: "123"
+      - equal:
+          path: spec.extraAnnotations
+          value:
+            gcore.com/note: abc
+
+  - it: should not set extraLabels and extraAnnotations by default
+    template: templates/slurm-cluster-cr.yaml
+    set:
+      clusterName: test-cluster
+    asserts:
+      - notExists:
+          path: spec.extraLabels
+      - notExists:
+          path: spec.extraAnnotations
+
+  - it: should add extraLabels and extraAnnotations to the created PVCs
+    template: templates/pvc.yaml
+    set:
+      clusterName: test-cluster
+      extraLabels:
+        gcore.com/project-id: "123"
+      extraAnnotations:
+        gcore.com/note: abc
+      volumeSources:
+        - name: jail
+          createPVC: true
+          storageClassName: fast
+          size: 1Gi
+          persistentVolumeClaim:
+            claimName: jail-pvc
+    asserts:
+      - equal:
+          path: metadata.labels
+          value:
+            gcore.com/project-id: "123"
+      - equal:
+          path: metadata.annotations
+          value:
+            gcore.com/note: abc
+
+  - it: should not add labels and annotations to the created PVCs by default
+    template: templates/pvc.yaml
+    set:
+      clusterName: test-cluster
+      volumeSources:
+        - name: jail
+          createPVC: true
+          storageClassName: fast
+          size: 1Gi
+          persistentVolumeClaim:
+            claimName: jail-pvc
+    asserts:
+      - notExists:
+          path: metadata.labels
+      - notExists:
+          path: metadata.annotations

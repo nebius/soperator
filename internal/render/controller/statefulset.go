@@ -34,6 +34,7 @@ func RenderStatefulSet(
 
 	labels[consts.LabelControllerType] = consts.LabelControllerTypeMain
 	matchLabels[consts.LabelControllerType] = consts.LabelControllerTypeMain
+	labels = common.WithExtra(labels, controller.Labels)
 
 	nodeFilter := sliceutils.MustGetBy(
 		nodeFilters,
@@ -94,6 +95,8 @@ func RenderStatefulSet(
 				namespace,
 				clusterName,
 				pvcTemplateSpecs,
+				controller.Labels,
+				controller.Annotations,
 			),
 			VolumeClaimUpdateStrategy: kruisev1b1.VolumeClaimUpdateStrategy{
 				Type: kruisev1b1.OnPodRollingUpdateVolumeClaimUpdateStrategyType,
@@ -101,9 +104,9 @@ func RenderStatefulSet(
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels: labels,
-					Annotations: map[string]string{
+					Annotations: common.WithExtra(map[string]string{
 						consts.AnnotationDefaultContainerName: consts.ContainerNameSlurmctld,
-					},
+					}, controller.Annotations),
 				},
 				Spec: corev1.PodSpec{
 					ReadinessGates: []corev1.PodReadinessGate{

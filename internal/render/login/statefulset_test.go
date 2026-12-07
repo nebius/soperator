@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	kruisev1b1 "github.com/openkruise/kruise-api/apps/v1beta1"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -353,5 +354,88 @@ func TestRenderStatefulSetUpdateStrategy(t *testing.T) {
 				require.Equal(t, *defaultTemplate, result.Spec.Template, "strategy selection must not change the pod template")
 			}
 		})
+	}
+}
+
+func renderStatefulSetWithExtras(t *testing.T, labels, annotations map[string]string) kruisev1b1.StatefulSet {
+	t.Helper()
+
+	namespace := "test-namespace"
+	clusterName := "test-cluster"
+	nodeFilters := []slurmv1.K8sNodeFilter{{Name: "test-filter"}}
+	secrets := &slurmv1.Secrets{}
+	volumeSources := []slurmv1.VolumeSource{
+		{
+			Name:         "test-volume",
+			VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{}},
+		},
+	}
+
+	login := &values.SlurmLogin{
+		SlurmNode: slurmv1.SlurmNode{
+			K8sNodeFilterName: "test-filter",
+		},
+		Labels:      labels,
+		Annotations: annotations,
+		ContainerSshd: values.Container{
+			NodeContainer: slurmv1.NodeContainer{
+				Image: "test-sshd-image",
+				Port:  22,
+				Resources: corev1.ResourceList{
+					corev1.ResourceMemory: resource.MustParse("1Gi"),
+					corev1.ResourceCPU:    resource.MustParse("100m"),
+				},
+			},
+		},
+		ContainerMunge: values.Container{
+			NodeContainer: slurmv1.NodeContainer{
+				Image: "test-munge-image",
+				Resources: corev1.ResourceList{
+					corev1.ResourceMemory: resource.MustParse("1Gi"),
+					corev1.ResourceCPU:    resource.MustParse("100m"),
+				},
+			},
+		},
+		VolumeJail:      slurmv1.NodeVolume{VolumeSourceName: &[]string{"test-volume"}[0]},
+		StatefulSet:     values.StatefulSet{Name: "test-login", Replicas: 1},
+		HeadlessService: values.Service{Name: "test-headless"},
+	}
+
+	desiredReplicas := login.StatefulSet.Replicas
+	result, err := RenderStatefulSet(namespace, clusterName, true, nodeFilters, secrets, volumeSources, login, &desiredReplicas)
+	require.NoError(t, err)
+
+	return result
+}
+
+func TestRenderStatefulSet_CustomLabelsAndAnnotations(t *testing.T) {
+	result := renderStatefulSetWithExtras(t, map[string]string{"gcore.com/project-id": "123"}, map[string]string{"gcore.com/note": "abc"})
+
+	if got := result.Labels["gcore.com/project-id"]; got != "123" {
+		t.Errorf("StatefulSet label = %v, want 123", got)
+	}
+	if got := result.Spec.Template.Labels["gcore.com/project-id"]; got != "123" {
+		t.Errorf("Pod template label = %v, want 123", got)
+	}
+	if got := result.Spec.Template.Annotations["gcore.com/note"]; got != "abc" {
+		t.Errorf("Pod template annotation = %v, want abc", got)
+	}
+}
+
+func TestRenderStatefulSet_ExtraLabelsDoNotOverrideSelector(t *testing.T) {
+	selector := renderStatefulSetWithExtras(t, nil, nil).Spec.Selector.MatchLabels
+	require.NotEmpty(t, selector)
+
+	hijack := make(map[string]string, len(selector))
+	for k := range selector {
+		hijack[k] = "hijacked"
+	}
+
+	result := renderStatefulSetWithExtras(t, hijack, nil)
+
+	assert.Equal(t, selector, result.Spec.Selector.MatchLabels)
+	for k, v := range selector {
+		assert.Equal(t, v, result.Spec.Template.Labels[k], "pod template label %q must match the selector", k)
+		assert.Equal(t, v, result.Labels[k], "StatefulSet label %q must not be overridden", k)
 	}
 }

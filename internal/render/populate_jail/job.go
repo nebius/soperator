@@ -21,6 +21,7 @@ func RenderPopulateJailJob(
 	populateJail *values.PopulateJail,
 ) batchv1.Job {
 	labels := common.RenderLabels(consts.ComponentTypePopulateJail, clusterName)
+	labels = common.WithExtra(labels, populateJail.Labels)
 
 	nodeFilter := utils.MustGetBy(
 		nodeFilters,
@@ -49,8 +50,10 @@ func RenderPopulateJailJob(
 		Spec: batchv1.JobSpec{
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels:      labels,
-					Annotations: common.RenderDefaultContainerAnnotation(consts.ContainerNamePopulateJail),
+					Labels: labels,
+					Annotations: common.WithExtra(
+						common.RenderDefaultContainerAnnotation(consts.ContainerNamePopulateJail), populateJail.Annotations,
+					),
 				},
 				Spec: corev1.PodSpec{
 					HostUsers:         populateJail.HostUsers,

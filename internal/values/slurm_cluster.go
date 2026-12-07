@@ -3,6 +3,7 @@ package values
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -87,12 +88,32 @@ func BuildSlurmClusterFrom(ctx context.Context, cluster *slurmv1.SlurmCluster, n
 		),
 	}
 
+	labels, annotations := cluster.Spec.ExtraLabels, cluster.Spec.ExtraAnnotations
+	res.NodeController.Labels, res.NodeController.Annotations = labels, annotations
+	res.NodeAccounting.Labels, res.NodeAccounting.Annotations = labels, annotations
+	res.NodeRest.Labels, res.NodeRest.Annotations = labels, annotations
+	res.NodeLogin.Labels, res.NodeLogin.Annotations = labels, annotations
+	res.SlurmExporter.Labels, res.SlurmExporter.Annotations = labels, annotations
+	res.SConfigController.Labels, res.SConfigController.Annotations = labels, annotations
+	res.PopulateJail.Labels, res.PopulateJail.Annotations = labels, annotations
+
 	if err := res.Validate(ctx); err != nil {
 		logger.Error(err, "SlurmCluster validation failed")
 		return res, fmt.Errorf("failed to validate SlurmCluster: %w", err)
 	}
 
 	return res, nil
+}
+
+// mergeClusterExtra merges cluster-wide extra key/value pairs with component-specific ones,
+// with the component-specific values taking precedence on conflicting keys.
+func mergeClusterExtra(clusterWide, componentSpecific map[string]string) map[string]string {
+	if len(clusterWide) == 0 {
+		return componentSpecific
+	}
+	merged := maps.Clone(clusterWide)
+	maps.Copy(merged, componentSpecific)
+	return merged
 }
 
 func BuildClusterWithGPUFromNodeSets(nodeSets []slurmav1alpha1.NodeSet) bool {

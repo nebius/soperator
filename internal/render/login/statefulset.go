@@ -37,6 +37,7 @@ func RenderStatefulSet(
 
 	labels := common.RenderLabels(consts.ComponentTypeLogin, clusterName)
 	matchLabels := common.RenderMatchLabels(consts.ComponentTypeLogin, clusterName)
+	labels = common.WithExtra(labels, login.Labels)
 
 	nodeFilter := utils.MustGetBy(
 		nodeFilters,
@@ -84,6 +85,8 @@ func RenderStatefulSet(
 				namespace,
 				clusterName,
 				pvcTemplateSpecs,
+				login.Labels,
+				login.Annotations,
 			),
 			VolumeClaimUpdateStrategy: kruisev1b1.VolumeClaimUpdateStrategy{
 				Type: kruisev1b1.OnPodRollingUpdateVolumeClaimUpdateStrategyType,
@@ -91,7 +94,7 @@ func RenderStatefulSet(
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
 					Labels:      labels,
-					Annotations: renderPodAnnotations(),
+					Annotations: common.WithExtra(renderPodAnnotations(), login.Annotations),
 				},
 				Spec: corev1.PodSpec{
 					HostUsers:        login.HostUsers,
