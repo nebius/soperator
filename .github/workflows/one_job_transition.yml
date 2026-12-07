@@ -95,6 +95,11 @@ jobs:
           go-version-file: "go.mod"
           cache: false
 
+      - &download-go-modules
+        name: Download Go modules
+        shell: bash
+        run: sh hack/retry-go.sh mod download
+
       - id: set_vars
         name: Setting variables
         env:
@@ -193,6 +198,8 @@ jobs:
           go-version-file: "go.mod"
           cache: false
 
+      - *download-go-modules
+
       - name: Read golangci-lint version from checkout
         id: golangci-version
         shell: bash
@@ -259,6 +266,13 @@ jobs:
         with:
           go-version-file: ${{ steps.layout.outputs.standalone == 'true' && 'e2e/go.mod' || 'go.mod' }}
           cache: false
+
+      - *download-go-modules
+
+      - name: Download E2E Go modules
+        if: steps.layout.outputs.standalone == 'true'
+        shell: bash
+        run: sh hack/retry-go.sh -C e2e mod download
 
       - name: Check E2E module tidy
         if: steps.layout.outputs.standalone == 'true'
@@ -381,6 +395,8 @@ jobs:
         with:
           go-version-file: "go.mod"
           cache: false
+
+      - *download-go-modules
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -929,6 +945,13 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+
+      - name: Download Go modules for Helm validation
+        shell: bash
+        run: |
+          if [[ -d test/helmapi ]] || grep -q '^test-otel-relay:' Makefile; then
+            sh hack/retry-go.sh mod download
+          fi
 
       - name: Install pinned Helm
         if: steps.helm-api.outputs.available == 'true'
