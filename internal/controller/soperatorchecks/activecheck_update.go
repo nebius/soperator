@@ -12,6 +12,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -30,10 +31,8 @@ func (r *ActiveCheckReconciler) reconcileUpdateRun(
 	}
 	hash := fmt.Sprintf("%x", sha256.Sum256(jobSpec))
 	changed := hash != check.Status.JobSpecHash
-	hasPriorRun := !check.Status.K8sJobsStatus.LastTransitionTime.IsZero() ||
-		!check.Status.SlurmJobsStatus.LastTransitionTime.IsZero()
 	// A new check can report its initial Job before a retry records the baseline.
-	enrollingExistingCheck := check.Generation > 1 && hasPriorRun
+	enrollingExistingCheck := check.Generation > 1 && hasPriorRun(check)
 	runOnUpdate := changed && !initialJobCreated && (check.Status.JobSpecHash != "" || enrollingExistingCheck) &&
 		check.Spec.UpdateStrategy == slurmv1alpha1.ActiveCheckUpdateStrategyRunOnJobSpecChange
 
@@ -53,6 +52,11 @@ func (r *ActiveCheckReconciler) reconcileUpdateRun(
 			job := &jobs.Items[i]
 			if job.Name != jobName && job.Spec.Template.Annotations[consts.AnnotationActiveCheckName] == check.Name &&
 				!isFinishedJob(job) {
+				log.FromContext(ctx).Info("Waiting for ActiveCheck Job to finish before running update Job",
+					"activeCheck", check.Name,
+					"job", job.Name,
+					"jobStatus", getK8sJobStatus(job),
+				)
 				return ctrl.Result{RequeueAfter: r.requeueAfter}, nil
 			}
 		}

@@ -89,7 +89,8 @@ CronJobs create Kubernetes Jobs on schedule, which either run the check directly
 - **`spec.runAfterCreation`** *(bool)* — Run once immediately after the CronJob is created.
 - **`spec.updateStrategy`** *(enum: `none`|`runOnJobSpecChange`, default: `none`)* — What to do when CronJob spec is updated.  
   - `none` - do nothing  
-  - `runOnJobSpecChange` - trigger new job execution once CronJob spec is udpated (excluding schedule).
+  - `runOnJobSpecChange` - trigger new job execution when the rendered Job template changes (schedule, suspend and history limits are ignored).
+    A script-only edit that keeps the same ConfigMap name leaves the rendered Job spec unchanged. This includes inline `slurmJobSpec.sbatchScript`, which the controller stores in a ConfigMap.
 - **`spec.dependsOn`** *(string[])* — Names of other ActiveChecks (same namespace) that must complete before this one runs.  
   A check will not run until dependencies with `runAfterCreation: true` have reached **Complete** status. For Slurm checks, **Skipped** is also treated as ready.
 

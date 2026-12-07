@@ -196,14 +196,41 @@ func TestActiveCheckUpdateStrategy_OnlyJobSpecChangesTrigger(t *testing.T) {
 	}
 }
 
-func TestActiveCheckUpdateStrategy_InitialRunIsNotDuplicated(t *testing.T) {
-	f := newActiveCheckUpdateFixture(t, true, interceptor.Funcs{})
+func TestActiveCheckUpdateStrategy_InitialRunIsNotDuplicatedAfterCronJobDefaulting(t *testing.T) {
+	f := newActiveCheckUpdateFixture(t, true, interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if cronJob, ok := obj.(*batchv1.CronJob); ok {
+				cronJob.Spec.JobTemplate.Spec.Template.Spec.DNSPolicy = corev1.DNSClusterFirst
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
 	f.reconcile(t)
+	f.finishJobs(t, batchv1.JobComplete)
 	f.reconcile(t)
 	jobs := f.jobs(t)
 	require.Len(t, jobs, 1)
 	assert.Equal(t, f.key.Name+"-initial-run", jobs[0].Name)
 	assert.NotEmpty(t, f.check(t).Status.JobSpecHash)
+}
+
+func TestActiveCheckRunAfterCreation_DoesNotRecreateRecordedSlurmRun(t *testing.T) {
+	f := newActiveCheckUpdateFixture(t, true, interceptor.Funcs{})
+	f.update(t, func(check *slurmv1alpha1.ActiveCheck) {
+		check.Spec.CheckType = "slurmJob"
+	})
+	f.reconcile(t)
+	jobs := f.jobs(t)
+	require.Len(t, jobs, 1)
+	require.Equal(t, f.key.Name+"-initial-run", jobs[0].Name)
+
+	check := f.check(t)
+	check.Status.SlurmJobsStatus.LastTransitionTime = metav1.Now()
+	require.NoError(t, f.client.Status().Update(f.ctx, check))
+	require.NoError(t, f.client.Delete(f.ctx, &jobs[0]))
+
+	f.reconcile(t)
+	require.Empty(t, f.jobs(t))
 }
 
 func TestActiveCheckUpdateStrategy_InitialJobFailureRetriesFreshInitialRun(t *testing.T) {

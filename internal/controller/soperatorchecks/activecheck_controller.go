@@ -188,14 +188,14 @@ func (r *ActiveCheckReconciler) Reconcile(
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("render active check CronJob: %w", err)
 	}
-	if err := r.CronJob.Reconcile(ctx, slurmCluster, &desired); err != nil {
+	// Keep API server defaults out of the rendered spec used for hashing.
+	if err := r.CronJob.Reconcile(ctx, slurmCluster, desired.DeepCopy()); err != nil {
 		return ctrl.Result{}, fmt.Errorf("reconcile active check CronJob: %w", err)
 	}
 	logger.V(1).Info("Reconciled CronJob", logfield.ResourceKV(&desired)...)
 
 	var initialJobCreated bool
-	if check.Spec.RunAfterCreation != nil && *check.Spec.RunAfterCreation &&
-		check.Status.K8sJobsStatus.LastTransitionTime.IsZero() {
+	if check.Spec.RunAfterCreation != nil && *check.Spec.RunAfterCreation && !hasPriorRun(check) {
 		initialJobCreated, err = r.createCheckJob(ctx, check, &desired, render.RenderK8sJobName(check))
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("run job after creation: %w", err)
@@ -208,6 +208,11 @@ func (r *ActiveCheckReconciler) Reconcile(
 	}
 	logger.Info("Reconciled ActiveChecks")
 	return result, nil
+}
+
+func hasPriorRun(check *slurmv1alpha1.ActiveCheck) bool {
+	return !check.Status.K8sJobsStatus.LastTransitionTime.IsZero() ||
+		!check.Status.SlurmJobsStatus.LastTransitionTime.IsZero()
 }
 
 func (r *ActiveCheckReconciler) reconcileDelete(ctx context.Context, check *slurmv1alpha1.ActiveCheck) (ctrl.Result, error) {
