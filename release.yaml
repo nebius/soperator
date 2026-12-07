@@ -1,0 +1,29 @@
+versions:
+  soperator: "5.0.1"
+  nfsServer: "1.2.3"
+  slurm: ["26.05.6-nebius-1"]
+  ubuntu: ["24.04"]
+  cuda: ["13.0.3"]
+  libs:
+    pyxis: ["0.24.0"]
+    ncclTestsByCuda:
+      "13.0.3": "2.20.0"
+
+defaults:
+  ubuntu: "24.04"
+
+registries:
+  stable:
+    nebius: cr.nebius.cloud/soperator
+    github: ghcr.io/nebius/soperator
+  unstable:
+    nebius: cr.nebius.cloud/soperator-unstable
+
+baseImages:
+  slurmTrainingDiag:
+    repository: cr.nebius.cloud/ml-containers/slurm_training_diag
+    variants:
+      - slurm: "26.05.6-nebius-1"
+        ubuntu: "24.04"
+        cuda: "13.0.3"
+        build: "20261120081120"
