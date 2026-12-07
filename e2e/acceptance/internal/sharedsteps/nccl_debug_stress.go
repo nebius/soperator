@@ -59,8 +59,10 @@ func (s *NCCLDebugStress) RegisterSteps(sc *godog.ScenarioContext) {
 }
 
 func (s *NCCLDebugStress) selectWorker(ctx context.Context) (context.Context, error) {
-	ctx = context.WithValue(ctx, ncclDebugStressScopeKey{}, true)
-	ctx = framework.WithWorkerReservation(ctx, framework.NewReservationManager(), "NCCL debug container starts")
+	if !framework.HasWorkerReservation(ctx) {
+		ctx = context.WithValue(ctx, ncclDebugStressScopeKey{}, true)
+		ctx = framework.WithWorkerReservation(ctx, framework.NewReservationManager(), "NCCL debug container starts")
+	}
 	workers, err := s.selector.Acquire(ctx, framework.WorkerRequirements{Count: 1, Idle: true})
 	if err != nil {
 		return ctx, err
@@ -331,25 +333,7 @@ func (s *NCCLDebugStress) CleanupAndReset(ctx context.Context) {
 	if len(jobs) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, ncclDebugCleanup)
-	defer cancel()
-	for _, job := range jobs {
-		if err := s.slurm.CancelJob(ctx, job.ID, 0); err != nil {
-			framework.RecordWorkerCleanupError(ctx, err)
-			s.runtime.Logf("Cleanup: cancel concurrent logging job %s: %v", job.ID, err)
-		}
-	}
-	for _, job := range jobs {
-		if err := s.slurm.WaitForJobGone(ctx, job.ID, ncclDebugCleanup); err != nil {
-			framework.RecordWorkerCleanupError(ctx, err)
-			s.runtime.Logf("Cleanup: wait for concurrent logging job %s: %v", job.ID, err)
-			continue
-		}
-		if _, err := s.runtime.WorkerPod(s.pod).Run(ctx, ncclDebugRemoveResourcesCommand(job.ID)); err != nil {
-			framework.RecordWorkerCleanupError(ctx, err)
-			s.runtime.Logf("Cleanup: remove concurrent logging resources for job %s: %v", job.ID, err)
-		}
-	}
+	cleanupNCCLDebugJobs(ctx, s.runtime, s.slurm, s.pod, jobs)
 	if err := s.collectResults(ctx); err != nil {
 		s.runtime.Logf("Cleanup: collect concurrent logging artifacts: %v", err)
 	}
