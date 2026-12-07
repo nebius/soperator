@@ -175,8 +175,8 @@ func (r *ActiveCheckJobReconciler) Reconcile(
 	}
 
 	if activeCheck.Spec.CheckType == "slurmJob" {
-		// Skipped: the entrypoint detected the cluster has no GPU and exited
-		// early without calling sbatch. The owning Job is in Complete state.
+		// Skipped: the entrypoint found no eligible nodes and exited early
+		// without submitting a Slurm job. The owning Job is in Complete state.
 		if reason, ok := k8sJob.Annotations[consts.ActiveCheckSkippedReasonAnnotation]; ok {
 			// Idempotency: don't re-process if this Job is already marked final.
 			if k8sJob.Annotations[K8sAnnotationSoperatorChecksFinalStateTime] != "" {

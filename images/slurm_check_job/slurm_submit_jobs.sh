@@ -4,19 +4,24 @@ set -euxo pipefail # Exit immediately if any command returns a non-zero error co
 
 PARTITION="hidden"
 
+# Tells the entrypoint that nothing was submitted because no node is eligible right now,
+# so the run is marked Skipped instead of failing.
+EXIT_NO_ELIGIBLE_NODES=75
+
 echo "Cancelling currently active jobs with the same name..."
 scancel --partition="$PARTITION" --name="$ACTIVE_CHECK_NAME"
 
 echo "Finding nodes to exclude..."
-# When the check requires GPU (auto-detected from the sbatch #SBATCH directives
-# and exported by the entrypoint), also drop nodes without GPU gres in the same
-# pass. On mixed GPU+CPU clusters, submitting a GPU job pinned to a CPU node
-# fails with "Invalid generic resource (gres) specification"; filtering up front
-# avoids the wasted sbatch round-trips, the per-node error noise, and the risk of
-# that noise masking a real GPU-node failure. The ".gres.total" path is defined
-# by the SINFO_DATA parser in Slurm's data_parser plugin.
+# When the check requires GPU (ACTIVE_CHECK_REQUIRES_GPU=true in the check's
+# container env), also drop nodes without GPU gres in the same pass. On mixed GPU+CPU clusters,
+# submitting a GPU job pinned to a CPU node fails with "Invalid generic resource
+# (gres) specification"; filtering up front avoids the wasted sbatch round-trips,
+# the per-node error noise, and the risk of that noise masking a real GPU-node
+# failure. The ".gres.total" path is defined by the SINFO_DATA parser in Slurm's
+# data_parser plugin.
 JQ_SELECT_NODES='
-.sinfo[]
+input
+| .sinfo[]
 | select(
     (
       .node.state
@@ -36,10 +41,13 @@ if [[ "${ACTIVE_CHECK_REQUIRES_GPU:-}" == "true" ]]; then
     echo "Check requires GPU, restricting to GPU-capable nodes..."
 fi
 
-readarray -t NODES < <(
-    sinfo -N --partition="$PARTITION" --responding --json \
-    | jq -r --arg requires_gpu "${ACTIVE_CHECK_REQUIRES_GPU:-}" "$JQ_SELECT_NODES"
-)
+# Not a process substitution: a failed sinfo or jq must fail the run here,
+# otherwise its empty output would be taken for "no eligible nodes". For the same
+# reason jq reads with "-n" and "input", which makes empty sinfo output an error.
+NODES_FILE=$(mktemp)
+sinfo -N --partition="$PARTITION" --responding --json \
+    | jq -rn --arg requires_gpu "${ACTIVE_CHECK_REQUIRES_GPU:-}" "$JQ_SELECT_NODES" > "$NODES_FILE"
+readarray -t NODES < "$NODES_FILE"
 NUM_NODES=${#NODES[@]}
 # "scontrol show hostlistsorted" compacts the list (e.g. "worker-[0-7]") without contacting slurmctld
 echo "Candidate nodes ($NUM_NODES): $(scontrol show hostlistsorted "$(IFS=,; echo "${NODES[*]}")")"
@@ -61,8 +69,13 @@ else
 fi
 
 if (( ARRAY_SIZE <= 0 )); then
-  echo "No nodes to run on (ARRAY_SIZE=$ARRAY_SIZE). Failing."
-  exit 1
+  # sinfo reports an unknown partition as an empty node list with a zero exit code.
+  if ! scontrol show partition "$PARTITION" > /dev/null; then
+    echo "Partition $PARTITION not found. Failing."
+    exit 1
+  fi
+  echo "No nodes to run on (ARRAY_SIZE=$ARRAY_SIZE)."
+  exit "$EXIT_NO_ELIGIBLE_NODES"
 fi
 
 # Randomly select ARRAY_SIZE nodes
