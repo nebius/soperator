@@ -49,7 +49,7 @@ func (r *CronJobReconciler) patch(existing, desired client.Object) (client.Patch
 		dst.Spec.Suspend = src.Spec.Suspend
 		dst.Spec.SuccessfulJobsHistoryLimit = src.Spec.SuccessfulJobsHistoryLimit
 		dst.Spec.FailedJobsHistoryLimit = src.Spec.FailedJobsHistoryLimit
-		dst.Spec.JobTemplate.Spec.Template.Spec = src.Spec.JobTemplate.Spec.Template.Spec
+		dst.Spec.JobTemplate.Spec = *src.Spec.JobTemplate.Spec.DeepCopy()
 
 		return res
 	}

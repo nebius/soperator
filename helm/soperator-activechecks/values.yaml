@@ -151,6 +151,7 @@ checks:
       - "create-user-soperatorchecks"
     suspend: true
     runAfterCreation: true
+    updateStrategy: runOnJobSpecChange
     activeDeadlineSeconds: 3600
     k8sJobSpec:
       jobContainer:
