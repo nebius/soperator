@@ -1,0 +1,5 @@
+---
+
+gdrcopy_version_by_ubuntu_release:
+  noble: 2.5.1
+  resolute: 2.5.1

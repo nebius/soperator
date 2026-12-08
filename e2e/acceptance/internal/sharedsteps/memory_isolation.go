@@ -27,8 +27,8 @@ const (
 	memoryStartTimeout    = 10 * time.Minute
 	memoryOOMTimeout      = 2 * time.Minute
 	memoryCleanupTimeout  = 3 * time.Minute
-	memoryImage           = "cr.eu-north1.nebius.cloud/ml-containers/neubuntu:noble-20260113164317"
-	memoryEnrootImage     = "docker://cr.eu-north1.nebius.cloud#ml-containers/neubuntu:noble-20260113164317"
+	memoryImage           = "cr.nebius.cloud/ml-containers/neubuntu:noble-20261204091019"
+	memoryEnrootImage     = "docker://cr.eu-north1.nebius.cloud#ml-containers/neubuntu:noble-20261204091019"
 )
 
 //go:embed memory_probe.py

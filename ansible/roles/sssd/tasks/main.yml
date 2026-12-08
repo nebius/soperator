@@ -1,9 +1,18 @@
 ---
 
+- name: Ensure Ubuntu release is supported
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution_release'] in sssd_common_version_by_ubuntu_release
+    fail_msg: >-
+      Unsupported Ubuntu release {{ ansible_facts['distribution_release'] }} for sssd installation
+  tags:
+    - sssd
+
 - name: Ensure sssd package is installed
   ansible.builtin.apt:
     name:
-      - sssd-common=2.9.4-1.1ubuntu6.8
+      - sssd-common={{ sssd_common_version_by_ubuntu_release[ansible_facts['distribution_release']] }}
     state: present
     update_cache: true
   tags:

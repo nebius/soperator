@@ -1,5 +1,14 @@
 ---
 
+- name: Ensure Ubuntu release is supported
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution_release'] in docker_cli_version_by_ubuntu_release
+    fail_msg: >-
+      Unsupported Ubuntu release {{ ansible_facts['distribution_release'] }} for Docker CLI installation
+  tags:
+    - docker-cli
+
 - name: Move real docker binary back
   ansible.builtin.command: mv /usr/bin/docker.real /usr/bin/docker
   args:
