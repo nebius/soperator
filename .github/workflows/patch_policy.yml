@@ -5,10 +5,15 @@ on:
     branches:
       - 'soperator-release-[0-9]+.[0-9]+'
       - '!soperator-release-4.[01]'
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
 
 permissions:
   contents: read
+  pull-requests: read
+
+concurrency:
+  group: patch-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   validate:
@@ -16,8 +21,24 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
+      - name: Check for patch validation bypass
+        id: bypass
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          bypass=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" |
+            jq -er 'any(.labels[]; .name == "skip-patch-validation") | tostring')
+          echo "enabled=$bypass" >> "$GITHUB_OUTPUT"
+
+          if [[ "$bypass" == true ]]; then
+            echo 'Patch validation bypassed by the `skip-patch-validation` label.' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Find published baseline
         id: baseline
+        if: steps.bypass.outputs.enabled == 'false'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
