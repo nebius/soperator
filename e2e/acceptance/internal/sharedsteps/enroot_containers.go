@@ -87,9 +87,7 @@ func (s *EnrootContainers) RegisterSteps(sc *godog.ScenarioContext) {
 }
 
 func (s *EnrootContainers) CleanupAndReset(ctx context.Context) {
-	if cleanupErr := s.cancelCurrentJob(ctx); cleanupErr != nil {
-		s.runtime.Logf("cleanup: cancel enroot job: %v", cleanupErr)
-	}
+	cancelUnreservedJob(ctx, s.runtime, s.slurm, s.job.ID, enrootStopTimeout)
 	s.workers = nil
 	s.connectionWorker = framework.WorkerInfo{}
 	s.job = framework.SbatchJob{}
@@ -101,7 +99,7 @@ func (s *EnrootContainers) CleanupAndReset(ctx context.Context) {
 	s.enrootDataPath = ""
 	if s.sshEnrootImagePath != "" {
 		if cleanupErr := s.removeEnrootSSHImage(ctx); cleanupErr != nil {
-			s.runtime.Logf("cleanup: remove imported Enroot SSH image: %v", cleanupErr)
+			reportCleanupErrorf(ctx, s.runtime, "remove imported Enroot SSH image: %w", cleanupErr)
 		}
 	}
 	if s.sshIdentitySet {
@@ -112,7 +110,7 @@ func (s *EnrootContainers) CleanupAndReset(ctx context.Context) {
 			enrootSSHKeyName,
 			enrootSSHKeyComment,
 		); cleanupErr != nil {
-			s.runtime.Logf("cleanup: remove Enroot SSH test identity: %v", cleanupErr)
+			reportCleanupErrorf(ctx, s.runtime, "remove Enroot SSH test identity: %w", cleanupErr)
 		}
 	}
 	s.sshEnrootOutput = ""

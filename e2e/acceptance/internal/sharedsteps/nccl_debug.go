@@ -73,34 +73,56 @@ func (s *NCCLDebug) RegisterSteps(sc *godog.ScenarioContext) {
 }
 
 func (s *NCCLDebug) CleanupAndReset(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, ncclDebugCleanup)
-	defer cancel()
+	var jobs []framework.SbatchJob
 	for _, run := range s.jobs {
 		if !run.job.IsZero() {
-			if err := s.slurm.CancelJob(ctx, run.job.ID, ncclDebugCleanup); err != nil {
-				s.runtime.Logf("Cleanup: cancel NCCL debug job %s: %v", run.job.ID, err)
-				continue
-			}
-			// The allocation is gone, so only worker-level files can remain.
-			if _, err := strconv.ParseUint(run.job.ID, 10, 32); err == nil {
-				command := ncclDebugRemoveResourcesCommand(run.job.ID)
-				if _, err := s.runtime.WorkerPod(s.pod).Run(ctx, command); err != nil {
-					s.runtime.Logf("Cleanup: remove NCCL debug resources for job %s: %v", run.job.ID, err)
-				}
-			}
+			jobs = append(jobs, run.job)
 		}
 	}
+	cleanupNCCLDebugJobs(ctx, s.runtime, s.slurm, s.pod, jobs)
 	s.worker = framework.WorkerInfo{}
 	s.pod = framework.WorkerPodInfo{}
 	s.jobs = nil
 }
 
-func (s *NCCLDebug) selectWorker(ctx context.Context) error {
-	snapshot, err := s.selector.Snapshot(ctx)
-	if err != nil {
-		return err
+func cleanupNCCLDebugJobs(ctx context.Context, runtime framework.Runtime, slurm *framework.SlurmClient, pod framework.WorkerPodInfo, jobs []framework.SbatchJob) {
+	if len(jobs) == 0 {
+		return
 	}
-	workers, err := pickIdleGPUWorkers(snapshot, 1, false)
+	reserved := framework.HasWorkerReservation(ctx)
+	if reserved {
+		if err := framework.DrainWorkerReservation(ctx); err != nil {
+			reportCleanupErrorf(ctx, runtime, "drain NCCL debug jobs: %w", err)
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, ncclDebugCleanup)
+	defer cancel()
+	if !reserved {
+		for _, job := range jobs {
+			if err := slurm.CancelJob(ctx, job.ID, 0); err != nil {
+				reportCleanupErrorf(ctx, runtime, "cancel NCCL debug job %s: %w", job.ID, err)
+			}
+		}
+	}
+	for _, job := range jobs {
+		if !reserved {
+			if err := slurm.WaitForJobGone(ctx, job.ID, ncclDebugCleanup); err != nil {
+				reportCleanupErrorf(ctx, runtime, "wait for NCCL debug job %s: %w", job.ID, err)
+				continue
+			}
+		}
+		if _, err := strconv.ParseUint(job.ID, 10, 32); err != nil {
+			continue
+		}
+		if _, err := runtime.WorkerPod(pod).Run(ctx, ncclDebugRemoveResourcesCommand(job.ID)); err != nil {
+			reportCleanupErrorf(ctx, runtime, "remove NCCL debug resources for job %s: %w", job.ID, err)
+		}
+	}
+}
+
+func (s *NCCLDebug) selectWorker(ctx context.Context) error {
+	workers, err := selectIdleGPUWorkers(ctx, s.selector, 1, false)
 	if err != nil {
 		return framework.SkipIfInsufficientWorkers(s.runtime, err)
 	}
@@ -170,7 +192,8 @@ func (s *NCCLDebug) runJob(ctx context.Context, run *ncclDebugJob) error {
 		Nodelist:     []string{s.worker.Name},
 		GPUsPerNode:  s.worker.SlurmNode.GPUCount,
 		TasksPerNode: 1,
-		ExtraFlags:   []string{"--time=5:00", "--export=ALL,SNCCLD_ENABLED=0"},
+		Args:         []string{"--export=ALL,SNCCLD_ENABLED=0"},
+		TimeLimit:    5 * time.Minute,
 		RunAsUser:    soperatorChecksUserName,
 		Wrap:         "/bin/bash -e " + framework.ShellQuote(path.Join(run.directory, "batch.sh")),
 	})
