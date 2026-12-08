@@ -892,6 +892,10 @@ jobs:
     needs:
       - resolve
       - pre-build
+      - manifest-docker-images
+      - manifest-pyxis-images
+      - manifest-slurm-images
+      - manifest-populate-jail
     runs-on: ubuntu-24.04
 
     env:
@@ -926,15 +930,43 @@ jobs:
         # language=bash
         run: nebius registry configure-helper
 
+      - name: Sync charts for the selected release
+        # language=bash
+        run: make sync-version GITHUB_REPO= UNSTABLE="$UNSTABLE"
+
       - name: Run Helm Tests
         # language=bash
         run: make helmtest
 
-      - name: Push Helm charts
+      - name: Verify rendered SlurmCluster and ActiveChecks images
         # language=bash
         run: |
-          make sync-version GITHUB_REPO= UNSTABLE="${UNSTABLE}"
-          make release-helm GITHUB_REPO= UNSTABLE="${UNSTABLE}"
+          for chart in slurm-cluster soperator-activechecks; do
+            helm template transition "helm/$chart" --set clusterName=transition,slurmClusterRefName=transition |
+              bin/yq -N -r '.. | select(tag == "!!map" and has("image")) | .image' |
+              sort -u > "$RUNNER_TEMP/$chart.images"
+
+            inspected=0
+            while IFS= read -r image; do
+              case "$image" in
+                "$TEST_REGISTRY"/*)
+                  echo "Checking $chart image $image"
+                  docker buildx imagetools inspect "$image" >/dev/null
+                  inspected=$((inspected + 1)) ;;
+                cr.nebius.cloud/soperator-proxy-docker-io/prom/node-exporter:*|cr.nebius.cloud/soperator-proxy-docker-io/alpine/k8s:*)
+                  ;; # External images in the default renders.
+                *) echo "::error::$chart rendered unexpected image '$image'"; exit 1 ;;
+              esac
+            done < "$RUNNER_TEMP/$chart.images"
+            if (( inspected == 0 )); then
+              echo "::error::$chart rendered no images from $TEST_REGISTRY"
+              exit 1
+            fi
+          done
+
+      - name: Push Helm charts
+        # language=bash
+        run: make release-helm GITHUB_REPO= UNSTABLE="$UNSTABLE"
 
   helm-api-validation:
     needs: [resolve, pre-build]
