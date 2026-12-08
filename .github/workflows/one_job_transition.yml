@@ -464,106 +464,6 @@ jobs:
             PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
             UNSTABLE="${UNSTABLE}" IMAGE_NAME=soperator-exporter DOCKERFILE=soperator-controllers/Dockerfile \
             IMAGE_VERSION="${IMAGE_VERSION}"
-
-  build-slurm-images:
-    needs:
-      - resolve
-      - pre-build
-    runs-on: ${{ matrix.runner }}
-
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [linux/amd64, linux/arm64]
-        include:
-          - platform: linux/amd64
-            runner: ubuntu-24.04
-            arch: amd64
-          - platform: linux/arm64
-            runner: ubuntu-24.04-arm
-            arch: arm64
-
-    env:
-      CACHE_VERSION: ${{ needs.pre-build.outputs.cache_tag_prefix }}-${{ matrix.arch }}
-      UNSTABLE: ${{ needs.pre-build.outputs.unstable }}
-      VERSION: ${{ needs.pre-build.outputs.version }}
-      IMAGE_VERSION: ${{ needs.pre-build.outputs.image_version }}
-      OPERATOR_IMAGE_TAG: ${{ needs.pre-build.outputs.operator_image_tag }}
-      NFS_VERSION: ${{ needs.pre-build.outputs.nfs_version }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.resolve.outputs.source_sha }}
-          persist-credentials: false
-
-      - *activate-release
-
-      - name: Install GO
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: "go.mod"
-          cache: false
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Install Nebius CLI
-        # language=bash
-        run: |
-          set -euo pipefail
-          curl -sSL https://artifacts.nebius.cloud/cli/install.sh | bash
-          echo "$HOME/.nebius/bin" >> "$GITHUB_PATH"
-          mkdir -p "$HOME/.nebius"
-          echo "${{ secrets.NEBIUS_CONFIG_YAML_B64 }}" | base64 -d > "$HOME/.nebius/config.yaml"
-          chmod 600 "$HOME/.nebius/config.yaml"
-
-      - name: Configure Nebius docker credential-helper for auth
-        # language=bash
-        run: nebius registry configure-helper
-
-      - name: Build and push Docker images
-        # language=bash
-        run: |
-          echo "Building for platform: ${{ matrix.platform }}"
-          
-          make sync-version GITHUB_REPO= UNSTABLE="${UNSTABLE}"
-          
-          echo "munge - ${IMAGE_VERSION}"
-          make docker-build-and-push GITHUB_REPO= \
-            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=munge DOCKERFILE=munge/munge.dockerfile IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "controller_slurmctld - ${IMAGE_VERSION}"
-          make docker-build-and-push GITHUB_REPO= \
-            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=controller_slurmctld DOCKERFILE=controller/slurmctld.dockerfile \
-            IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "controller_slurmdbd - ${IMAGE_VERSION}"
-          make docker-build-and-push GITHUB_REPO= \
-            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=controller_slurmdbd DOCKERFILE=accounting/slurmdbd.dockerfile \
-            IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "slurmrestd - ${IMAGE_VERSION}"
-          make docker-build-and-push GITHUB_REPO= \
-            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=slurmrestd DOCKERFILE=restd/slurmrestd.dockerfile \
-            IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "k8s_check_job - ${IMAGE_VERSION}"
-          make docker-build-and-push GITHUB_REPO= \
-            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=k8s_check_job DOCKERFILE=k8s_check_job/k8s_check_job.dockerfile \
-            IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "sansible - ${IMAGE_VERSION}"
-          make docker-build-and-push GITHUB_REPO= \
-            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=sansible DOCKERFILE=sansible/sansible.dockerfile \
-            IMAGE_VERSION="${IMAGE_VERSION}"
           
           echo "nfs-server - ${NFS_VERSION}"
           make docker-build-and-push GITHUB_REPO= \
@@ -790,13 +690,100 @@ jobs:
             fi
           done
 
+  build-slurm-images:
+    needs: [resolve, pre-build]
+    runs-on: ${{ format('ubuntu-{0}{1}', matrix.variant.ubuntu, matrix.runner_suffix) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+        include: *native-platforms
+        variant: ${{ fromJSON(needs.pre-build.outputs.release).baseImages.slurm.variants }}
+
+    env: &slurm-variant
+      SLURM_VERSION: ${{ matrix.variant.slurm }}
+      UBUNTU_VERSION: ${{ matrix.variant.ubuntu }}
+      UNSTABLE: ${{ needs.pre-build.outputs.unstable }}
+
+    steps:
+      - *transition-checkout
+      - *activate-release
+      - *transition-go
+      - *transition-buildx
+      - *transition-nebius
+      - *transition-auth
+
+      - &slurm-tags
+        name: Resolve Slurm image tags
+        shell: bash
+        # language=bash
+        run: |
+          version=$(make -s get-image-version SLURM_VERSION="$SLURM_VERSION")
+          echo "SLURM_TAG=${version}-ubuntu${UBUNTU_VERSION}" >> "$GITHUB_ENV"
+          echo "SLURM_ALIAS=$version" >> "$GITHUB_ENV"
+
+      - name: Build and push Slurm images
+        env:
+          ARCH: ${{ matrix.arch }}
+          PLATFORM: ${{ matrix.platform }}
+          CACHE_CHANNEL: ${{ needs.resolve.outputs.cache_channel }}
+        shell: bash
+        # language=bash
+        run: |
+          stable=$(make -s get-image-version SLURM_VERSION="$SLURM_VERSION" UNSTABLE=false)
+          export CACHE_VERSION="${stable}-cache-${CACHE_CHANNEL}-ubuntu${UBUNTU_VERSION}-${ARCH}"
+          make sync-version GITHUB_REPO= UNSTABLE="$UNSTABLE" SLURM_VERSION="$SLURM_VERSION"
+          
+          build_image() {
+            make docker-build-and-push GITHUB_REPO= UNSTABLE="$UNSTABLE" SLURM_VERSION="$SLURM_VERSION" \
+              IMAGE_VERSION="$SLURM_TAG" IMAGE_NAME="$1" DOCKERFILE="$2" ARCH="$ARCH" PLATFORM="$PLATFORM"
+          }
+          build_image controller_slurmctld controller/slurmctld.transition.dockerfile
+          build_image controller_slurmdbd accounting/slurmdbd.transition.dockerfile
+          build_image slurmrestd restd/slurmrestd.transition.dockerfile
+          build_image munge munge/munge.transition.dockerfile
+          build_image k8s_check_job k8s_check_job/k8s_check_job.transition.dockerfile
+          build_image sansible sansible/sansible.transition.dockerfile
+
+  manifest-slurm-images:
+    needs: [resolve, pre-build, build-slurm-images]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.pre-build.outputs.release).baseImages.slurm.variants }}
+
+    env: *slurm-variant
+
+    steps:
+      - *transition-checkout
+      - *activate-release
+      - *transition-go
+      - *transition-buildx
+      - *transition-nebius
+      - *transition-auth
+      - *slurm-tags
+
+      - name: Publish Slurm manifests and default aliases
+        env:
+          REGISTRY: ${{ fromJSON(needs.pre-build.outputs.release).registries[needs.resolve.outputs.cache_channel].nebius }}
+          DEFAULT_UBUNTU: ${{ fromJSON(needs.pre-build.outputs.release).defaults.ubuntu }}
+        shell: bash
+        # language=bash
+        run: |
+          for image in controller_slurmctld controller_slurmdbd slurmrestd munge k8s_check_job sansible; do
+            make docker-create-manifest GITHUB_REPO= UNSTABLE="$UNSTABLE" IMAGE_NAME="$image" IMAGE_VERSION="$SLURM_TAG"
+            if [[ "$UBUNTU_VERSION" == "$DEFAULT_UBUNTU" ]]; then
+              docker buildx imagetools create --tag "${REGISTRY}/${image}:${SLURM_ALIAS}" "${REGISTRY}/${image}:${SLURM_TAG}"
+            fi
+          done
+
   manifest-docker-images:
     name: Create docker-images manifests
     needs:
       - resolve
       - pre-build
       - build-soperator-images
-      - build-slurm-images
     runs-on: ubuntu-24.04
 
     env:
@@ -862,30 +849,6 @@ jobs:
           echo "Creating manifest for soperator-exporter"
           make docker-create-manifest GITHUB_REPO= \
             UNSTABLE="${UNSTABLE}" IMAGE_NAME=soperator-exporter IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "Creating manifest for munge"
-          make docker-create-manifest GITHUB_REPO= \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=munge IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "Creating manifest for controller_slurmctld"
-          make docker-create-manifest GITHUB_REPO= \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=controller_slurmctld IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "Creating manifest for controller_slurmdbd"
-          make docker-create-manifest GITHUB_REPO= \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=controller_slurmdbd IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "Creating manifest for slurmrestd"
-          make docker-create-manifest GITHUB_REPO= \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=slurmrestd IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "Creating manifest for k8s_check_job"
-          make docker-create-manifest GITHUB_REPO= \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=k8s_check_job IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "Creating manifest for sansible"
-          make docker-create-manifest GITHUB_REPO= \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=sansible IMAGE_VERSION="${IMAGE_VERSION}"
           
           echo "Creating manifest for nfs-server"
           make docker-create-manifest GITHUB_REPO= \
@@ -1046,6 +1009,7 @@ jobs:
       - build-pyxis-images
       - manifest-pyxis-images
       - build-slurm-images
+      - manifest-slurm-images
       - build-soperator-images
       - validate-jail-bases
       - build-jail-images
