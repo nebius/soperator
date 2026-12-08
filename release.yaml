@@ -10,6 +10,7 @@ versions:
       "13.0.3": "2.20.0"
 
 defaults:
+  cuda: "13.0.3"
   ubuntu: "24.04"
 
 registries:

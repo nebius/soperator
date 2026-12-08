@@ -251,8 +251,16 @@ get-ansible-roles-base-image: yq
 get-pyxis-version: yq
 	@$(read_pyxis_version)
 
+validate_chart_defaults = . as $$r | .defaults.cuda as $$cuda \
+	| (.versions.cuda | select(any_c(. == $$cuda)) // error("unsupported default CUDA: \($$cuda)")) \
+	| [$$r.baseImages.slurmTrainingDiag.variants[] | select(.slurm == $$r.versions.slurm[0] and .ubuntu == $$r.defaults.ubuntu and .cuda == $$cuda)] \
+	| select(length == 1) // error("expected one jail variant for the release defaults") \
+	| $$r.versions.cuda[] as $$version | $$r.versions.libs.ncclTestsByCuda[$$version] \
+	| select(tag == "!!str" and length > 0) // error("missing NCCL tests version for CUDA \($$version)")
+
 .PHONY: sync-version
 sync-version: yq ## Sync versions from file
+	@$(YQ) -e '$(validate_chart_defaults)' release.yaml >/dev/null
 	@echo 'Version is - $(VERSION)'
 	@echo 'Image version is - $(IMAGE_VERSION)'
 	@echo 'Operator image tag is - $(OPERATOR_IMAGE_TAG)'
@@ -312,6 +320,8 @@ sync-version: yq ## Sync versions from file
 #
 	@# region helm/slurm-cluster/values.yaml
 	@echo 'Syncing helm/slurm-cluster/values.yaml'
+	@$(YQ) -i '.cudaVersion = load("release.yaml").defaults.cuda | .cudaVersion style=""' helm/slurm-cluster/values.yaml
+	@$(SED_COMMAND) 's/\(\$$cudaVersion := default "\)[^"]*\(" .Values.cudaVersion\)/\1$(DEFAULT_CUDA_VERSION)\2/' helm/slurm-cluster/templates/slurm-cluster-cr.yaml
 	@$(YQ) -i ".images.slurmctld = \"$(IMAGE_REPO)/controller_slurmctld:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.slurmrestd = \"$(IMAGE_REPO)/slurmrestd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.slurmdbd = \"$(IMAGE_REPO)/controller_slurmdbd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
@@ -339,6 +349,7 @@ sync-version: yq ## Sync versions from file
 
 	@# region helm/soperator-activechecks/values.yaml
 	@echo 'Syncing helm/soperator-activechecks/values.yaml'
+	@$(YQ) -i 'load("release.yaml") as $$r | .cudaVersion = $$r.defaults.cuda | .cudaVersion style="" | .ncclTestsVersions = $$r.versions.libs.ncclTestsByCuda' helm/soperator-activechecks/values.yaml
 	@$(YQ) -i ".images.munge = \"$(IMAGE_REPO)/munge:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
 	@$(YQ) -i ".images.k8sJob = \"$(IMAGE_REPO)/k8s_check_job:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
 	@$(YQ) -i ".images.sansible = \"$(IMAGE_REPO)/sansible:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
@@ -723,6 +734,7 @@ release_fields = { \
     "VERSION_BASE": .versions.soperator, \
     "NFS_VERSION_BASE": .versions.nfsServer, \
     "SLURM_VERSION": .versions.slurm[0], \
+    "DEFAULT_CUDA_VERSION": .defaults.cuda, \
     "DEFAULT_UBUNTU_VERSION": .defaults.ubuntu, \
     "DEFAULT_PYXIS_VERSION": .versions.libs.pyxis[0], \
     "GITHUB_REPO": .registries.stable.github, \
