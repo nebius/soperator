@@ -237,14 +237,17 @@ read_base_image = "$(YQ)" -er '.baseImages.$(1) \
 
 read_slurm_base = $(call read_base_image,slurm, and .slurm == strenv(SLURM_VERSION), and Slurm \(strenv(SLURM_VERSION)))
 read_neubuntu_base = $(call read_base_image,neubuntu)
+read_ansible_roles_base = $(call read_base_image,ansibleRoles)
 read_pyxis_version = "$(YQ)" -er '(.versions.libs.pyxis | map(select(. == strenv(PYXIS_VERSION))) | .[0]) \
 	// error("unsupported Pyxis version \(strenv(PYXIS_VERSION))")' release.yaml
 
-.PHONY: get-slurm-base-image get-neubuntu-base-image get-pyxis-version
+.PHONY: get-slurm-base-image get-neubuntu-base-image get-ansible-roles-base-image get-pyxis-version
 get-slurm-base-image: yq
 	@$(read_slurm_base)
 get-neubuntu-base-image: yq
 	@$(read_neubuntu_base)
+get-ansible-roles-base-image: yq
+	@$(read_ansible_roles_base)
 get-pyxis-version: yq
 	@$(read_pyxis_version)
 
@@ -475,6 +478,15 @@ endif
 				pam_base=$$($(read_neubuntu_base)); \
 				set -- "$$@" --build-arg "NEUBUNTU_BASE_IMAGE=$$pam_base"; \
 			fi ;; \
+		controller/slurmctld.transition.dockerfile|accounting/slurmdbd.transition.dockerfile|restd/slurmrestd.transition.dockerfile) \
+			base=$$($(read_slurm_base)); \
+			set -- --build-arg "SLURM_BASE_IMAGE=$$base" ;; \
+		munge/munge.transition.dockerfile|k8s_check_job/k8s_check_job.transition.dockerfile) \
+			base=$$($(read_neubuntu_base)); \
+			set -- --build-arg "NEUBUNTU_BASE_IMAGE=$$base" ;; \
+		sansible/sansible.transition.dockerfile) \
+			base=$$($(read_ansible_roles_base)); \
+			set -- --build-arg "ANSIBLE_ROLES_BASE_IMAGE=$$base" ;; \
 	esac; \
 	if [ -n "$${CACHE_VERSION:-}" ]; then \
 		CACHE_REF="$(IMAGE_REPO)/$(IMAGE_NAME):$${CACHE_VERSION}"; \

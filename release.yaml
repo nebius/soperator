@@ -33,6 +33,12 @@ baseImages:
       - ubuntu: "24.04"
         tag: "noble-20261028110508"
 
+  ansibleRoles:
+    repository: cr.nebius.cloud/ml-containers/ansible_roles
+    variants:
+      - ubuntu: "24.04"
+        tag: "noble-20261201091619"
+
   slurmTrainingDiag:
     repository: cr.nebius.cloud/ml-containers/slurm_training_diag
     variants:
