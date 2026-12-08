@@ -105,7 +105,7 @@ The file is a document that a person reads from the start to the end. It is not 
 - Use simple language and short sentences. Many readers are not native English speakers.
 - Name the exact options, values and commands that changed, in backticks, so that the reader can search for them.
 - Keep technical details in the documentation. The release notes say shortly what changed and link to the documentation page. If the page does not exist or is outdated, update it in the same pull request. The documentation can say in which version something appeared or changed, like "available since 5.1", so the release notes do not need to repeat the details.
-- Start a sentence with ⚠️ when the change can affect an existing cluster or its configuration, and say what to do.
+- Start a sentence with ⚠️ when the change can affect an existing cluster or its configuration. Say what to do when the reader must act, for example change a value before the upgrade, or when the change is important. A small change of behavior needs no such sentence: do not explain how to get the old behavior back only to have an action in the text. This belongs in the documentation.
 - Start a sentence with 🔧 when it says how the Nebius Terraform recipe sets up new clusters.
 - The preamble of the file explains these two markers. If you use a marker in a file that does not explain it yet, add the explanation to the preamble.
 - Do not add links to pull requests and do not use commit hashes. The important pull requests are linked in the review before the release. Leave the links that are already in the file.
