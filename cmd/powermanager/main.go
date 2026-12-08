@@ -470,12 +470,14 @@ func splitNodeList(nodeList string) []string {
 	return parts
 }
 
+// Node range patterns: name-[range] or name-number. Compiled once instead of on every call.
+var (
+	bracketPattern = regexp.MustCompile(`^(.+)-\[([^\]]+)\]$`)
+	simplePattern  = regexp.MustCompile(`^(.+)-(\d+)$`)
+)
+
 // parseNodeRange parses a single node range like "worker-[0-5,7]" or "worker-3"
 func parseNodeRange(nodeRange string) ([]NodeRef, error) {
-	// Pattern: name-[range] or name-number
-	bracketPattern := regexp.MustCompile(`^(.+)-\[([^\]]+)\]$`)
-	simplePattern := regexp.MustCompile(`^(.+)-(\d+)$`)
-
 	if matches := bracketPattern.FindStringSubmatch(nodeRange); matches != nil {
 		nodeSetName := matches[1]
 		rangeSpec := matches[2]
@@ -525,6 +527,12 @@ func parseRangeSpec(spec string) ([]int32, error) {
 			end, err := strconv.ParseInt(rangeParts[1], 10, 32)
 			if err != nil {
 				return nil, fmt.Errorf("invalid range end: %s", rangeParts[1])
+			}
+
+			if end < start {
+				// A reversed range used to expand to no nodes without an error, so the
+				// resume/suspend request silently did nothing.
+				return nil, fmt.Errorf("invalid range %s: end precedes start", part)
 			}
 
 			for i := start; i <= end; i++ {
