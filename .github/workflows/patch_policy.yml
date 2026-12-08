@@ -1,0 +1,128 @@
+name: Patch policy
+
+on:
+  pull_request:
+    branches:
+      - 'soperator-release-[0-9]+.[0-9]+'
+      - '!soperator-release-4.[01]'
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate patch
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Find published baseline
+        id: baseline
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [[ ! "$BASE_REF" =~ ^soperator-release-([0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Expected a release branch named soperator-release-MAJOR.MINOR"
+            exit 1
+          fi
+          release_line="${BASH_REMATCH[1]}"
+
+          baseline=$(
+            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
+              jq -r --arg prefix "${release_line}." '
+                [ .[][]
+                  | select(.draft == false and .prerelease == false and .published_at != null)
+                  | .tag_name
+                  | select(startswith($prefix) and (ltrimstr($prefix) | test("^(0|[1-9][0-9]*)$")))
+                ]
+                | max_by(ltrimstr($prefix) | tonumber) // empty
+              '
+          )
+          echo "tag=$baseline" >> "$GITHUB_OUTPUT"
+
+          if [[ -z "$baseline" ]]; then
+            echo "No published baseline for ${release_line}. The first release is exempt from patch validation." |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Comparing with published release ${baseline}." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout PR merge commit and release tags
+        id: checkout
+        if: steps.baseline.outputs.tag != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check bundled Slurm and jail script paths
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        env:
+          BASELINE: ${{ steps.baseline.outputs.tag }}
+        run: |
+          for ref in "refs/tags/${BASELINE}" HEAD; do
+            slurm_scripts=$(git ls-tree -r --name-only "$ref" -- helm/slurm-cluster/slurm_scripts |
+              sed -nE '/_test\.py$/d; /\.(sh|py)$/p')
+            if [[ -z "$slurm_scripts" ]]; then
+              echo "::error::$ref: no bundled Slurm scripts found under helm/slurm-cluster/slurm_scripts."
+              exit 1
+            fi
+            jail_scripts=$(git ls-tree -r --name-only "$ref" -- ansible/roles/soperator_scripts/files)
+            if [[ -z "$jail_scripts" ]]; then
+              echo "::error::$ref: no bundled jail scripts found under ansible/roles/soperator_scripts/files."
+              exit 1
+            fi
+          done
+
+          # Treat a rename as a deletion of the original path.
+          removed=$(
+            git diff --no-renames --diff-filter=D --name-only "refs/tags/${BASELINE}" HEAD -- \
+              ':(glob)helm/slurm-cluster/slurm_scripts/**/*.sh' \
+              ':(glob)helm/slurm-cluster/slurm_scripts/**/*.py' \
+              ':(glob)ansible/roles/soperator_scripts/files/**' \
+              ':(exclude,glob)helm/slurm-cluster/slurm_scripts/**/*_test.py'
+          )
+          if [[ -n "$removed" ]]; then
+            echo "::error::Patch releases must preserve existing bundled Slurm and jail script paths."
+            printf '%s\n' "$removed"
+            exit 1
+          fi
+          echo "All bundled Slurm and jail script paths from ${BASELINE} are present."
+
+      - name: Check shipped CRD compatibility
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        env:
+          BASELINE: ${{ steps.baseline.outputs.tag }}
+        run: python3 .github/scripts/check_patch_crds.py "$BASELINE"
+
+      - name: Check Helm and Flux release compatibility
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        env:
+          BASELINE: ${{ steps.baseline.outputs.tag }}
+        run: python3 .github/scripts/check_patch_helm.py "$BASELINE"
+
+      - name: Check NFS resource compatibility
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        env:
+          BASELINE: ${{ steps.baseline.outputs.tag }}
+        run: python3 .github/scripts/check_patch_nfs.py "$BASELINE"
+
+      - name: Set up Go for Slurm config rendering
+        id: setup-go
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - name: Compare rendered Slurm plugin config
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
+        shell: bash
+        env:
+          BASELINE: ${{ steps.baseline.outputs.tag }}
+        run: python3 .github/scripts/check_patch_slurm_config.py "$BASELINE"
