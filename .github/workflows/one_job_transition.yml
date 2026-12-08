@@ -175,6 +175,14 @@ jobs:
               and all($variants[]; (.slurm | IN($supported.slurm[])) and
                                    (.ubuntu | IN($supported.ubuntu[])) and (.cuda | IN($supported.cuda[])))
           ' <<< "$config" >/dev/null || { echo "::error::Invalid jail variants or default Ubuntu"; exit 1; }
+          jq -e '
+            .defaults.ubuntu as $default | .versions as $supported
+            | .baseImages.slurm.variants as $bases | $supported.libs.pyxis as $pyxis
+            | ($pyxis | type == "array" and length > 0 and length == (unique | length))
+              and all($pyxis[]; type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_.-]*$"))
+              and any($bases[]; .slurm == $supported.slurm[0] and .ubuntu == $default)
+              and all($bases[]; (.slurm | IN($supported.slurm[])) and (.ubuntu | IN($supported.ubuntu[])))
+          ' <<< "$config" >/dev/null || { echo "::error::Invalid Slurm variants or Pyxis versions"; exit 1; }
           printf 'config=%s\n' "$config" >> "$GITHUB_OUTPUT"
 
   lint:
@@ -545,12 +553,6 @@ jobs:
             UNSTABLE="${UNSTABLE}" IMAGE_NAME=slurmrestd DOCKERFILE=restd/slurmrestd.dockerfile \
             IMAGE_VERSION="${IMAGE_VERSION}"
           
-          echo "slurm_check_job - ${IMAGE_VERSION}"
-          make docker-build-and-push GITHUB_REPO= \
-            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=slurm_check_job \
-            DOCKERFILE=slurm_check_job/slurm_check_job.dockerfile IMAGE_VERSION="${IMAGE_VERSION}"
-          
           echo "k8s_check_job - ${IMAGE_VERSION}"
           make docker-build-and-push GITHUB_REPO= \
             PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
@@ -561,18 +563,6 @@ jobs:
           make docker-build-and-push GITHUB_REPO= \
             PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
             UNSTABLE="${UNSTABLE}" IMAGE_NAME=sansible DOCKERFILE=sansible/sansible.dockerfile \
-            IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "login_sshd - ${IMAGE_VERSION}"
-          make docker-build-and-push GITHUB_REPO= \
-            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=login_sshd DOCKERFILE=login/sshd.dockerfile \
-            IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "worker_slurmd - ${IMAGE_VERSION}"
-          make docker-build-and-push GITHUB_REPO= \
-            PLATFORM="${{ matrix.platform }}" ARCH="${{ matrix.arch }}" DOCKER_BUILD_ARGS="${DOCKER_BUILD_ARGS}" \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=worker_slurmd DOCKERFILE=worker/slurmd.dockerfile \
             IMAGE_VERSION="${IMAGE_VERSION}"
           
           echo "nfs-server - ${NFS_VERSION}"
@@ -597,7 +587,7 @@ jobs:
       UNSTABLE: ${{ needs.pre-build.outputs.unstable }}
 
     steps:
-      - &jail-checkout
+      - &transition-checkout
         name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -606,18 +596,18 @@ jobs:
 
       - *activate-release
 
-      - &jail-go
+      - &transition-go
         name: Install GO
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: "go.mod"
           cache: false
 
-      - &jail-buildx
+      - &transition-buildx
         name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - &jail-nebius
+      - &transition-nebius
         name: Install Nebius CLI
         # language=bash
         run: |
@@ -628,7 +618,7 @@ jobs:
           echo "${{ secrets.NEBIUS_CONFIG_YAML_B64 }}" | base64 -d > "$HOME/.nebius/config.yaml"
           chmod 600 "$HOME/.nebius/config.yaml"
 
-      - &jail-auth
+      - &transition-auth
         name: Configure Nebius docker credential-helper for auth
         # language=bash
         run: nebius registry configure-helper
@@ -657,7 +647,7 @@ jobs:
         platform: [linux/amd64, linux/arm64]
         variant: ${{ fromJSON(needs.pre-build.outputs.release).baseImages.slurmTrainingDiag.variants }}
 
-        include:
+        include: &native-platforms
           - platform: linux/amd64
             arch: amd64
             runner_suffix: ""
@@ -680,12 +670,12 @@ jobs:
           docker-images: true
           swap-storage: true
 
-      - *jail-checkout
+      - *transition-checkout
       - *activate-release
-      - *jail-go
-      - *jail-buildx
-      - *jail-nebius
-      - *jail-auth
+      - *transition-go
+      - *transition-buildx
+      - *transition-nebius
+      - *transition-auth
 
       - *resolve-jail-base
 
@@ -711,6 +701,94 @@ jobs:
             SLURM_VERSION="$SLURM_VERSION" IMAGE_VERSION="$JAIL_TAG" ARCH="$ARCH" PLATFORM="$PLATFORM" \
             DOCKER_BUILD_ARGS="--build-arg JAIL_BASE_IMAGE=$JAIL_BASE_IMAGE"
           df -h
+
+  build-pyxis-images:
+    needs: [resolve, pre-build]
+    runs-on: ${{ format('ubuntu-{0}{1}', matrix.variant.ubuntu, matrix.runner_suffix) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+        include: *native-platforms
+        variant: ${{ fromJSON(needs.pre-build.outputs.release).baseImages.slurm.variants }}
+        pyxis: ${{ fromJSON(needs.pre-build.outputs.release).versions.libs.pyxis }}
+
+    env: &pyxis-variant
+      SLURM_VERSION: ${{ matrix.variant.slurm }}
+      UBUNTU_VERSION: ${{ matrix.variant.ubuntu }}
+      PYXIS_VERSION: ${{ matrix.pyxis }}
+      UNSTABLE: ${{ needs.pre-build.outputs.unstable }}
+
+    steps:
+      - *transition-checkout
+      - *activate-release
+      - *transition-go
+      - *transition-buildx
+      - *transition-nebius
+      - *transition-auth
+
+      - &pyxis-tags
+        name: Resolve Pyxis image tags
+        shell: bash
+        # language=bash
+        run: |
+          version=$(make -s get-image-version SLURM_VERSION="$SLURM_VERSION")
+          echo "PYXIS_TAG=${version}-ubuntu${UBUNTU_VERSION}-pyxis${PYXIS_VERSION}" >> "$GITHUB_ENV"
+          echo "PYXIS_ALIAS=$version" >> "$GITHUB_ENV"
+
+      - name: Build and push Pyxis images
+        env:
+          ARCH: ${{ matrix.arch }}
+          PLATFORM: ${{ matrix.platform }}
+          CACHE_CHANNEL: ${{ needs.resolve.outputs.cache_channel }}
+        shell: bash
+        # language=bash
+        run: |
+          stable=$(make -s get-image-version SLURM_VERSION="$SLURM_VERSION" UNSTABLE=false)
+          export CACHE_VERSION="${stable}-cache-${CACHE_CHANNEL}-ubuntu${UBUNTU_VERSION}-pyxis${PYXIS_VERSION}-${ARCH}"
+          make sync-version GITHUB_REPO= UNSTABLE="$UNSTABLE" SLURM_VERSION="$SLURM_VERSION"
+          
+          build_image() {
+            make docker-build-and-push GITHUB_REPO= UNSTABLE="$UNSTABLE" SLURM_VERSION="$SLURM_VERSION" \
+              IMAGE_VERSION="$PYXIS_TAG" IMAGE_NAME="$1" DOCKERFILE="$2" ARCH="$ARCH" PLATFORM="$PLATFORM"
+          }
+          build_image login_sshd login/sshd.transition.dockerfile
+          build_image worker_slurmd worker/slurmd.transition.dockerfile
+          build_image slurm_check_job slurm_check_job/slurm_check_job.transition.dockerfile
+
+  manifest-pyxis-images:
+    needs: [resolve, pre-build, build-pyxis-images]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.pre-build.outputs.release).baseImages.slurm.variants }}
+        pyxis: ${{ fromJSON(needs.pre-build.outputs.release).versions.libs.pyxis }}
+
+    env: *pyxis-variant
+    steps:
+      - *transition-checkout
+      - *activate-release
+      - *transition-go
+      - *transition-buildx
+      - *transition-nebius
+      - *transition-auth
+      - *pyxis-tags
+
+      - name: Publish Pyxis manifests and default aliases
+        env:
+          REGISTRY: ${{ fromJSON(needs.pre-build.outputs.release).registries[needs.resolve.outputs.cache_channel].nebius }}
+          DEFAULT_UBUNTU: ${{ fromJSON(needs.pre-build.outputs.release).defaults.ubuntu }}
+          DEFAULT_PYXIS: ${{ fromJSON(needs.pre-build.outputs.release).versions.libs.pyxis[0] }}
+        shell: bash
+        # language=bash
+        run: |
+          for image in login_sshd worker_slurmd slurm_check_job; do
+            make docker-create-manifest GITHUB_REPO= UNSTABLE="$UNSTABLE" IMAGE_NAME="$image" IMAGE_VERSION="$PYXIS_TAG"
+            if [[ "$UBUNTU_VERSION" == "$DEFAULT_UBUNTU" && "$PYXIS_VERSION" == "$DEFAULT_PYXIS" ]]; then
+              docker buildx imagetools create --tag "${REGISTRY}/${image}:${PYXIS_ALIAS}" "${REGISTRY}/${image}:${PYXIS_TAG}"
+            fi
+          done
 
   manifest-docker-images:
     name: Create docker-images manifests
@@ -801,10 +879,6 @@ jobs:
           make docker-create-manifest GITHUB_REPO= \
             UNSTABLE="${UNSTABLE}" IMAGE_NAME=slurmrestd IMAGE_VERSION="${IMAGE_VERSION}"
           
-          echo "Creating manifest for slurm_check_job"
-          make docker-create-manifest GITHUB_REPO= \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=slurm_check_job IMAGE_VERSION="${IMAGE_VERSION}"
-          
           echo "Creating manifest for k8s_check_job"
           make docker-create-manifest GITHUB_REPO= \
             UNSTABLE="${UNSTABLE}" IMAGE_NAME=k8s_check_job IMAGE_VERSION="${IMAGE_VERSION}"
@@ -812,14 +886,6 @@ jobs:
           echo "Creating manifest for sansible"
           make docker-create-manifest GITHUB_REPO= \
             UNSTABLE="${UNSTABLE}" IMAGE_NAME=sansible IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "Creating manifest for login_sshd"
-          make docker-create-manifest GITHUB_REPO= \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=login_sshd IMAGE_VERSION="${IMAGE_VERSION}"
-          
-          echo "Creating manifest for worker_slurmd"
-          make docker-create-manifest GITHUB_REPO= \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=worker_slurmd IMAGE_VERSION="${IMAGE_VERSION}"
           
           echo "Creating manifest for nfs-server"
           make docker-create-manifest GITHUB_REPO= \
@@ -837,12 +903,12 @@ jobs:
     env: *jail-variant
 
     steps:
-      - *jail-checkout
+      - *transition-checkout
       - *activate-release
-      - *jail-go
-      - *jail-buildx
-      - *jail-nebius
-      - *jail-auth
+      - *transition-go
+      - *transition-buildx
+      - *transition-nebius
+      - *transition-auth
 
       - *jail-tags
 
@@ -977,6 +1043,8 @@ jobs:
       - lint
       - test-python
       - build-e2e
+      - build-pyxis-images
+      - manifest-pyxis-images
       - build-slurm-images
       - build-soperator-images
       - validate-jail-bases
