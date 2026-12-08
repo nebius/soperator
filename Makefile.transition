@@ -216,6 +216,18 @@ get-operator-tag-version:
 get-image-version:
 	@echo '$(IMAGE_VERSION)'
 
+jail_base_image = .baseImages.slurmTrainingDiag \
+	| (.repository | select(tag == "!!str" and length > 0) // error("missing jail base repository")) as $$repo \
+	| [.variants[] | select(.slurm == strenv(JAIL_SLURM) and .ubuntu == strenv(UBUNTU_VERSION) and .cuda == strenv(CUDA_VERSION))] \
+	| (select(length == 1) // error("expected one jail variant for Slurm \(strenv(JAIL_SLURM)), Ubuntu \(strenv(UBUNTU_VERSION)), CUDA \(strenv(CUDA_VERSION)), found \(length)")) \
+	| .[0] | (.build | select(tag == "!!str" and length > 0) // error("missing jail base build pin")) as $$build \
+	| "\($$repo):slurm\(.slurm)-cuda\(.cuda)-ubuntu\(.ubuntu)-\($$build)"
+
+.PHONY: get-jail-base-image
+get-jail-base-image: export JAIL_SLURM = $(SLURM_VERSION)
+get-jail-base-image: yq ## Resolve the pinned base image for SLURM_VERSION, UBUNTU_VERSION and CUDA_VERSION.
+	@"$(YQ)" -er '$(jail_base_image)' release.yaml
+
 .PHONY: sync-version
 sync-version: yq ## Sync versions from file
 	@echo 'Version is - $(VERSION)'
