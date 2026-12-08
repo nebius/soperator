@@ -39,6 +39,8 @@ CHART_BACKUP_CONFIG							= $(CHART_PATH)/soperator-backup-config
 
 SLURM_VERSION		= 26.05.6-nebius-1
 SLURM_DEB_VERSION	= 26.05.6-nebius-1
+# Chart.yaml annotation that publishes SLURM_VERSION; helm push copies it to the OCI manifest of the chart.
+CHART_SLURM_VERSION_ANNOTATION	= slurm.nebius.ai/slurm-version
 NFS_VERSION_BASE	= $(shell cat VERSION_NFS)
 VERSION_BASE		= $(shell cat VERSION)
 
@@ -279,6 +281,13 @@ sync-version: yq ## Sync versions from file
 	@$(YQ) -i ".version = \"$(NFS_VERSION)\"" "$(CHART_NFS_SERVER_PATH)/Chart.yaml"
 	@$(YQ) -i ".appVersion = \"$(NFS_VERSION)\"" "$(CHART_NFS_SERVER_PATH)/Chart.yaml"
 	@# endregion helm chart versions
+
+	@# region helm chart Slurm version annotation
+	@echo 'Syncing Slurm version annotation of helm charts'
+	@# Double quotes keep the value a string even for a version like 26.05, annotations must be strings.
+	@$(YQ) -i ".annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" = \"$(SLURM_VERSION)\" | .annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" style=\"double\"" "$(CHART_CLUSTER_PATH)/Chart.yaml"
+	@$(YQ) -i ".annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" = \"$(SLURM_VERSION)\" | .annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" style=\"double\"" "$(CHART_FLUXCD_PATH)/Chart.yaml"
+	@# endregion helm chart Slurm version annotation
 #
 	@# region helm/slurm-cluster/values.yaml
 	@echo 'Syncing helm/slurm-cluster/values.yaml'
