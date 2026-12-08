@@ -20,6 +20,19 @@ registries:
     nebius: cr.nebius.cloud/soperator-unstable
 
 baseImages:
+  slurm:
+    repository: cr.nebius.cloud/ml-containers/slurm
+    variants:
+      - slurm: "26.05.6-nebius-1"
+        ubuntu: "24.04"
+        tag: "26.05.6-nebius-1-20261120080011"
+
+  neubuntu:
+    repository: cr.nebius.cloud/ml-containers/neubuntu
+    variants:
+      - ubuntu: "24.04"
+        tag: "noble-20261028110508"
+
   slurmTrainingDiag:
     repository: cr.nebius.cloud/ml-containers/slurm_training_diag
     variants:

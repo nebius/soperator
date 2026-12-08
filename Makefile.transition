@@ -228,6 +228,26 @@ get-jail-base-image: export JAIL_SLURM = $(SLURM_VERSION)
 get-jail-base-image: yq ## Resolve the pinned base image for SLURM_VERSION, UBUNTU_VERSION and CUDA_VERSION.
 	@"$(YQ)" -er '$(jail_base_image)' release.yaml
 
+read_base_image = "$(YQ)" -er '.baseImages.$(1) \
+	| (.repository | select(tag == "!!str" and length > 0) // error("missing $(1) repository")) as $$repo \
+	| [.variants[] | select(.ubuntu == strenv(UBUNTU_VERSION)$(2))] \
+	| (select(length == 1) // error("expected one $(1) base for Ubuntu \(strenv(UBUNTU_VERSION))$(3), found \(length)")) \
+	| (.[0].tag | select(tag == "!!str" and length > 0) // error("missing $(1) base tag")) \
+	| "\($$repo):\(.)"' release.yaml
+
+read_slurm_base = $(call read_base_image,slurm, and .slurm == strenv(SLURM_VERSION), and Slurm \(strenv(SLURM_VERSION)))
+read_neubuntu_base = $(call read_base_image,neubuntu)
+read_pyxis_version = "$(YQ)" -er '(.versions.libs.pyxis | map(select(. == strenv(PYXIS_VERSION))) | .[0]) \
+	// error("unsupported Pyxis version \(strenv(PYXIS_VERSION))")' release.yaml
+
+.PHONY: get-slurm-base-image get-neubuntu-base-image get-pyxis-version
+get-slurm-base-image: yq
+	@$(read_slurm_base)
+get-neubuntu-base-image: yq
+	@$(read_neubuntu_base)
+get-pyxis-version: yq
+	@$(read_pyxis_version)
+
 .PHONY: sync-version
 sync-version: yq ## Sync versions from file
 	@echo 'Version is - $(VERSION)'
@@ -445,6 +465,17 @@ ifndef ARCH
 endif
 
 	@set -euo pipefail; \
+	set --; \
+	case "$(DOCKERFILE)" in \
+		login/sshd.transition.dockerfile|worker/slurmd.transition.dockerfile|slurm_check_job/slurm_check_job.transition.dockerfile) \
+			pyxis=$$($(read_pyxis_version)); \
+			slurm_base=$$($(read_slurm_base)); \
+			set -- --build-arg "PYXIS_VERSION=$$pyxis" --build-arg "SLURM_BASE_IMAGE=$$slurm_base"; \
+			if [[ "$(DOCKERFILE)" != slurm_check_job/slurm_check_job.transition.dockerfile ]]; then \
+				pam_base=$$($(read_neubuntu_base)); \
+				set -- "$$@" --build-arg "NEUBUNTU_BASE_IMAGE=$$pam_base"; \
+			fi ;; \
+	esac; \
 	if [ -n "$${CACHE_VERSION:-}" ]; then \
 		CACHE_REF="$(IMAGE_REPO)/$(IMAGE_NAME):$${CACHE_VERSION}"; \
 	else \
@@ -462,6 +493,7 @@ endif
 		--cache-from=type=registry,ref=$${CACHE_REF} \
 		--cache-to=type=registry,ref=$${CACHE_REF},mode=max \
 		$(DOCKER_BUILD_ARGS) \
+		"$$@" \
 		.
 
 .PHONY: docker-create-manifest
@@ -679,6 +711,8 @@ release_fields = { \
     "VERSION_BASE": .versions.soperator, \
     "NFS_VERSION_BASE": .versions.nfsServer, \
     "SLURM_VERSION": .versions.slurm[0], \
+    "DEFAULT_UBUNTU_VERSION": .defaults.ubuntu, \
+    "DEFAULT_PYXIS_VERSION": .versions.libs.pyxis[0], \
     "GITHUB_REPO": .registries.stable.github, \
     "NEBIUS_REPO": .registries.stable.nebius, \
     "UNSTABLE_NEBIUS_REPO": .registries.unstable.nebius \
@@ -690,6 +724,9 @@ $(LOCALBIN)/release-config.mk: release.yaml $(firstword $(MAKEFILE_LIST)) | yq
 	mv "$$tmp" "$@"
 
 include $(LOCALBIN)/release-config.mk
+UBUNTU_VERSION ?= $(DEFAULT_UBUNTU_VERSION)
+PYXIS_VERSION ?= $(DEFAULT_PYXIS_VERSION)
+export SLURM_VERSION UBUNTU_VERSION PYXIS_VERSION
 
 .PHONY: install-kind
 install-kind: | $(LOCALBIN) ## Download kind locally if necessary.
