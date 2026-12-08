@@ -97,7 +97,7 @@ jobs:
 
       - &download-go-modules
         name: Download Go modules
-        shell: bash
+        # language=bash
         run: sh hack/retry-go.sh mod download
 
       - id: set_vars
@@ -105,7 +105,6 @@ jobs:
         env:
           CACHE_CHANNEL: ${{ needs.resolve.outputs.cache_channel }}
           UNSTABLE: ${{ inputs.unstable }}
-        shell: bash
         # language=bash
         run: |
           version=$(make -s -f Makefile.transition get-version UNSTABLE="$UNSTABLE")
@@ -124,7 +123,6 @@ jobs:
           printf '%s\n' "$version" "$UNSTABLE" "$nfs_version" > version.txt
 
       - name: Publish versions to summary
-        shell: bash
         env:
           UNSTABLE: ${{ steps.set_vars.outputs.unstable }}
           VERSION: ${{ steps.set_vars.outputs.version }}
@@ -167,10 +165,16 @@ jobs:
 
       - name: Prepare temporary release configuration
         id: release
-        shell: bash
+        # language=bash
         run: |
           bin/yq -i '(.registries.stable.nebius, .registries.unstable.nebius) = strenv(TEST_REGISTRY)' release.yaml
           config=$(bin/yq -e -o=json -I=0 '.' release.yaml)
+          jq -e '
+            .versions as $supported | .baseImages.slurmTrainingDiag.variants as $variants
+            | (.defaults.ubuntu | IN($supported.ubuntu[])) and ($variants | length > 0)
+              and all($variants[]; (.slurm | IN($supported.slurm[])) and
+                                   (.ubuntu | IN($supported.ubuntu[])) and (.cuda | IN($supported.cuda[])))
+          ' <<< "$config" >/dev/null || { echo "::error::Invalid jail variants or default Ubuntu"; exit 1; }
           printf 'config=%s\n' "$config" >> "$GITHUB_OUTPUT"
 
   lint:
@@ -188,6 +192,7 @@ jobs:
         name: Activate candidate Makefile and release configuration
         env:
           RELEASE_JSON: ${{ needs.pre-build.outputs.release }}
+        # language=bash
         run: |
           cp Makefile.transition Makefile
           printf '%s\n' "$RELEASE_JSON" > release.yaml
@@ -202,7 +207,6 @@ jobs:
 
       - name: Read golangci-lint version from checkout
         id: golangci-version
-        shell: bash
         # language=bash
         run: |
           version=$(awk '$1 == "GOLANGCI_LINT_VERSION" && $2 == "?=" {print $3}' Makefile)
@@ -252,7 +256,6 @@ jobs:
 
       - name: Detect E2E module layout
         id: layout
-        shell: bash
         # language=bash
         run: |
           if [[ -f e2e/go.mod ]]; then
@@ -271,12 +274,11 @@ jobs:
 
       - name: Download E2E Go modules
         if: steps.layout.outputs.standalone == 'true'
-        shell: bash
+        # language=bash
         run: sh hack/retry-go.sh -C e2e mod download
 
       - name: Check E2E module tidy
         if: steps.layout.outputs.standalone == 'true'
-        shell: bash
         # language=bash
         run: |
           go -C e2e mod tidy
@@ -284,20 +286,17 @@ jobs:
 
       - name: Test E2E module
         if: steps.layout.outputs.standalone == 'true'
-        shell: bash
         # language=bash
         run: go -C e2e test ./...
 
       - name: Vet E2E module
         if: steps.layout.outputs.standalone == 'true'
-        shell: bash
         # language=bash
         run: go -C e2e vet ./...
 
       - name: Read golangci-lint version from checkout
         if: steps.layout.outputs.standalone == 'true'
         id: golangci-version
-        shell: bash
         # language=bash
         run: |
           version=$(awk '$1 == "GOLANGCI_LINT_VERSION" && $2 == "?=" {print $3}' Makefile)
@@ -316,7 +315,6 @@ jobs:
 
       - name: Build E2E commands
         if: steps.layout.outputs.standalone == 'true'
-        shell: bash
         # language=bash
         run: |
           mkdir -p bin
@@ -325,7 +323,6 @@ jobs:
 
       - name: Build E2E command (root module)
         if: steps.layout.outputs.standalone != 'true'
-        shell: bash
         # language=bash
         run: go build -o /dev/null ./cmd/e2e
 
@@ -342,7 +339,6 @@ jobs:
           persist-credentials: false
 
       - name: Run Python unit tests
-        shell: bash
         # language=bash
         run: |
           rc=0
@@ -402,7 +398,6 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Install Nebius CLI
-        shell: bash
         # language=bash
         run: |
           set -euo pipefail
@@ -413,12 +408,10 @@ jobs:
           chmod 600 "$HOME/.nebius/config.yaml"
 
       - name: Configure Nebius docker credential-helper for auth
-        shell: bash
         # language=bash
         run: nebius registry configure-helper
 
       - name: Build and push Docker images
-        shell: bash
         # language=bash
         run: |
           echo "Building for platform: ${{ matrix.platform }}"
@@ -509,7 +502,6 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Install Nebius CLI
-        shell: bash
         # language=bash
         run: |
           set -euo pipefail
@@ -520,12 +512,10 @@ jobs:
           chmod 600 "$HOME/.nebius/config.yaml"
 
       - name: Configure Nebius docker credential-helper for auth
-        shell: bash
         # language=bash
         run: nebius registry configure-helper
 
       - name: Build and push Docker images
-        shell: bash
         # language=bash
         run: |
           echo "Building for platform: ${{ matrix.platform }}"
@@ -591,32 +581,92 @@ jobs:
             UNSTABLE="${UNSTABLE}" IMAGE_NAME=nfs-server DOCKERFILE=nfs-server/nfs.dockerfile \
             IMAGE_VERSION="${NFS_VERSION}"
 
-  build-jail-images:
-    needs:
-      - resolve
-      - pre-build
-    runs-on: ${{ matrix.runner }}
+  validate-jail-bases:
+    name: Validate jail base images
+    needs: [resolve, pre-build]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(needs.pre-build.outputs.release).baseImages.slurmTrainingDiag.variants }}
 
+    env: &jail-variant
+      SLURM_VERSION: ${{ matrix.variant.slurm }}
+      UBUNTU_VERSION: ${{ matrix.variant.ubuntu }}
+      CUDA_VERSION: ${{ matrix.variant.cuda }}
+      UNSTABLE: ${{ needs.pre-build.outputs.unstable }}
+
+    steps:
+      - &jail-checkout
+        name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.source_sha }}
+          persist-credentials: false
+
+      - *activate-release
+
+      - &jail-go
+        name: Install GO
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: "go.mod"
+          cache: false
+
+      - &jail-buildx
+        name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - &jail-nebius
+        name: Install Nebius CLI
+        # language=bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://artifacts.nebius.cloud/cli/install.sh | bash
+          echo "$HOME/.nebius/bin" >> "$GITHUB_PATH"
+          mkdir -p "$HOME/.nebius"
+          echo "${{ secrets.NEBIUS_CONFIG_YAML_B64 }}" | base64 -d > "$HOME/.nebius/config.yaml"
+          chmod 600 "$HOME/.nebius/config.yaml"
+
+      - &jail-auth
+        name: Configure Nebius docker credential-helper for auth
+        # language=bash
+        run: nebius registry configure-helper
+
+      - &resolve-jail-base
+        name: Resolve jail base image
+        # language=bash
+        run: |
+          base=$(make -s get-jail-base-image SLURM_VERSION="$SLURM_VERSION")
+          echo "JAIL_BASE_IMAGE=$base" >> "$GITHUB_ENV"
+
+      - name: Check both jail base platforms
+        # language=bash
+        run: |
+          docker buildx imagetools inspect --raw "$JAIL_BASE_IMAGE" | jq -e --arg base "$JAIL_BASE_IMAGE" '
+            [.manifests[]?.platform | select(.os == "linux") | .architecture] as $available
+            | (["amd64", "arm64"] - $available) as $missing
+            | if $missing == [] then true else error("\($base) missing Linux architectures: \($missing)") end'
+
+  build-jail-images:
+    needs: [resolve, pre-build, validate-jail-bases]
+    runs-on: ${{ format('ubuntu-{0}{1}', matrix.variant.ubuntu, matrix.runner_suffix) }}
     strategy:
       fail-fast: false
       matrix:
         platform: [linux/amd64, linux/arm64]
-        cuda_version: ["13.0.3"]
+        variant: ${{ fromJSON(needs.pre-build.outputs.release).baseImages.slurmTrainingDiag.variants }}
+
         include:
           - platform: linux/amd64
-            runner: ubuntu-24.04
             arch: amd64
-          - platform: linux/arm64
-            runner: ubuntu-24.04-arm
-            arch: arm64
+            runner_suffix: ""
 
-    env:
-      CACHE_VERSION: ${{ needs.pre-build.outputs.cache_tag_prefix }}-cuda${{ matrix.cuda_version }}-${{ matrix.arch }}
-      UNSTABLE: ${{ needs.pre-build.outputs.unstable }}
-      VERSION: ${{ needs.pre-build.outputs.version }}
-      IMAGE_VERSION: ${{ needs.pre-build.outputs.image_version }}
-      OPERATOR_IMAGE_TAG: ${{ needs.pre-build.outputs.operator_image_tag }}
-      NFS_VERSION: ${{ needs.pre-build.outputs.nfs_version }}
+          - platform: linux/arm64
+            arch: arm64
+            runner_suffix: "-arm"
+
+    env: *jail-variant
 
     steps:
       - name: Free Disk Space on runner
@@ -630,54 +680,36 @@ jobs:
           docker-images: true
           swap-storage: true
 
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.resolve.outputs.source_sha }}
-          persist-credentials: false
-
+      - *jail-checkout
       - *activate-release
+      - *jail-go
+      - *jail-buildx
+      - *jail-nebius
+      - *jail-auth
 
-      - name: Install GO
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: "go.mod"
-          cache: false
+      - *resolve-jail-base
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Install Nebius CLI
-        shell: bash
+      - &jail-tags
+        name: Resolve jail tags
         # language=bash
         run: |
-          set -euo pipefail
-          curl -sSL https://artifacts.nebius.cloud/cli/install.sh | bash
-          echo "$HOME/.nebius/bin" >> "$GITHUB_PATH"
-          mkdir -p "$HOME/.nebius"
-          echo "${{ secrets.NEBIUS_CONFIG_YAML_B64 }}" | base64 -d > "$HOME/.nebius/config.yaml"
-          chmod 600 "$HOME/.nebius/config.yaml"
+          version=$(make -s get-image-version SLURM_VERSION="$SLURM_VERSION")
+          echo "JAIL_TAG=${version}-ubuntu${UBUNTU_VERSION}-cuda${CUDA_VERSION}" >> "$GITHUB_ENV"
+          echo "JAIL_ALIAS=${version}-cuda${CUDA_VERSION}" >> "$GITHUB_ENV"
 
-      - name: Configure Nebius docker credential-helper for auth
-        shell: bash
-        # language=bash
-        run: nebius registry configure-helper
-
-      - name: Build and push populate_jail for ${{ matrix.arch }} CUDA ${{ matrix.cuda_version }}
-        shell: bash
+      - name: Build and push populate_jail
+        env:
+          ARCH: ${{ matrix.arch }}
+          PLATFORM: ${{ matrix.platform }}
+          CACHE_CHANNEL: ${{ needs.resolve.outputs.cache_channel }}
         # language=bash
         run: |
-          set -euo pipefail
-          CUDA_TAG="cuda${{ matrix.cuda_version }}"
-          
-          echo "Building and pushing populate_jail ${IMAGE_VERSION}-${CUDA_TAG} for ${{ matrix.platform }}"
-          
-          make docker-build-and-push GITHUB_REPO= \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=populate_jail DOCKERFILE=jail/jail.dockerfile \
-            IMAGE_VERSION="${IMAGE_VERSION}-${CUDA_TAG}" ARCH="${{ matrix.arch }}" \
-            PLATFORM="${{ matrix.platform }}" \
-            DOCKER_BUILD_ARGS="--build-arg CUDA_VERSION=${{ matrix.cuda_version }}"
-          
+          stable=$(make -s get-image-version SLURM_VERSION="$SLURM_VERSION" UNSTABLE=false)
+          export CACHE_VERSION="${stable}-cache-${CACHE_CHANNEL}-ubuntu${UBUNTU_VERSION}-cuda${CUDA_VERSION}-${ARCH}"
+          make docker-build-and-push GITHUB_REPO= UNSTABLE="$UNSTABLE" \
+            IMAGE_NAME=populate_jail DOCKERFILE=jail/jail.transition.dockerfile \
+            SLURM_VERSION="$SLURM_VERSION" IMAGE_VERSION="$JAIL_TAG" ARCH="$ARCH" PLATFORM="$PLATFORM" \
+            DOCKER_BUILD_ARGS="--build-arg JAIL_BASE_IMAGE=$JAIL_BASE_IMAGE"
           df -h
 
   manifest-docker-images:
@@ -712,7 +744,6 @@ jobs:
           cache: false
 
       - name: Install Nebius CLI
-        shell: bash
         # language=bash
         run: |
           set -euo pipefail
@@ -723,7 +754,6 @@ jobs:
           chmod 600 "$HOME/.nebius/config.yaml"
 
       - name: Configure Nebius docker credential-helper for auth
-        shell: bash
         # language=bash
         run: nebius registry configure-helper
 
@@ -731,7 +761,6 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Create and push manifest
-        shell: bash
         # language=bash
         run: |
           set -euo pipefail
@@ -797,70 +826,38 @@ jobs:
             UNSTABLE="${UNSTABLE}" IMAGE_NAME=nfs-server IMAGE_VERSION="${NFS_VERSION}"
 
   manifest-populate-jail:
-    name: Create populate_jail manifests
-    needs:
-      - resolve
-      - pre-build
-      - build-jail-images
+    name: Create populate_jail manifest (${{ matrix.variant.slurm }}, Ubuntu ${{ matrix.variant.ubuntu }}, CUDA ${{ matrix.variant.cuda }})
+    needs: [resolve, pre-build, build-jail-images]
     runs-on: ubuntu-24.04
-
     strategy:
       fail-fast: false
       matrix:
-        cuda_version: ["13.0.3"]
+        variant: ${{ fromJSON(needs.pre-build.outputs.release).baseImages.slurmTrainingDiag.variants }}
 
-    env:
-      UNSTABLE: ${{ needs.pre-build.outputs.unstable }}
-      VERSION: ${{ needs.pre-build.outputs.version }}
-      IMAGE_VERSION: ${{ needs.pre-build.outputs.image_version }}
-      OPERATOR_IMAGE_TAG: ${{ needs.pre-build.outputs.operator_image_tag }}
-      NFS_VERSION: ${{ needs.pre-build.outputs.nfs_version }}
+    env: *jail-variant
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.resolve.outputs.source_sha }}
-          persist-credentials: false
-
+      - *jail-checkout
       - *activate-release
+      - *jail-go
+      - *jail-buildx
+      - *jail-nebius
+      - *jail-auth
 
-      - name: Set up Go for candidate Makefile tools
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      - *jail-tags
 
-      - name: Install Nebius CLI
-        shell: bash
+      - name: Publish jail manifest
         # language=bash
         run: |
-          set -euo pipefail
-          curl -sSL https://artifacts.nebius.cloud/cli/install.sh | bash
-          echo "$HOME/.nebius/bin" >> "$GITHUB_PATH"
-          mkdir -p "$HOME/.nebius"
-          echo "${{ secrets.NEBIUS_CONFIG_YAML_B64 }}" | base64 -d > "$HOME/.nebius/config.yaml"
-          chmod 600 "$HOME/.nebius/config.yaml"
+          make docker-create-manifest GITHUB_REPO= UNSTABLE="$UNSTABLE" \
+            IMAGE_NAME=populate_jail IMAGE_VERSION="$JAIL_TAG"
 
-      - name: Configure Nebius docker credential-helper for auth
-        shell: bash
+      - name: Publish default Ubuntu alias
+        if: matrix.variant.ubuntu == fromJSON(needs.pre-build.outputs.release).defaults.ubuntu
+        env:
+          JAIL_REPO: ${{ fromJSON(needs.pre-build.outputs.release).registries[needs.resolve.outputs.cache_channel].nebius }}/populate_jail
         # language=bash
-        run: nebius registry configure-helper
-
-      - name: Set up Docker Buildx (for imagetools)
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Create and push manifest
-        shell: bash
-        # language=bash
-        run: |
-          set -euo pipefail
-          
-          CUDA_TAG="cuda${{ matrix.cuda_version }}"
-          
-          echo "Create manifest for populate_jail - ${IMAGE_VERSION}-${CUDA_TAG}"
-          make docker-create-manifest GITHUB_REPO= \
-            UNSTABLE="${UNSTABLE}" IMAGE_NAME=populate_jail IMAGE_VERSION="${IMAGE_VERSION}-${CUDA_TAG}"
+        run: docker buildx imagetools create --tag "${JAIL_REPO}:${JAIL_ALIAS}" "${JAIL_REPO}:${JAIL_TAG}"
 
   build-helm-charts:
     needs:
@@ -887,7 +884,6 @@ jobs:
           cache: false
 
       - name: Install Nebius CLI
-        shell: bash
         # language=bash
         run: |
           set -euo pipefail
@@ -898,7 +894,6 @@ jobs:
           chmod 600 "$HOME/.nebius/config.yaml"
 
       - name: Configure Nebius docker credential-helper for auth
-        shell: bash
         # language=bash
         run: nebius registry configure-helper
 
@@ -931,7 +926,7 @@ jobs:
       # checkouts include test/helmapi and the test-helm-api Make target.
       - name: Check for Helm API tests
         id: helm-api
-        shell: bash
+        # language=bash
         run: |
           if [[ -d test/helmapi ]]; then
             echo 'available=true' >> "$GITHUB_OUTPUT"
@@ -947,7 +942,7 @@ jobs:
           cache: false
 
       - name: Download Go modules for Helm validation
-        shell: bash
+        # language=bash
         run: |
           if [[ -d test/helmapi ]] || grep -q '^test-otel-relay:' Makefile; then
             sh hack/retry-go.sh mod download
@@ -955,17 +950,17 @@ jobs:
 
       - name: Install pinned Helm
         if: steps.helm-api.outputs.available == 'true'
-        shell: bash
+        # language=bash
         run: make install-helm
 
       - name: Validate the Flux charts against Kubernetes
         if: steps.helm-api.outputs.available == 'true'
-        shell: bash
+        # language=bash
         run: make test-helm-api
 
       # Keep the target check until all supported release branches provide test-otel-relay.
       - name: Render the OpenTelemetry collector relay
-        shell: bash
+        # language=bash
         run: |
           if grep -q '^test-otel-relay:' Makefile; then
             make test-otel-relay
@@ -984,6 +979,7 @@ jobs:
       - build-e2e
       - build-slurm-images
       - build-soperator-images
+      - validate-jail-bases
       - build-jail-images
       - manifest-docker-images
       - manifest-populate-jail
@@ -992,7 +988,6 @@ jobs:
     if: always()
     steps:
       - name: Check CI status
-        shell: bash
         # language=bash
         run: |
           if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" == "true" ]]; then
