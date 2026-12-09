@@ -1,9 +1,8 @@
 # syntax=docker.io/docker/dockerfile-upstream:1.20.0
 
-ARG SLURM_VERSION
+ARG SLURM_BASE_IMAGE
 
-# https://github.com/nebius/ml-containers/pull/124
-FROM cr.nebius.cloud/ml-containers/slurm:${SLURM_VERSION}-20261028110527 AS controller_slurmdbd
+FROM ${SLURM_BASE_IMAGE} AS controller_slurmdbd
 
 # Expose the port used for accessing slurmdbd
 EXPOSE 6819
