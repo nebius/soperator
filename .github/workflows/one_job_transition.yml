@@ -222,8 +222,20 @@ jobs:
           printf 'config=%s\n' "$config" >> "$GITHUB_OUTPUT"
 
   lint:
+    name: lint (${{ matrix.goos }}/${{ matrix.goarch }})
     needs: [resolve, pre-build]
     runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: arm64
 
     steps:
       - name: Checkout repository
@@ -260,30 +272,13 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # These steps are not a matrix to avoid allocating 3 jobs on runners for something this small
-      - name: golangci-lint on linux/amd64
+      - name: Run golangci-lint
         uses: golangci/golangci-lint-action@1481404843c368bc19ca9406f87d6e0fc97bdcfd # v7
         with:
           version: ${{ steps.golangci-version.outputs.version }}
         env:
-          GOARCH: amd64
-          GOOS: linux
-
-      - name: golangci-lint on linux/arm64
-        uses: golangci/golangci-lint-action@1481404843c368bc19ca9406f87d6e0fc97bdcfd # v7
-        with:
-          version: ${{ steps.golangci-version.outputs.version }}
-        env:
-          GOARCH: arm64
-          GOOS: linux
-
-      - name: golangci-lint on darwin/arm64
-        uses: golangci/golangci-lint-action@1481404843c368bc19ca9406f87d6e0fc97bdcfd # v7
-        with:
-          version: ${{ steps.golangci-version.outputs.version }}
-        env:
-          GOARCH: arm64
-          GOOS: darwin
+          GOARCH: ${{ matrix.goarch }}
+          GOOS: ${{ matrix.goos }}
 
   build-e2e:
     needs: [resolve, pre-build]
