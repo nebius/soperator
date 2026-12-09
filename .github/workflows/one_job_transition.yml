@@ -281,7 +281,7 @@ jobs:
           GOOS: ${{ matrix.goos }}
 
   build-e2e:
-    needs: [resolve, pre-build]
+    needs: [resolve, pre-build, lint]
     runs-on: ubuntu-24.04
 
     steps:
@@ -394,6 +394,7 @@ jobs:
     needs:
       - resolve
       - pre-build
+      - lint
     runs-on: ${{ matrix.runner }}
 
     strategy:
@@ -570,7 +571,7 @@ jobs:
             | if $missing == [] then true else error("\($base) missing Linux architectures: \($missing)") end'
 
   build-jail-images:
-    needs: [resolve, pre-build, validate-jail-bases]
+    needs: [resolve, pre-build, lint, validate-jail-bases]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -627,7 +628,7 @@ jobs:
           df -h
 
   build-pyxis-images:
-    needs: [resolve, pre-build]
+    needs: [resolve, pre-build, lint]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -714,7 +715,7 @@ jobs:
           done
 
   build-slurm-images:
-    needs: [resolve, pre-build]
+    needs: [resolve, pre-build, lint]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
