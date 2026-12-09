@@ -46,6 +46,7 @@ import (
 
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/consts"
+	"nebius.ai/slurm-operator/internal/controller/sconfigcontroller/deferral"
 	fakes "nebius.ai/slurm-operator/internal/controller/sconfigcontroller/fake"
 	slurmapifake "nebius.ai/slurm-operator/internal/slurmapi/fake"
 	"nebius.ai/slurm-operator/internal/utils/jailedpayload"
@@ -89,11 +90,12 @@ func newTestJailedConfigController(
 		return nil, nil, nil, nil, err
 	}
 
-	clock := fakes.NewMockClock(t)
+	clock := newTestClock(t, func() time.Time { return testStart })
 	apiClient := slurmapifake.NewMockClient(t)
 	fakeFs := fakes.NewMockFs(t)
 
 	sctrl := NewJailedConfigReconciler(
+		mgr.GetClient(),
 		mgr.GetClient(),
 		mgr.GetScheme(),
 		"test-cluster",
@@ -102,6 +104,7 @@ func newTestJailedConfigController(
 		fakeFs,
 		1*time.Second, // Poll interval for tests
 		1*time.Minute, // Wait timeout for tests
+		testQuietWindow,
 	)
 
 	sctrl.clock = clock
@@ -114,6 +117,19 @@ const (
 	testConfigMap    = "soperator-slurm-configs"
 	testJailedConfig = "soperator-jailed-config"
 )
+
+var (
+	testStart       = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	testQuietWindow = deferral.Policy{Cooldown: 15 * time.Minute, Debounce: time.Minute, DebounceCap: 5 * time.Minute}
+)
+
+// newTestClock is a clock mock whose Now is answered by now.
+func newTestClock(t *testing.T, now func() time.Time) *fakes.MockClock {
+	t.Helper()
+	clock := fakes.NewMockClock(t)
+	clock.On("Now").Return(now).Maybe()
+	return clock
+}
 
 type testOptions struct {
 	configMap        corev1.ConfigMap
@@ -147,27 +163,15 @@ func withDefaultMode(defaultMode *int32) testOption {
 	}
 }
 
-func withUpdateActions(actions []slurmv1alpha1.UpdateAction) testOption {
+func withReconfigureKeys(keys jailedpayload.ReconfigureKeys) testOption {
 	return func(args *testOptions) {
-		args.jailedConfig.Spec.UpdateActions = actions
-	}
-}
-
-func withGeneration(generation int64) testOption {
-	return func(args *testOptions) {
-		args.jailedConfig.Generation = generation
+		keys.ApplyTo(&args.configMap)
 	}
 }
 
 func withStatus(status slurmv1alpha1.JailedConfigStatus) testOption {
 	return func(args *testOptions) {
 		args.jailedConfig.Status = status
-	}
-}
-
-func withInterceptorFuncs(funcs interceptor.Funcs) testOption {
-	return func(args *testOptions) {
-		args.interceptorFuncs = &funcs
 	}
 }
 
@@ -221,13 +225,6 @@ func prepareTest(t *testing.T, options ...testOption) (*JailedConfigReconciler, 
 	return sctrl, request, apiClient, fakeFs, clock
 }
 
-// fileReplacement holds the expected calls replacing one file, so a test can act while the new
-// content is staged or at the moment it replaces the file.
-type fileReplacement struct {
-	stage  *mock.Call
-	rename *mock.Call
-}
-
 // prepareFs expects one file to be replaced.
 func prepareFs(
 	fs *fakes.MockFs,
@@ -235,22 +232,19 @@ func prepareFs(
 	fileName string,
 	content []byte,
 	fileMode os.FileMode,
-) fileReplacement {
+) {
 	tempFileName := fileName + ".tmp"
 
-	mkdirAll := fs.
-		On("MkdirAll", dirName, os.FileMode(0o755)).
-		Return(nil)
-	stage := fs.
-		On("PrepareNewFile", fileName, content, fileMode).
-		Return(tempFileName, nil)
-	rename := fs.
-		On("RenameExchange", tempFileName, fileName).
-		Return(nil)
 	mock.InOrder(
-		mkdirAll,
-		stage,
-		rename,
+		fs.
+			On("MkdirAll", dirName, os.FileMode(0o755)).
+			Return(nil),
+		fs.
+			On("PrepareNewFile", fileName, content, fileMode).
+			Return(tempFileName, nil),
+		fs.
+			On("RenameExchange", tempFileName, fileName).
+			Return(nil),
 		fs.
 			On("SyncCaches").
 			Return(nil),
@@ -258,7 +252,6 @@ func prepareFs(
 			On("Remove", tempFileName).
 			Return(nil),
 	)
-	return fileReplacement{stage: stage, rename: rename}
 }
 
 // prepareSlurmApi expects one reconfigure with every slurmd restarting after it, and returns the
@@ -399,12 +392,11 @@ func TestJailedConfigReconciler_Empty(t *testing.T) {
 
 	jailedConfig := &slurmv1alpha1.JailedConfig{}
 	require.NoError(t, sctrl.Client.Get(context.Background(), request.NamespacedName, jailedConfig))
-	condition := meta.FindStatusCondition(
-		jailedConfig.Status.Conditions,
-		string(slurmv1alpha1.UpdateActionsCompleted),
-	)
+	condition := meta.FindStatusCondition(jailedConfig.Status.Conditions, string(slurmv1alpha1.Reconfigured))
 	require.NotNil(t, condition)
-	require.Equal(t, string(slurmv1alpha1.ReasonMissingAction), condition.Reason)
+	require.Equal(t, metav1.ConditionTrue, condition.Status)
+	require.Equal(t, slurmv1alpha1.ReasonNotRequested, condition.Reason)
+	require.Nil(t, jailedConfig.Status.Reconfigured, "a ConfigMap without keys is never reconfigured for")
 	require.Equal(t, jailedpayload.Hash(map[string]jailedpayload.File{}), jailedConfig.Status.AppliedHash)
 }
 
@@ -634,147 +626,76 @@ func TestJailedConfigReconciler_Reconfigure(t *testing.T) {
 	dirName := "/etc"
 	fileName := "/etc/config.txt"
 	content := "config data"
+	keys := jailedpayload.ReconfigureKeys{Immediate: "immediate-1", Deferred: "deferred-1"}
 
 	sctrl, request, slurmapi, fs, clock := prepareTest(
 		t,
 		withConfigMapData(map[string]string{
 			fileName: content,
 		}),
-		withUpdateActions([]slurmv1alpha1.UpdateAction{slurmv1alpha1.UpdateActionReconfigure}),
+		withReconfigureKeys(keys),
 	)
 
 	prepareFs(fs, dirName, fileName, []byte(content), os.FileMode(0o644))
 	prepareSlurmApi(slurmapi, clock)
 
-	_, err := sctrl.Reconcile(context.Background(), request)
+	result, err := sctrl.Reconcile(context.Background(), request)
 	require.NoError(t, err)
-}
+	require.Zero(t, result.RequeueAfter)
 
-// TestJailedConfigReconciler_ReconfigureRecordsWhatItRead pins what a performed reconfigure reports:
-// the payload it read and the generation that payload was rendered from, written together, even
-// when the spec moves on while the files are being written.
-func TestJailedConfigReconciler_ReconfigureRecordsWhatItRead(t *testing.T) {
-	const renderedGeneration = 3
-	dirName := "/etc"
-	fileName := "/etc/config.txt"
-	content := "config data"
-	writtenHash := jailedpayload.Hash(map[string]jailedpayload.File{
-		fileName: {Data: []byte(content), Mode: slurmv1alpha1.DefaultMode},
-	})
-
-	writes := statusWrites{}
-	sctrl, request, slurmapi, fs, clock := prepareTest(
-		t,
-		withConfigMapData(map[string]string{
-			fileName: content,
-		}),
-		withUpdateActions([]slurmv1alpha1.UpdateAction{slurmv1alpha1.UpdateActionReconfigure}),
-		withGeneration(renderedGeneration),
-		withInterceptorFuncs(writes.interceptor()),
-	)
-
-	prepareFs(fs, dirName, fileName, []byte(content), os.FileMode(0o644)).stage.
-		Run(func(mock.Arguments) { bumpGeneration(t, sctrl.Client, testJailedConfig) })
-	prepareSlurmApi(slurmapi, clock)
-
-	_, err := sctrl.Reconcile(context.Background(), request)
-	require.NoError(t, err)
-
-	performed := writes.performed(testJailedConfig)
-	require.NotEmpty(t, performed, "a performed reconfigure must be reported")
-	for _, write := range performed {
-		assert.Equal(t, writtenHash, write.status.AppliedHash,
-			"ReconfigurePerformed must never be visible next to a hash it did not read")
-		assert.EqualValues(t, renderedGeneration, write.reconfigurePerformed().ObservedGeneration,
-			"the reconfigure read the payload rendered from the spec before the bump")
-		assert.False(t, write.confirms(writtenHash),
-			"the bumped spec was never read, so nothing may confirm it")
-	}
-}
-
-// TestJailedConfigReconciler_ChangedContentRevokesReconfigurePerformed pins that a confirmation of
-// the previous content is gone from the API server before the new content replaces the file, and
-// that the reconfigure over the new content confirms it again.
-func TestJailedConfigReconciler_ChangedContentRevokesReconfigurePerformed(t *testing.T) {
-	const generation = 2
-	dirName := "/etc"
-	fileName := "/etc/config.txt"
-	content := "config data"
-	writtenHash := jailedpayload.Hash(map[string]jailedpayload.File{
-		fileName: {Data: []byte(content), Mode: slurmv1alpha1.DefaultMode},
-	})
-
-	sctrl, request, slurmapi, fs, clock := prepareTest(
-		t,
-		withConfigMapData(map[string]string{
-			fileName: content,
-		}),
-		withUpdateActions([]slurmv1alpha1.UpdateAction{slurmv1alpha1.UpdateActionReconfigure}),
-		withGeneration(generation),
-		withStatus(slurmv1alpha1.JailedConfigStatus{
-			AppliedHash: "hash of the content written before",
-			Conditions: []metav1.Condition{{
-				Type:               string(slurmv1alpha1.ReconfigurePerformed),
-				Status:             metav1.ConditionTrue,
-				Reason:             slurmv1alpha1.ReasonSuccess,
-				ObservedGeneration: generation,
-			}},
-		}),
-	)
-	get := func() *slurmv1alpha1.JailedConfig {
-		jailedConfig := &slurmv1alpha1.JailedConfig{}
-		require.NoError(t, sctrl.Get(context.Background(), request.NamespacedName, jailedConfig))
-		return jailedConfig
-	}
-
-	prepareFs(fs, dirName, fileName, []byte(content), os.FileMode(0o644)).rename.
-		Run(func(mock.Arguments) {
-			condition := meta.FindStatusCondition(get().Status.Conditions, string(slurmv1alpha1.ReconfigurePerformed))
-			require.NotNil(t, condition)
-			assert.Equal(t, metav1.ConditionFalse, condition.Status,
-				"the file is about to change, so the confirmation of its previous content must be gone")
-			assert.EqualValues(t, generation, condition.ObservedGeneration)
-		})
-	prepareSlurmApi(slurmapi, clock)
-
-	_, err := sctrl.Reconcile(context.Background(), request)
-	require.NoError(t, err)
-
-	jailedConfig := get()
-	condition := meta.FindStatusCondition(jailedConfig.Status.Conditions, string(slurmv1alpha1.ReconfigurePerformed))
+	jailedConfig := &slurmv1alpha1.JailedConfig{}
+	require.NoError(t, sctrl.Client.Get(context.Background(), request.NamespacedName, jailedConfig))
+	require.NotNil(t, jailedConfig.Status.Reconfigured)
+	require.Equal(t, keys.Immediate, jailedConfig.Status.Reconfigured.ImmediateKey)
+	require.Equal(t, keys.Deferred, jailedConfig.Status.Reconfigured.DeferredKey)
+	require.True(t, jailedConfig.Status.Reconfigured.Time.Time.Equal(testStart))
+	require.Nil(t, jailedConfig.Status.PendingReconfigure)
+	condition := meta.FindStatusCondition(jailedConfig.Status.Conditions, string(slurmv1alpha1.Reconfigured))
 	require.NotNil(t, condition)
-	assert.Equal(t, metav1.ConditionTrue, condition.Status)
-	assert.Equal(t, writtenHash, jailedConfig.Status.AppliedHash)
+	require.Equal(t, metav1.ConditionTrue, condition.Status)
+	require.Equal(t, slurmv1alpha1.ReasonSuccess, condition.Reason)
 }
 
-// TestJailedConfigReconciler_ReconfigureFollowsRenderedSpec pins that the decision to reconfigure
-// follows the spec the payload was rendered from: a request withdrawn once the files are being
-// written still gets the reconfigure the written content was rendered for.
-func TestJailedConfigReconciler_ReconfigureFollowsRenderedSpec(t *testing.T) {
-	dirName := "/etc"
-	fileName := "/etc/config.txt"
-	content := "config data"
-
-	sctrl, request, slurmapi, fs, clock := prepareTest(
+// A status written before reconfigure keys existed carries conditions nothing updates anymore.
+func TestJailedConfigReconciler_DropsObsoleteConditions(t *testing.T) {
+	sctrl, request, _, _, _ := prepareTest( //nolint:dogsled
 		t,
-		withConfigMapData(map[string]string{
-			fileName: content,
+		withStatus(slurmv1alpha1.JailedConfigStatus{
+			Conditions: []metav1.Condition{
+				{Type: "UpdateActionsCompleted", Status: metav1.ConditionTrue, Reason: "Success", LastTransitionTime: metav1.NewTime(testStart)},
+				{Type: "ReconfigurePerformed", Status: metav1.ConditionFalse, Reason: "Refresh", LastTransitionTime: metav1.NewTime(testStart)},
+			},
 		}),
-		withUpdateActions([]slurmv1alpha1.UpdateAction{slurmv1alpha1.UpdateActionReconfigure}),
 	)
-
-	prepareFs(fs, dirName, fileName, []byte(content), os.FileMode(0o644)).stage.
-		Run(func(mock.Arguments) {
-			jailedConfig := &slurmv1alpha1.JailedConfig{}
-			require.NoError(t, sctrl.Get(context.Background(), request.NamespacedName, jailedConfig))
-			jailedConfig.Spec.UpdateActions = nil
-			jailedConfig.Generation++
-			require.NoError(t, sctrl.Update(context.Background(), jailedConfig))
-		})
-	prepareSlurmApi(slurmapi, clock)
 
 	_, err := sctrl.Reconcile(context.Background(), request)
 	require.NoError(t, err)
+
+	jailedConfig := &slurmv1alpha1.JailedConfig{}
+	require.NoError(t, sctrl.Client.Get(context.Background(), request.NamespacedName, jailedConfig))
+	var types []string
+	for _, condition := range jailedConfig.Status.Conditions {
+		types = append(types, condition.Type)
+	}
+	assert.ElementsMatch(t, []string{string(slurmv1alpha1.FilesWritten), string(slurmv1alpha1.Reconfigured)}, types)
+}
+
+// A config of another cluster in the same namespace is not this controller's to write.
+func TestJailedConfigReconciler_IgnoresOtherClusters(t *testing.T) {
+	sctrl, request, _, _, _ := prepareTest( //nolint:dogsled
+		t,
+		withConfigMapData(map[string]string{"/etc/config.txt": "config data"}),
+		func(args *testOptions) {
+			args.jailedConfig.Labels[consts.LabelInstanceKey] = "other-cluster"
+		},
+	)
+
+	_, err := sctrl.Reconcile(context.Background(), request)
+	require.NoError(t, err)
+
+	jailedConfig := &slurmv1alpha1.JailedConfig{}
+	require.NoError(t, sctrl.Client.Get(context.Background(), request.NamespacedName, jailedConfig))
+	assert.Empty(t, jailedConfig.Status.Conditions)
 }
 
 func TestJailedConfigReconciler_MissingConfigMapKeyInItems(t *testing.T) {
@@ -791,386 +712,4 @@ func TestJailedConfigReconciler_MissingConfigMapKeyInItems(t *testing.T) {
 
 	_, err := sctrl.Reconcile(context.Background(), request)
 	require.ErrorContains(t, err, "references non-existent config key")
-}
-
-func TestJailedConfigReconciler_ShouldInitializeConditions(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name                    string
-		existingConditions      []metav1.Condition
-		expectInitializeCall    bool
-		expectedConditionsCount int
-	}{
-		{
-			name:                    "no existing conditions",
-			existingConditions:      []metav1.Condition{},
-			expectInitializeCall:    true,
-			expectedConditionsCount: 2, // FilesWritten + UpdateActionsCompleted
-		},
-		{
-			name: "only FilesWritten condition exists",
-			existingConditions: []metav1.Condition{
-				{
-					Type:   string(slurmv1alpha1.FilesWritten),
-					Status: metav1.ConditionTrue,
-				},
-			},
-			expectInitializeCall:    false,
-			expectedConditionsCount: 2, // FilesWritten + UpdateActionsCompleted (added)
-		},
-		{
-			name: "only UpdateActionsCompleted condition exists",
-			existingConditions: []metav1.Condition{
-				{
-					Type:   string(slurmv1alpha1.UpdateActionsCompleted),
-					Status: metav1.ConditionTrue,
-				},
-			},
-			expectInitializeCall:    false,
-			expectedConditionsCount: 2, // FilesWritten (added) + UpdateActionsCompleted
-		},
-		{
-			name: "both conditions already exist",
-			existingConditions: []metav1.Condition{
-				{
-					Type:   string(slurmv1alpha1.FilesWritten),
-					Status: metav1.ConditionTrue,
-				},
-				{
-					Type:   string(slurmv1alpha1.UpdateActionsCompleted),
-					Status: metav1.ConditionFalse,
-				},
-			},
-			expectInitializeCall:    false,
-			expectedConditionsCount: 2, // Both already exist, no changes
-		},
-		{
-			name: "conditions exist with other types",
-			existingConditions: []metav1.Condition{
-				{
-					Type:   "SomeOtherCondition",
-					Status: metav1.ConditionTrue,
-				},
-				{
-					Type:   string(slurmv1alpha1.FilesWritten),
-					Status: metav1.ConditionTrue,
-				},
-			},
-			expectInitializeCall:    false,
-			expectedConditionsCount: 3, // SomeOtherCondition + FilesWritten + UpdateActionsCompleted (added)
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			jailedConfig := &slurmv1alpha1.JailedConfig{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "test-config",
-					Namespace: "test-ns",
-				},
-				Status: slurmv1alpha1.JailedConfigStatus{
-					Conditions: tc.existingConditions,
-				},
-			}
-
-			// Create fake client with the jailedconfig
-			scheme := runtime.NewScheme()
-			require.NoError(t, corev1.AddToScheme(scheme))
-			require.NoError(t, slurmv1alpha1.AddToScheme(scheme))
-
-			fakeClient := fake.NewClientBuilder().
-				WithScheme(scheme).
-				WithStatusSubresource(jailedConfig).
-				WithObjects(jailedConfig).
-				Build()
-
-			sctrl := &JailedConfigReconciler{
-				Client: fakeClient,
-			}
-
-			err := sctrl.shouldInitializeConditions(context.Background(), jailedConfig)
-			require.NoError(t, err)
-
-			// Check that the expected number of conditions exist
-			require.Len(t, jailedConfig.Status.Conditions, tc.expectedConditionsCount)
-
-			// Check that both required conditions exist
-			filesWrittenCondition := meta.FindStatusCondition(jailedConfig.Status.Conditions, string(slurmv1alpha1.FilesWritten))
-			require.NotNil(t, filesWrittenCondition, "FilesWritten condition should exist")
-
-			updateActionsCondition := meta.FindStatusCondition(jailedConfig.Status.Conditions, string(slurmv1alpha1.UpdateActionsCompleted))
-			require.NotNil(t, updateActionsCondition, "UpdateActionsCompleted condition should exist")
-
-			// If conditions were just initialized, they should have Unknown status and Init reason
-			if tc.expectInitializeCall {
-				require.Equal(t, metav1.ConditionUnknown, filesWrittenCondition.Status)
-				require.Equal(t, string(slurmv1alpha1.ReasonInit), filesWrittenCondition.Reason)
-				require.Equal(t, metav1.ConditionUnknown, updateActionsCondition.Status)
-				require.Equal(t, string(slurmv1alpha1.ReasonInit), updateActionsCondition.Reason)
-			}
-		})
-	}
-}
-
-func TestHasFailedFilesWrittenCondition(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name           string
-		jailedConfig   *slurmv1alpha1.JailedConfig
-		expectedResult bool
-	}{
-		{
-			name: "no conditions - should return false",
-			jailedConfig: &slurmv1alpha1.JailedConfig{
-				Status: slurmv1alpha1.JailedConfigStatus{
-					Conditions: []metav1.Condition{},
-				},
-			},
-			expectedResult: false,
-		},
-		{
-			name: "no FilesWritten condition - should return false",
-			jailedConfig: &slurmv1alpha1.JailedConfig{
-				Status: slurmv1alpha1.JailedConfigStatus{
-					Conditions: []metav1.Condition{
-						{
-							Type:   string(slurmv1alpha1.UpdateActionsCompleted),
-							Status: metav1.ConditionTrue,
-							Reason: string(slurmv1alpha1.ReasonSuccess),
-						},
-					},
-				},
-			},
-			expectedResult: false,
-		},
-		{
-			name: "FilesWritten condition with Success reason - should return false",
-			jailedConfig: &slurmv1alpha1.JailedConfig{
-				Status: slurmv1alpha1.JailedConfigStatus{
-					Conditions: []metav1.Condition{
-						{
-							Type:   string(slurmv1alpha1.FilesWritten),
-							Status: metav1.ConditionTrue,
-							Reason: string(slurmv1alpha1.ReasonSuccess),
-						},
-					},
-				},
-			},
-			expectedResult: false,
-		},
-		{
-			name: "FilesWritten condition with Failed reason - should return true",
-			jailedConfig: &slurmv1alpha1.JailedConfig{
-				Status: slurmv1alpha1.JailedConfigStatus{
-					Conditions: []metav1.Condition{
-						{
-							Type:   string(slurmv1alpha1.FilesWritten),
-							Status: metav1.ConditionFalse,
-							Reason: string(slurmv1alpha1.ReasonNotFound),
-						},
-					},
-				},
-			},
-			expectedResult: true,
-		},
-		{
-			name: "FilesWritten condition with Failed reason and other conditions - should return true",
-			jailedConfig: &slurmv1alpha1.JailedConfig{
-				Status: slurmv1alpha1.JailedConfigStatus{
-					Conditions: []metav1.Condition{
-						{
-							Type:   string(slurmv1alpha1.UpdateActionsCompleted),
-							Status: metav1.ConditionTrue,
-							Reason: string(slurmv1alpha1.ReasonSuccess),
-						},
-						{
-							Type:   string(slurmv1alpha1.FilesWritten),
-							Status: metav1.ConditionFalse,
-							Reason: string(slurmv1alpha1.ReasonNotFound),
-						},
-					},
-				},
-			},
-			expectedResult: true,
-		},
-		{
-			name: "FilesWritten condition with Refresh reason - should return false",
-			jailedConfig: &slurmv1alpha1.JailedConfig{
-				Status: slurmv1alpha1.JailedConfigStatus{
-					Conditions: []metav1.Condition{
-						{
-							Type:   string(slurmv1alpha1.FilesWritten),
-							Status: metav1.ConditionFalse,
-							Reason: string(slurmv1alpha1.ReasonRefresh),
-						},
-					},
-				},
-			},
-			expectedResult: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			result := hasFailedFilesWrittenCondition(tc.jailedConfig)
-			require.Equal(t, tc.expectedResult, result, "Expected result for test case: %s", tc.name)
-		})
-	}
-}
-
-func TestSetUpdateActionsCompletedForConfigs(t *testing.T) {
-	t.Parallel()
-
-	scheme := runtime.NewScheme()
-	require.NoError(t, slurmv1alpha1.AddToScheme(scheme))
-
-	tests := []struct {
-		name             string
-		configs          []slurmv1alpha1.JailedConfig
-		needsReconfigure bool
-		expectError      bool
-	}{
-		{
-			name:             "empty configs - should not fail",
-			configs:          []slurmv1alpha1.JailedConfig{},
-			needsReconfigure: false,
-			expectError:      false,
-		},
-		{
-			name: "single config - no reconfigure needed",
-			configs: []slurmv1alpha1.JailedConfig{
-				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-config-1",
-						Namespace: "default",
-					},
-				},
-			},
-			needsReconfigure: false,
-			expectError:      false,
-		},
-		{
-			name: "single config - reconfigure needed, files written successfully",
-			configs: []slurmv1alpha1.JailedConfig{
-				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-config-1",
-						Namespace: "default",
-					},
-					Status: slurmv1alpha1.JailedConfigStatus{
-						Conditions: []metav1.Condition{
-							{
-								Type:   string(slurmv1alpha1.FilesWritten),
-								Status: metav1.ConditionTrue,
-								Reason: string(slurmv1alpha1.ReasonSuccess),
-							},
-						},
-					},
-				},
-			},
-			needsReconfigure: true,
-			expectError:      false,
-		},
-		{
-			name: "single config - reconfigure needed, files not written",
-			configs: []slurmv1alpha1.JailedConfig{
-				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-config-1",
-						Namespace: "default",
-					},
-					Status: slurmv1alpha1.JailedConfigStatus{
-						Conditions: []metav1.Condition{
-							{
-								Type:   string(slurmv1alpha1.FilesWritten),
-								Status: metav1.ConditionFalse,
-								Reason: string(slurmv1alpha1.ReasonNotFound),
-							},
-						},
-					},
-				},
-			},
-			needsReconfigure: true,
-			expectError:      false,
-		},
-		{
-			name: "multiple configs - mixed scenarios",
-			configs: []slurmv1alpha1.JailedConfig{
-				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-config-1",
-						Namespace: "default",
-					},
-					Status: slurmv1alpha1.JailedConfigStatus{
-						Conditions: []metav1.Condition{
-							{
-								Type:   string(slurmv1alpha1.FilesWritten),
-								Status: metav1.ConditionTrue,
-								Reason: string(slurmv1alpha1.ReasonSuccess),
-							},
-						},
-					},
-				},
-				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "test-config-2",
-						Namespace: "default",
-					},
-					Status: slurmv1alpha1.JailedConfigStatus{
-						Conditions: []metav1.Condition{
-							{
-								Type:   string(slurmv1alpha1.FilesWritten),
-								Status: metav1.ConditionFalse,
-								Reason: string(slurmv1alpha1.ReasonNotFound),
-							},
-						},
-					},
-				},
-			},
-			needsReconfigure: true,
-			expectError:      false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			// Create objects to add to fake client
-			var clientObjects []client.Object
-			for i := range tt.configs {
-				clientObjects = append(clientObjects, &tt.configs[i])
-			}
-
-			fakeClientBuilder := fake.NewClientBuilder().WithScheme(scheme)
-			if len(clientObjects) > 0 {
-				fakeClientBuilder = fakeClientBuilder.WithObjects(clientObjects...)
-				// Add status subresources for each object
-				for _, obj := range clientObjects {
-					fakeClientBuilder = fakeClientBuilder.WithStatusSubresource(obj)
-				}
-			}
-			fakeClient := fakeClientBuilder.Build()
-
-			reconciler := &JailedConfigReconciler{
-				Client: fakeClient,
-				Scheme: scheme,
-			}
-
-			ctx := context.Background()
-			err := reconciler.setUpdateActionsCompletedForConfigs(ctx, tt.configs, tt.needsReconfigure)
-
-			if tt.expectError {
-				assert.Error(t, err)
-			} else {
-				assert.NoError(t, err)
-			}
-		})
-	}
 }

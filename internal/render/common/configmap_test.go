@@ -16,6 +16,7 @@ import (
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/consts"
 	renderutils "nebius.ai/slurm-operator/internal/render/utils"
+	"nebius.ai/slurm-operator/internal/utils/jailedpayload"
 	"nebius.ai/slurm-operator/internal/values"
 )
 
@@ -490,6 +491,39 @@ func TestRenderSlurmConfigMapNamespace(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Every change of the Slurm configs has to reach slurmctld at once, so the ConfigMap carries an
+// immediate reconfigure key that follows its content.
+func TestRenderConfigMapSlurmConfigs_ReconfigureKey(t *testing.T) {
+	cluster := &values.SlurmCluster{NamespaceConfig: values.NamespaceConfig{Enabled: true}}
+	result := RenderConfigMapSlurmConfigs(cluster)
+
+	keys := jailedpayload.ReconfigureKeysOf(&result)
+	assert.Equal(t, jailedpayload.ContentKey(&result), keys.Immediate)
+	assert.Empty(t, keys.Deferred)
+	assert.Equal(t, keys, jailedpayload.ReconfigureKeysOf(new(RenderConfigMapSlurmConfigs(cluster))), "the key is stable")
+
+	cluster.NamespaceConfig.Enabled = false
+	assert.NotEqual(t, keys.Immediate, jailedpayload.ReconfigureKeysOf(new(RenderConfigMapSlurmConfigs(cluster))).Immediate,
+		"other content, other key")
+}
+
+func TestRenderConfigMapSlurmConfigs_NamespaceConfig(t *testing.T) {
+	cluster := &values.SlurmCluster{NamespaceConfig: values.NamespaceConfig{Enabled: true}}
+	generated := RenderConfigMapSlurmConfigs(cluster).Data[consts.ConfigMapKeyNamespaceConfig]
+	assert.Contains(t, generated, "tmpfs: true")
+
+	cluster.NamespaceConfig.ConfigMapName = "custom-namespace"
+	assert.NotContains(t, RenderConfigMapSlurmConfigs(cluster).Data, consts.ConfigMapKeyNamespaceConfig,
+		"nothing to copy before the referenced ConfigMap was read")
+
+	custom := "custom configuration"
+	cluster.NamespaceConfig.CustomContent = &custom
+	assert.Equal(t, custom, RenderConfigMapSlurmConfigs(cluster).Data[consts.ConfigMapKeyNamespaceConfig])
+
+	cluster.NamespaceConfig.Enabled = false
+	assert.NotContains(t, RenderConfigMapSlurmConfigs(cluster).Data, consts.ConfigMapKeyNamespaceConfig)
 }
 
 func TestRenderConfigMapSlurmConfigs_FileNamesAndWarnings(t *testing.T) {

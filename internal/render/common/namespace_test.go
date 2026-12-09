@@ -68,12 +68,8 @@ func TestRenderJailedConfigNamespace(t *testing.T) {
 	assert.Equal(t, cluster.Name, generated.Labels[consts.LabelInstanceKey])
 	assert.Equal(t, consts.LabelJailedAggregationCommonValue, generated.Labels[consts.LabelJailedAggregationKey])
 	assert.Equal(t, []corev1.KeyToPath{{Key: consts.ConfigMapKeyNamespaceConfig, Path: "/etc/slurm/namespace.yaml"}}, generated.Spec.Items)
-	assert.Equal(t, []slurmv1alpha1.UpdateAction{slurmv1alpha1.UpdateActionReconfigure}, generated.Spec.UpdateActions)
 
 	cluster.NamespaceConfig.ConfigMapName = "custom-namespace"
 	custom := RenderJailedConfigNamespace(cluster)
-	assert.Equal(t, generated.Name, custom.Name)
-	assert.Equal(t, generated.Namespace, custom.Namespace)
-	assert.Equal(t, "custom-namespace", custom.Spec.ConfigMap.Name)
-	assert.Equal(t, generated.Spec.Items, custom.Spec.Items)
+	assert.Equal(t, generated, custom, "a referenced namespace.yaml is copied into the Slurm configs ConfigMap")
 }
