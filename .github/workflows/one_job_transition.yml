@@ -272,7 +272,7 @@ jobs:
           GOOS: ${{ matrix.goos }}
 
   build-e2e:
-    needs: [resolve, pre-build, lint]
+    needs: [resolve, lint]
     runs-on: ubuntu-24.04
 
     steps:
@@ -281,15 +281,6 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.source_sha }}
           persist-credentials: false
-
-      - &activate-release
-        name: Activate candidate Makefile and release configuration
-        env:
-          RELEASE_JSON: ${{ needs.pre-build.outputs.release }}
-        # language=bash
-        run: |
-          cp Makefile.transition Makefile
-          printf '%s\n' "$RELEASE_JSON" > release.yaml
 
       - name: Detect E2E module layout
         id: layout
@@ -336,9 +327,9 @@ jobs:
         id: golangci-version
         # language=bash
         run: |
-          version=$(awk '$1 == "GOLANGCI_LINT_VERSION" && $2 == "?=" {print $3}' Makefile)
+          version=$(awk '$1 == "GOLANGCI_LINT_VERSION" && $2 == "?=" {print $3}' Makefile.transition)
           if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Expected exactly one golangci-lint version in Makefile" >&2
+            echo "Expected exactly one golangci-lint version in Makefile.transition" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -422,7 +413,14 @@ jobs:
           ref: ${{ needs.resolve.outputs.source_sha }}
           persist-credentials: false
 
-      - *activate-release
+      - &activate-release
+        name: Activate candidate Makefile and release configuration
+        env:
+          RELEASE_JSON: ${{ needs.pre-build.outputs.release }}
+        # language=bash
+        run: |
+          cp Makefile.transition Makefile
+          printf '%s\n' "$RELEASE_JSON" > release.yaml
 
       - name: Install GO
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
