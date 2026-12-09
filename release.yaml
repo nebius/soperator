@@ -11,9 +11,11 @@ versions:
     ncclTestsByCuda:
       "13.0.3": "2.20.0"
 
+# The chart uses the default Ubuntu and its CUDA pin. Each pair must have a jail variant.
 defaults:
-  cuda: "13.0.3"
   ubuntu: "24.04"
+  cudaByUbuntu:
+    "24.04": "13.0.3"
 
 registries:
   stable:
