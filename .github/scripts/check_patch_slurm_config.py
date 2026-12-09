@@ -12,6 +12,24 @@ import tempfile
 
 
 PROBE = Path(__file__).with_name("render_patch_slurm_config.go")
+PLUGIN_SELECTORS = {
+    "accountingstoragetype",
+    "acctgatherfilesystemtype",
+    "acctgatherinterconnecttype",
+    "acctgatherprofiletype",
+    "authalttypes",
+    "authtype",
+    "credtype",
+    "jobacctgathertype",
+    "jobcomptype",
+    "metricstype",
+    "mpidefault",
+    "namespacetype",
+    "preempttype",
+    "proctracktype",
+    "schedulertype",
+    "selecttype",
+}
 
 
 def render(revision, directory):
@@ -43,8 +61,9 @@ def plugin_directives(lines):
     entries = []
     for line in lines:
         key, separator, value = line.partition("=")
-        if separator and "plugin" in key.lower():
-            entries.append((key.strip().lower(), value.strip()))
+        key = key.strip().lower()
+        if separator and ("plugin" in key or key in PLUGIN_SELECTORS):
+            entries.append((key, value.strip()))
     return [f"{key}={value}" for key, value in sorted(entries, key=lambda entry: entry[0])]
 
 
@@ -58,6 +77,7 @@ def plugin_config(data, label):
         "plugstack.conf": spank,
         "Slurm plugin directives": plugin_directives(slurm),
         "cgroup plugin directives": plugin_directives(config_lines(data, "cgroup.conf", label)),
+        "REST plugin directives": plugin_directives(config_lines(data, "slurm_rest.conf", label)),
     }
     for name, lines in sections.items():
         if not lines:

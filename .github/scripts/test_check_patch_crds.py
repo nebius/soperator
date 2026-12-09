@@ -37,8 +37,12 @@ def existing_crd():
     }
 
 
+def schema(crd):
+    return crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]
+
+
 def properties(crd):
-    return crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]
+    return schema(crd)["properties"]
 
 
 class ShippedCRDTest(unittest.TestCase):
@@ -61,10 +65,69 @@ class ShippedCRDTest(unittest.TestCase):
         }
         self.assertEqual(self.changes(), [])
 
+    def test_accepts_descriptions_in_schema_nodes_including_validation_branches(self):
+        baseline = schema(self.baseline)
+        baseline["description"] = "Cluster definiton"
+        baseline["properties"]["workers"]["items"]["anyOf"] = [
+            {"properties": {"name": {"minLength": 1, "description": "Worker naem"}}},
+        ]
+        self.candidate = copy.deepcopy(self.baseline)
+        candidate = schema(self.candidate)
+        candidate["description"] = "Cluster definition"
+        candidate["properties"]["workers"]["items"]["anyOf"][0]["properties"]["name"]["description"] = "Worker name"
+        candidate["properties"]["pools"]["additionalProperties"]["description"] = "Pool settings"
+
+        self.assertEqual(self.changes(), [])
+
+    def test_still_checks_fields_and_enum_literals_named_description_and_constraints(self):
+        baseline = properties(self.baseline)
+        baseline["description"] = {"type": "string"}
+        baseline["workers"]["items"]["anyOf"] = [
+            {"properties": {"name": {"minLength": 1}}},
+        ]
+        baseline["setting"] = {"type": "object", "enum": [{"description": "original"}]}
+        self.candidate = copy.deepcopy(self.baseline)
+        candidate = properties(self.candidate)
+        del candidate["description"]
+        candidate["workers"]["items"]["anyOf"][0]["properties"]["name"]["minLength"] = 2
+        candidate["setting"]["enum"] = [{"description": "different"}]
+
+        changes = "\n".join(self.changes())
+        self.assertIn("properties['description']: removed", changes)
+        self.assertIn("properties['workers'].items.anyOf: changed", changes)
+        self.assertIn("properties['setting'].enum: changed", changes)
+
+    def test_accepts_only_the_generator_version_annotation_change(self):
+        self.baseline["metadata"]["annotations"] = {
+            "controller-gen.kubebuilder.io/version": "v0.20.0",
+            "example.com/retention": "keep",
+        }
+        self.candidate = copy.deepcopy(self.baseline)
+        self.candidate["metadata"]["annotations"]["controller-gen.kubebuilder.io/version"] = "v0.21.0"
+        self.assertEqual(self.changes(), [])
+
+        self.candidate["metadata"]["annotations"].pop("example.com/retention")
+        self.candidate["metadata"]["labels"] = {"example.com/role": "worker"}
+        self.assertEqual(self.changes(), ["metadata.annotations: removed", "metadata.labels: added"])
+
+    def test_treats_a_generator_only_annotation_map_as_empty(self):
+        self.baseline["metadata"]["annotations"] = {"controller-gen.kubebuilder.io/version": "v0.20.0"}
+        self.assertEqual(self.changes(), [])
+
+        self.candidate["metadata"]["annotations"] = {}
+        self.assertEqual(self.changes(), [])
+
     def test_rejects_making_a_field_required_inside_an_existing_list_item(self):
         item = properties(self.candidate)["workers"]["items"]
         item["properties"]["zone"] = {"type": "string"}
         item["required"].append("zone")
+
+        self.assertEqual(len(self.changes()), 1)
+        self.assertIn("properties['workers'].items.required: required fields changed", self.changes()[0])
+
+    def test_rejects_making_an_existing_required_field_optional(self):
+        item = properties(self.candidate)["workers"]["items"]
+        del item["required"]
 
         self.assertEqual(len(self.changes()), 1)
         self.assertIn("properties['workers'].items.required: required fields changed", self.changes()[0])

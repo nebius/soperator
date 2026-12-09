@@ -96,10 +96,26 @@ def split_configuration(manifest, app_version):
             repository, separator, tag = image.rpartition(":")
             if separator and "@" not in repository and tag == app_version:
                 container["image"] = f"{repository}:<release version>"
-            for variable in container.get("env", []):
-                if variable["name"] in SERVER_SETTINGS and "value" in variable:
-                    settings[variable["name"]] = variable["value"]
-                    variable["value"] = "<server setting>"
+            environment = container.get("env", [])
+            if not isinstance(environment, list):
+                raise ValueError("expected an env list for the rendered nfs-server container")
+            server_environment = []
+            protected_environment = []
+            for variable in environment:
+                if (
+                    variable["name"] in SERVER_SETTINGS
+                    and variable.keys() == {"name", "value"}
+                    and isinstance(variable["value"], str)
+                ):
+                    server_environment.append(variable)
+                else:
+                    protected_environment.append(variable)
+            if server_environment:
+                settings["env"] = server_environment
+            if protected_environment:
+                container["env"] = protected_environment
+            else:
+                container.pop("env", None)
             for mount in container.get("volumeMounts", []):
                 if mount["name"] == "nfs-storage" and "mountPath" in mount:
                     settings["export root"] = mount["mountPath"]
@@ -129,13 +145,12 @@ def nfs_overrides(source, location):
     nfs = read_yaml_mapping(source, location).get("nfsServer")
     if not isinstance(nfs, dict):
         raise ValueError(f"{location}: expected an nfsServer mapping")
-    names = ("overrideValues", "values")
-    if not any(name in nfs for name in names):
-        raise ValueError(f"{location}: expected nfsServer.overrideValues or nfsServer.values")
-    for name in names:
-        if nfs.get(name) is not None and not isinstance(nfs[name], dict):
-            raise ValueError(f"{location}: expected nfsServer.{name} to be a mapping or null")
-    return nfs.get("overrideValues") or nfs.get("values") or {}
+    if "overrideValues" not in nfs:
+        raise ValueError(f"{location}: expected nfsServer.overrideValues")
+    overrides = nfs["overrideValues"]
+    if overrides is not None and not isinstance(overrides, dict):
+        raise ValueError(f"{location}: expected nfsServer.overrideValues to be a mapping or null")
+    return overrides or {}
 
 
 def snapshot(ref, root):

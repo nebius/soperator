@@ -211,22 +211,22 @@ def destructive_changes(old, new):
 
 def managed_namespaces(spec, namespace, objects):
     resources = []
-    target_resources = None
     for ref in spec.get("valuesFrom") or []:
         obj = objects.get((ref["kind"], namespace, ref["name"]))
         payload = field(obj, "data", ref.get("valuesKey", "values.yaml"))
         if not payload:
             continue
         docs = yaml_docs(payload)
-        if len(docs) == 1 and ref.get("targetPath") == "resources":
-            target_resources = docs[0]
-        if len(docs) == 1 and not ref.get("targetPath") and isinstance(docs[0], dict):
+        if len(docs) != 1:
+            continue
+        target = ref.get("targetPath")
+        if target == "resources":
+            resources = docs[0]
+        elif not target and isinstance(docs[0], dict):
             resources = docs[0].get("resources", resources)
+    # The pinned helm-controller merges inline values last for top-level keys.
     values = spec.get("values") or {}
-    if target_resources is not None:
-        resources = target_resources
-    else:
-        resources = values.get("resources", resources)
+    resources = values.get("resources", resources)
     if resources is not None and not isinstance(resources, list):
         raise ValueError(f"{namespace}: expected a resource list for managed namespaces")
     return {

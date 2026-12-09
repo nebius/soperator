@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 
 
 CHART_DIRECTORIES = ("helm/soperator-crds/templates", "helm/soperator/crds")
+GENERATOR_ANNOTATION = "controller-gen.kubebuilder.io/version"
 
 
 def git(*args):
@@ -138,8 +139,45 @@ def crd_versions(crd):
     return {version["name"]: version for version in crd["spec"]["versions"]}
 
 
+def schema_without_descriptions(schema):
+    if not isinstance(schema, dict):
+        return schema
+
+    # Descend only through schema keywords. Literal values such as enums may also contain this key.
+    result = {}
+    for key, value in schema.items():
+        if key == "description":
+            continue
+        if key in ("properties", "patternProperties", "definitions", "dependencies") and isinstance(value, dict):
+            value = {name: schema_without_descriptions(child) for name, child in value.items()}
+        elif key in ("items", "allOf", "anyOf", "oneOf") and isinstance(value, list):
+            value = [schema_without_descriptions(child) for child in value]
+        elif key in ("items", "additionalProperties", "additionalItems", "not") and isinstance(value, dict):
+            value = schema_without_descriptions(value)
+        result[key] = value
+    return result
+
+
+def metadata_without_generator_annotation(metadata):
+    result = metadata.copy()
+    annotations = result.get("annotations")
+    if isinstance(annotations, dict):
+        remaining = {key: value for key, value in annotations.items() if key != GENERATOR_ANNOTATION}
+        if remaining:
+            result["annotations"] = remaining
+        else:
+            del result["annotations"]
+    return result
+
+
 def compare_crd(before, after, issues):
-    compare_fields(before, after, "CRD", issues, skip=("spec",))
+    compare_fields(before, after, "CRD", issues, skip=("spec", "metadata"))
+    compare_fields(
+        metadata_without_generator_annotation(before["metadata"]),
+        metadata_without_generator_annotation(after["metadata"]),
+        "metadata",
+        issues,
+    )
     compare_fields(before["spec"], after["spec"], "spec", issues, skip=("versions",))
     prior_versions = crd_versions(before)
     current_versions = crd_versions(after)
@@ -157,8 +195,8 @@ def compare_crd(before, after, issues):
         current_schema = current.get("schema", {})
         compare_fields(prior_schema, current_schema, f"{path}.schema", issues, skip=("openAPIV3Schema",))
         compare_schema(
-            prior_schema.get("openAPIV3Schema"),
-            current_schema.get("openAPIV3Schema"),
+            schema_without_descriptions(prior_schema.get("openAPIV3Schema")),
+            schema_without_descriptions(current_schema.get("openAPIV3Schema")),
             f"{path}.schema.openAPIV3Schema",
             issues,
         )

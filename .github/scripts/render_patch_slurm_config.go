@@ -18,6 +18,19 @@ func main() {
 		"default":   {},
 		"cgroup-v1": {CgroupVersion: consts.CGroupV1},
 		"cgroup-v2": {CgroupVersion: consts.CGroupV2},
+		"enabled-components": {
+			NamespaceConfig: values.NamespaceConfig{Enabled: true},
+			NodeAccounting: values.SlurmAccounting{
+				Enabled: true,
+				SlurmConfig: slurmv1.AccountingSlurmConf{
+					AcctGatherFilesystemType:   ptr.To("acct_gather_filesystem/none"),
+					AcctGatherInterconnectType: ptr.To("acct_gather_interconnect/none"),
+					AcctGatherProfileType:      ptr.To("acct_gather_profile/none"),
+					JobAcctGatherType:          ptr.To("jobacct_gather/none"),
+				},
+			},
+			NodeRest: values.SlurmREST{Enabled: true},
+		},
 		"configured-plugins": {
 			PlugStackConfig: slurmv1.PlugStackConfig{
 				Pyxis: slurmv1.PluginConfigPyxis{
