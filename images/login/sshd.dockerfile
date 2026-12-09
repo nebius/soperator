@@ -1,6 +1,7 @@
 # syntax=docker.io/docker/dockerfile-upstream:1.20.0
 
-ARG SLURM_VERSION
+ARG SLURM_BASE_IMAGE
+ARG NEUBUNTU_BASE_IMAGE
 
 FROM cr.eu-north1.nebius.cloud/soperator-proxy-docker-io/library/golang:1.27.3 AS docker_proxy_builder
 
@@ -14,8 +15,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux \
     go build -trimpath -ldflags='-s -w' -o soperator-docker-proxy ./cmd/soperator-docker-proxy
 
-# https://github.com/nebius/ml-containers/pull/124
-FROM cr.nebius.cloud/ml-containers/neubuntu:noble-20261204091019 AS login_pam_builder
+FROM ${NEUBUNTU_BASE_IMAGE} AS login_pam_builder
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -30,8 +30,7 @@ RUN /bin/bash /usr/src/pam-soperator-jail/build_pam_soperator_jail.sh \
     /usr/src/pam-soperator-jail/pam_soperator_jail.c \
     /out
 
-# https://github.com/nebius/ml-containers/pull/138
-FROM cr.nebius.cloud/ml-containers/slurm:${SLURM_VERSION}-ubuntu24.04-20261208082105 AS login_sshd
+FROM ${SLURM_BASE_IMAGE} AS login_sshd
 
 ARG SLURM_VERSION
 
@@ -105,7 +104,7 @@ RUN chown 0:0 /etc/enroot/enroot.conf && \
     chmod 644 /etc/enroot/enroot.conf.d/custom-dirs.conf
 
 ARG SLURM_DEB_VERSION
-ARG PYXIS_VERSION=0.24.0
+ARG PYXIS_VERSION
 # Install slurm pyxis plugin
 RUN apt-get update && \
     apt -y install nvslurm-plugin-pyxis=${SLURM_DEB_VERSION}-${PYXIS_VERSION}-1 && \

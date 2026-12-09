@@ -1,12 +1,14 @@
 # syntax=docker.io/docker/dockerfile-upstream:1.20.0
 
-# https://github.com/nebius/ml-containers/pull/124
-FROM cr.nebius.cloud/ml-containers/neubuntu:noble-20261204091019 AS munge
+ARG NEUBUNTU_BASE_IMAGE
 
+FROM ${NEUBUNTU_BASE_IMAGE} AS munge
+
+ARG MUNGE_DEB_VERSION
 RUN apt-get update && \
     apt -y install \
-        munge=0.5.15-4ubuntu0.1 \
-        libmunge-dev=0.5.15-4ubuntu0.1 && \
+        "munge=${MUNGE_DEB_VERSION}" \
+        "libmunge-dev=${MUNGE_DEB_VERSION}" && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
