@@ -4,10 +4,11 @@ ARG NEUBUNTU_BASE_IMAGE
 
 FROM ${NEUBUNTU_BASE_IMAGE} AS munge
 
+ARG MUNGE_DEB_VERSION
 RUN apt-get update && \
     apt -y install \
-        munge=0.5.15-4ubuntu0.1 \
-        libmunge-dev=0.5.15-4ubuntu0.1 && \
+        "munge=${MUNGE_DEB_VERSION}" \
+        "libmunge-dev=${MUNGE_DEB_VERSION}" && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
