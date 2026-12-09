@@ -6,6 +6,8 @@ versions:
   cuda: ["13.0.3"]
   libs:
     pyxis: ["0.24.0"]
+    mungeByUbuntu:
+      "24.04": "0.5.15-4ubuntu0.1"
     ncclTestsByCuda:
       "13.0.3": "2.20.0"
 

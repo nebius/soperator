@@ -238,6 +238,8 @@ read_base_image = "$(YQ)" -er '.baseImages.$(1) \
 read_slurm_base = $(call read_base_image,slurm, and .slurm == strenv(SLURM_VERSION), and Slurm \(strenv(SLURM_VERSION)))
 read_neubuntu_base = $(call read_base_image,neubuntu)
 read_ansible_roles_base = $(call read_base_image,ansibleRoles)
+read_munge_version = "$(YQ)" -er '.versions.libs.mungeByUbuntu[strenv(UBUNTU_VERSION)] \
+	| select(tag == "!!str" and length > 0) // error("missing Munge package version for Ubuntu \(strenv(UBUNTU_VERSION))")' release.yaml
 read_pyxis_version = "$(YQ)" -er '(.versions.libs.pyxis | map(select(. == strenv(PYXIS_VERSION))) | .[0]) \
 	// error("unsupported Pyxis version \(strenv(PYXIS_VERSION))")' release.yaml
 
@@ -494,7 +496,11 @@ endif
 			set -- --build-arg "SLURM_BASE_IMAGE=$$base" ;; \
 		munge/munge.transition.dockerfile|k8s_check_job/k8s_check_job.transition.dockerfile) \
 			base=$$($(read_neubuntu_base)); \
-			set -- --build-arg "NEUBUNTU_BASE_IMAGE=$$base" ;; \
+			set -- --build-arg "NEUBUNTU_BASE_IMAGE=$$base"; \
+			if [[ "$(DOCKERFILE)" == munge/munge.transition.dockerfile ]]; then \
+				munge=$$($(read_munge_version)); \
+				set -- "$$@" --build-arg "MUNGE_DEB_VERSION=$$munge"; \
+			fi ;; \
 		sansible/sansible.transition.dockerfile) \
 			base=$$($(read_ansible_roles_base)); \
 			set -- --build-arg "ANSIBLE_ROLES_BASE_IMAGE=$$base" ;; \
