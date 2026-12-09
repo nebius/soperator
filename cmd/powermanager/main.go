@@ -532,7 +532,7 @@ func parseRangeSpec(spec string) ([]int32, error) {
 			if end < start {
 				// A reversed range used to expand to no nodes without an error, so the
 				// resume/suspend request silently did nothing.
-				return nil, fmt.Errorf("invalid range %s: end precedes start", part)
+				return nil, fmt.Errorf("parse range %s: end precedes start", part)
 			}
 
 			for i := start; i <= end; i++ {
