@@ -37,6 +37,7 @@
     - soperator_scripts
     - slurm_divert
     - slurm_client
+    - pyxis
     - spank_nccl_inspector_preconf
     # A distinct tag prevents Ansible from deduplicating the post-upgrade pass.
     - role: slurm_divert
