@@ -57,6 +57,10 @@ jobs:
             echo "::error::Set the disposable Nebius repositories in this workflow."
             exit 1
           fi
+          if [[ ! -f release.yaml || -e Makefile.transition ]]; then
+            echo "::error::Select a source ref with release.yaml and the promoted Makefile."
+            exit 1
+          fi
           case "$UNSTABLE" in
             true) channel=unstable ;;
             false) channel=stable ;;
@@ -109,11 +113,11 @@ jobs:
           UNSTABLE: ${{ inputs.unstable }}
         # language=bash
         run: |
-          version=$(make -s -f Makefile.transition get-version UNSTABLE="$UNSTABLE")
-          image_version=$(make -s -f Makefile.transition get-image-version UNSTABLE="$UNSTABLE")
-          stable_image_version=$(make -s -f Makefile.transition get-image-version UNSTABLE=false)
-          operator_image_tag=$(make -s -f Makefile.transition get-operator-tag-version UNSTABLE="$UNSTABLE")
-          nfs_version=$(make -s -f Makefile.transition get-nfs-version UNSTABLE="$UNSTABLE")
+          version=$(make -s get-version UNSTABLE="$UNSTABLE")
+          image_version=$(make -s get-image-version UNSTABLE="$UNSTABLE")
+          stable_image_version=$(make -s get-image-version UNSTABLE=false)
+          operator_image_tag=$(make -s get-operator-tag-version UNSTABLE="$UNSTABLE")
+          nfs_version=$(make -s get-nfs-version UNSTABLE="$UNSTABLE")
           {
             echo "unstable=$UNSTABLE"
             echo "version=$version"
@@ -127,8 +131,8 @@ jobs:
       - name: Check stable versions against compatibility markers
         # language=bash
         run: |
-          version=$(make -s -f Makefile.transition get-version UNSTABLE=false)
-          nfs_version=$(make -s -f Makefile.transition get-nfs-version UNSTABLE=false)
+          version=$(make -s get-version UNSTABLE=false)
+          nfs_version=$(make -s get-nfs-version UNSTABLE=false)
           diff -u VERSION <(printf '%s\n' "$version") || { echo "::error file=VERSION::Expected versions.soperator from release.yaml ($version)"; exit 1; }
           diff -u VERSION_NFS <(printf '%s\n' "$nfs_version") || { echo "::error file=VERSION_NFS::Expected versions.nfsServer from release.yaml ($nfs_version)"; exit 1; }
 
@@ -160,8 +164,8 @@ jobs:
       - name: Run make sync-version-from-scratch
         # language=bash
         run: |
-          make -f Makefile.transition kustomize helmify yq
-          make -f Makefile.transition sync-version-from-scratch UNSTABLE=false
+          make kustomize helmify yq
+          make sync-version-from-scratch UNSTABLE=false
 
       - name: Check for uncommitted changes
         # language=bash
@@ -230,9 +234,9 @@ jobs:
         id: golangci-version
         # language=bash
         run: |
-          version=$(awk '$1 == "GOLANGCI_LINT_VERSION" && $2 == "?=" {print $3}' Makefile.transition)
+          version=$(awk '$1 == "GOLANGCI_LINT_VERSION" && $2 == "?=" {print $3}' Makefile)
           if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Expected exactly one golangci-lint version in Makefile.transition" >&2
+            echo "Expected exactly one golangci-lint version in Makefile" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -301,9 +305,9 @@ jobs:
         id: golangci-version
         # language=bash
         run: |
-          version=$(awk '$1 == "GOLANGCI_LINT_VERSION" && $2 == "?=" {print $3}' Makefile.transition)
+          version=$(awk '$1 == "GOLANGCI_LINT_VERSION" && $2 == "?=" {print $3}' Makefile)
           if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Expected exactly one golangci-lint version in Makefile.transition" >&2
+            echo "Expected exactly one golangci-lint version in Makefile" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -388,12 +392,11 @@ jobs:
           persist-credentials: false
 
       - &activate-release
-        name: Activate candidate Makefile and release configuration
+        name: Apply temporary release configuration
         env:
           RELEASE_JSON: ${{ needs.pre-build.outputs.release }}
         # language=bash
         run: |
-          cp Makefile.transition Makefile
           printf '%s\n' "$RELEASE_JSON" > release.yaml
 
       - name: Install GO
@@ -592,7 +595,7 @@ jobs:
           stable=$(make -s get-image-version SLURM_VERSION="$SLURM_VERSION" UNSTABLE=false)
           export CACHE_VERSION="${stable}-cache-${CACHE_CHANNEL}-ubuntu${UBUNTU_VERSION}-cuda${CUDA_VERSION}-${ARCH}"
           make docker-build-and-push GITHUB_REPO= UNSTABLE="$UNSTABLE" \
-            IMAGE_NAME=populate_jail DOCKERFILE=jail/jail.transition.dockerfile \
+            IMAGE_NAME=populate_jail DOCKERFILE=jail/jail.dockerfile \
             SLURM_VERSION="$SLURM_VERSION" IMAGE_VERSION="$JAIL_TAG" ARCH="$ARCH" PLATFORM="$PLATFORM" \
             DOCKER_BUILD_ARGS="--build-arg JAIL_BASE_IMAGE=$JAIL_BASE_IMAGE"
           df -h
@@ -647,9 +650,9 @@ jobs:
             make docker-build-and-push GITHUB_REPO= UNSTABLE="$UNSTABLE" SLURM_VERSION="$SLURM_VERSION" \
               IMAGE_VERSION="$PYXIS_TAG" IMAGE_NAME="$1" DOCKERFILE="$2" ARCH="$ARCH" PLATFORM="$PLATFORM"
           }
-          build_image login_sshd login/sshd.transition.dockerfile
-          build_image worker_slurmd worker/slurmd.transition.dockerfile
-          build_image slurm_check_job slurm_check_job/slurm_check_job.transition.dockerfile
+          build_image login_sshd login/sshd.dockerfile
+          build_image worker_slurmd worker/slurmd.dockerfile
+          build_image slurm_check_job slurm_check_job/slurm_check_job.dockerfile
 
   manifest-pyxis-images:
     needs: [resolve, pre-build, build-pyxis-images]
@@ -732,12 +735,12 @@ jobs:
             make docker-build-and-push GITHUB_REPO= UNSTABLE="$UNSTABLE" SLURM_VERSION="$SLURM_VERSION" \
               IMAGE_VERSION="$SLURM_TAG" IMAGE_NAME="$1" DOCKERFILE="$2" ARCH="$ARCH" PLATFORM="$PLATFORM"
           }
-          build_image controller_slurmctld controller/slurmctld.transition.dockerfile
-          build_image controller_slurmdbd accounting/slurmdbd.transition.dockerfile
-          build_image slurmrestd restd/slurmrestd.transition.dockerfile
-          build_image munge munge/munge.transition.dockerfile
-          build_image k8s_check_job k8s_check_job/k8s_check_job.transition.dockerfile
-          build_image sansible sansible/sansible.transition.dockerfile
+          build_image controller_slurmctld controller/slurmctld.dockerfile
+          build_image controller_slurmdbd accounting/slurmdbd.dockerfile
+          build_image slurmrestd restd/slurmrestd.dockerfile
+          build_image munge munge/munge.dockerfile
+          build_image k8s_check_job k8s_check_job/k8s_check_job.dockerfile
+          build_image sansible sansible/sansible.dockerfile
 
   manifest-slurm-images:
     needs: [resolve, pre-build, build-slurm-images]
@@ -795,7 +798,7 @@ jobs:
 
       - *activate-release
 
-      - name: Set up Go for candidate Makefile tools
+      - name: Set up Go for Makefile tools
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
