@@ -402,7 +402,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: [linux/amd64, linux/arm64]
-        include:
+        include: &native-platforms
           - platform: linux/amd64
             runner: ubuntu-24.04
             arch: amd64
@@ -573,21 +573,14 @@ jobs:
 
   build-jail-images:
     needs: [resolve, pre-build, validate-jail-bases]
-    runs-on: ${{ format('ubuntu-{0}{1}', matrix.variant.ubuntu, matrix.runner_suffix) }}
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         platform: [linux/amd64, linux/arm64]
         variant: ${{ fromJSON(needs.pre-build.outputs.release).baseImages.slurmTrainingDiag.variants }}
 
-        include: &native-platforms
-          - platform: linux/amd64
-            arch: amd64
-            runner_suffix: ""
-
-          - platform: linux/arm64
-            arch: arm64
-            runner_suffix: "-arm"
+        include: *native-platforms
 
     env: *jail-variant
 
@@ -637,7 +630,7 @@ jobs:
 
   build-pyxis-images:
     needs: [resolve, pre-build]
-    runs-on: ${{ format('ubuntu-{0}{1}', matrix.variant.ubuntu, matrix.runner_suffix) }}
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
@@ -725,7 +718,7 @@ jobs:
 
   build-slurm-images:
     needs: [resolve, pre-build]
-    runs-on: ${{ format('ubuntu-{0}{1}', matrix.variant.ubuntu, matrix.runner_suffix) }}
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
