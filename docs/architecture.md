@@ -101,6 +101,25 @@ types that controllers do not need.
 
 All these components are built using [Makefile](../Makefile).
 
+### Slurm version annotation
+
+Every Soperator version is built for one Slurm version. The `slurm-cluster` and `soperator-fluxcd` charts publish it as the `slurm.nebius.ai/slurm-version` annotation in `Chart.yaml`, so that tools can find out the Slurm version of a Soperator version without a mapping maintained by hand. Available since 5.1.
+
+- The value is the plain Slurm version, for example `26.05.6-nebius-1`. Unstable builds have the same value as stable ones.
+- `make sync-version` writes it from `SLURM_VERSION` in the [Makefile](../Makefile), the same variable that the image build and the image tags use.
+
+Read it from the chart:
+
+```bash
+helm show chart oci://cr.nebius.cloud/soperator[-unstable]/helm-soperator-fluxcd --version <version>
+```
+
+`helm push` also copies the annotation to the OCI manifest of the chart, so one manifest request is enough and the chart does not need to be downloaded:
+
+```bash
+crane manifest cr.nebius.cloud/soperator[-unstable]/helm-soperator-fluxcd:<version> | jq -r '.annotations["slurm.nebius.ai/slurm-version"]'
+```
+
 
 
 ## Feature implementation details

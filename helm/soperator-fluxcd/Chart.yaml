@@ -19,3 +19,5 @@ version: 5.1.0
 # follow Semantic Versioning. They should reflect the version the application is using.
 # It is recommended to use it with quotes.
 appVersion: "5.1.0"
+annotations:
+  slurm.nebius.ai/slurm-version: "26.05.6-nebius-1"
