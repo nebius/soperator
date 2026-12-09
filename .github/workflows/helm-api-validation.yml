@@ -38,12 +38,25 @@ jobs:
             echo 'available=false' >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check for OpenTelemetry relay tests
+        id: otel
+        shell: bash
+        run: |
+          if grep -q '^test-otel-relay:' Makefile; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Set up Go
-        if: steps.helm-api.outputs.available == 'true'
+        if: &needs-go steps.helm-api.outputs.available == 'true' || steps.otel.outputs.available == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: ${{ github.event_name != 'pull_request_target' }}
+
+      - name: Download Go modules
+        if: *needs-go
+        shell: bash
+        run: sh hack/retry-go.sh mod download
 
       - name: Install pinned Helm
         if: steps.helm-api.outputs.available == 'true'
@@ -57,10 +70,6 @@ jobs:
 
       # Keep the target check until all supported release branches provide test-otel-relay.
       - name: Render the OpenTelemetry collector relay
+        if: steps.otel.outputs.available == 'true'
         shell: bash
-        run: |
-          if grep -q '^test-otel-relay:' Makefile; then
-            make test-otel-relay
-          else
-            echo '::notice::Skipping OpenTelemetry relay validation. This checkout predates the test-otel-relay Make target.'
-          fi
+        run: make test-otel-relay
