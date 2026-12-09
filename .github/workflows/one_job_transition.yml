@@ -25,6 +25,9 @@ defaults:
     shell: bash
 
 env:
+  # Existing clusters pull tags without an Ubuntu suffix when upgrading Soperator.
+  # Keep those tags on 24.04 even if defaults.ubuntu changes in release.yaml.
+  LEGACY_TAG_UBUNTU: "24.04"
   TEST_REGISTRY: "cr.nebius.cloud/e04wrchc3qa8ntn0p9"
 
 jobs:
@@ -701,17 +704,16 @@ jobs:
       - *transition-auth
       - *pyxis-tags
 
-      - name: Publish Pyxis manifests and default aliases
+      - name: Publish Pyxis manifests and legacy aliases
         env:
           REGISTRY: ${{ fromJSON(needs.pre-build.outputs.release).registries[needs.resolve.outputs.cache_channel].nebius }}
-          DEFAULT_UBUNTU: ${{ fromJSON(needs.pre-build.outputs.release).defaults.ubuntu }}
           DEFAULT_PYXIS: ${{ fromJSON(needs.pre-build.outputs.release).versions.libs.pyxis[0] }}
         shell: bash
         # language=bash
         run: |
           for image in login_sshd worker_slurmd slurm_check_job; do
             make docker-create-manifest GITHUB_REPO= UNSTABLE="$UNSTABLE" IMAGE_NAME="$image" IMAGE_VERSION="$PYXIS_TAG"
-            if [[ "$UBUNTU_VERSION" == "$DEFAULT_UBUNTU" && "$PYXIS_VERSION" == "$DEFAULT_PYXIS" ]]; then
+            if [[ "$UBUNTU_VERSION" == "$LEGACY_TAG_UBUNTU" && "$PYXIS_VERSION" == "$DEFAULT_PYXIS" ]]; then
               docker buildx imagetools create --tag "${REGISTRY}/${image}:${PYXIS_ALIAS}" "${REGISTRY}/${image}:${PYXIS_TAG}"
             fi
           done
@@ -790,16 +792,15 @@ jobs:
       - *transition-auth
       - *slurm-tags
 
-      - name: Publish Slurm manifests and default aliases
+      - name: Publish Slurm manifests and legacy aliases
         env:
           REGISTRY: ${{ fromJSON(needs.pre-build.outputs.release).registries[needs.resolve.outputs.cache_channel].nebius }}
-          DEFAULT_UBUNTU: ${{ fromJSON(needs.pre-build.outputs.release).defaults.ubuntu }}
         shell: bash
         # language=bash
         run: |
           for image in controller_slurmctld controller_slurmdbd slurmrestd munge k8s_check_job sansible; do
             make docker-create-manifest GITHUB_REPO= UNSTABLE="$UNSTABLE" IMAGE_NAME="$image" IMAGE_VERSION="$SLURM_TAG"
-            if [[ "$UBUNTU_VERSION" == "$DEFAULT_UBUNTU" ]]; then
+            if [[ "$UBUNTU_VERSION" == "$LEGACY_TAG_UBUNTU" ]]; then
               docker buildx imagetools create --tag "${REGISTRY}/${image}:${SLURM_ALIAS}" "${REGISTRY}/${image}:${SLURM_TAG}"
             fi
           done
@@ -907,8 +908,8 @@ jobs:
           make docker-create-manifest GITHUB_REPO= UNSTABLE="$UNSTABLE" \
             IMAGE_NAME=populate_jail IMAGE_VERSION="$JAIL_TAG"
 
-      - name: Publish default Ubuntu alias
-        if: matrix.variant.ubuntu == fromJSON(needs.pre-build.outputs.release).defaults.ubuntu
+      - name: Publish legacy Ubuntu alias
+        if: matrix.variant.ubuntu == env.LEGACY_TAG_UBUNTU
         env:
           JAIL_REPO: ${{ fromJSON(needs.pre-build.outputs.release).registries[needs.resolve.outputs.cache_channel].nebius }}/populate_jail
         # language=bash
