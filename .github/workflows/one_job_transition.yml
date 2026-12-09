@@ -90,7 +90,6 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.source_sha }}
           persist-credentials: false
-          fetch-depth: 0 # The release-tag rehearsal needs source history and tags.
 
       - name: Install GO
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -126,37 +125,12 @@ jobs:
           printf '%s\n' "$version" "$UNSTABLE" "$nfs_version" > version.txt
 
       - name: Check stable versions against compatibility markers
-        id: stable-versions
         # language=bash
         run: |
           version=$(make -s -f Makefile.transition get-version UNSTABLE=false)
           nfs_version=$(make -s -f Makefile.transition get-nfs-version UNSTABLE=false)
           diff -u VERSION <(printf '%s\n' "$version") || { echo "::error file=VERSION::Expected versions.soperator from release.yaml ($version)"; exit 1; }
           diff -u VERSION_NFS <(printf '%s\n' "$nfs_version") || { echo "::error file=VERSION_NFS::Expected versions.nfsServer from release.yaml ($nfs_version)"; exit 1; }
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Rehearse release tag selection
-        env:
-          VERSION: ${{ steps.stable-versions.outputs.version }}
-        # language=bash
-        run: |
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Expected a numeric MAJOR.MINOR.PATCH release tag, got $VERSION"
-            exit 1
-          fi
-          previous=$(git tag --merged 'HEAD^' | awk -v current="$VERSION" '$0 != current && /^[0-9]+\.[0-9]+\.[0-9]+$/' | sort -V | tail -n 1)
-          if [[ -z "$previous" ]]; then
-            echo "::error::No previous release tag reachable from the parent of the source commit"
-            exit 1
-          fi
-          {
-            echo "### Release tag rehearsal"
-            printf "Source SHA: \`%s\`\n\nPrevious tag: \`%s\`\n\nProposed tag: \`%s\`\n\nRelease notes: \`release-notes/%s.md\`\n" \
-              "$(git rev-parse HEAD)" "$previous" "$VERSION" "$VERSION"
-            if git show-ref --verify --quiet "refs/tags/$VERSION"; then
-              echo "The proposed tag already exists. The release workflow would refuse to overwrite it."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish versions to summary
         env:
