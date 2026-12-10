@@ -11,7 +11,7 @@ Feature: Slurm-aware worker rolling updates
     Then all active workers of the NodeSet are idle
     And the updated NodeSet accepts smoke jobs
 
-  # Sequential: Replaces every host of the MK8s node group without acquiring shared host ownership.
+  # Sequential: Changes shared MK8s node-group rollout settings and Slurm SuspendExcNodes.
   @heavy @soperator_version_>=5.0.0 @sequential
   Scenario: An MK8s node group update preserves running jobs
     Given test jobs are running on two workers of a NodeSet with slurmAwareRollingUpdate strategy and maxUnavailable at least 2
@@ -24,7 +24,7 @@ Feature: Slurm-aware worker rolling updates
     When the original MK8s node group specification is restored
     Then the updated NodeSet accepts smoke jobs
 
-  # Sequential: Changes the whole NodeSet template and worker maintenance state outside shared ownership.
+  # Sequential: Changes shared Slurm SuspendExcNodes while protecting ephemeral workers during rollout.
   @heavy @soperator_version_>=5.0.0 @sequential
   Scenario: A worker update preserves maintenance drains before and during handoff
     Given test jobs are running on two workers of a NodeSet with slurmAwareRollingUpdate strategy and maxUnavailable at least 2

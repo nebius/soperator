@@ -467,7 +467,15 @@ Kubernetes discovery reads.
 Reservations are opt-in. A custom suite enables them with
 `SuiteConfig.WorkerReservations = true`; the runner creates a scope for each
 scenario and finalizes it after scenario cleanup. The CLI and `SoperatorSuite`
-leave reservations disabled.
+leave suite-wide reservations disabled.
+
+Replacement, worker rollout, system-check, stuck-job recovery and VM stop/start
+steps create a native scope when their suite has none, and borrow an existing
+scope when provided. Ownership covers restoration and fresh worker registration;
+execution remains at concurrency 1. VM stop/start uses the framework's finite
+lease limits (8h by default) instead of a separate one-hour reservation. Unknown
+or still-pending Compute operations retain the lease when recovery cannot be
+proved. VM stop/start does not delete reservations by name prefix.
 
 External callers can manage scopes directly. Share a `ReservationManager` across
 scenarios targeting the same cluster to reuse discovery reads:

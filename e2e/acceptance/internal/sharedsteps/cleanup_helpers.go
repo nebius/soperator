@@ -18,6 +18,16 @@ func runCleanupPhase(ctx context.Context, logger framework.Logger, name string, 
 	}
 }
 
+func runRequiredCleanupPhase(ctx context.Context, logger framework.Logger, name string, timeout time.Duration, phase func(context.Context) error) {
+	runCleanupPhase(ctx, logger, name, timeout, func(phaseCtx context.Context) error {
+		err := phase(phaseCtx)
+		if err != nil {
+			framework.RecordWorkerCleanupError(ctx, fmt.Errorf("%s: %w", name, err))
+		}
+		return err
+	})
+}
+
 func reportCleanupErrorf(ctx context.Context, logger framework.Logger, format string, args ...any) {
 	err := fmt.Errorf(format, args...)
 	framework.RecordWorkerCleanupError(ctx, err)

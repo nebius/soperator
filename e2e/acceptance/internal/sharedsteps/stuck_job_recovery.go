@@ -65,8 +65,10 @@ func (s *StuckJobRecovery) CleanupAndReset(ctx context.Context) {
 }
 
 func (s *StuckJobRecovery) reserveWorker(ctx context.Context) (context.Context, error) {
-	ctx = framework.WithWorkerReservation(ctx, framework.NewReservationManager(), "stuck-job recovery")
-	ctx = context.WithValue(ctx, stuckJobReservationKey{}, true)
+	if !framework.HasWorkerReservation(ctx) {
+		ctx = withDisruptiveReservation(ctx, "stuck-job recovery")
+		ctx = context.WithValue(ctx, stuckJobReservationKey{}, true)
+	}
 	return ctx, s.selectWorker(ctx)
 }
 

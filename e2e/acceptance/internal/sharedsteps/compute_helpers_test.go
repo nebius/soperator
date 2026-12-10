@@ -28,6 +28,9 @@ func (r *computeInstanceRuntime) Local() framework.ArgsScope {
 		}
 		switch {
 		case args[3] == "operation" && args[4] == "get":
+			if _, ok := r.operations[args[6]]; !ok && strings.HasPrefix(args[6], "op-start-") {
+				return `{"id":"` + args[6] + `","finished_at":"2026-12-10T11:00:00Z"}`, nil
+			}
 			return nextReply(r.operations, args[6]), nil
 		case args[3] == "get":
 			return `{"metadata":{"id":"` + args[5] + `"},"status":{"state":"` + nextReply(r.states, args[5]) + `"}}`, nil
@@ -111,6 +114,7 @@ func TestStartStoppedInstancesWaitsOutStopAndStartsOnlyStoppedInstances(t *testi
 		"nebius compute instance get --id instance-0 --format json", "nebius compute instance start --id instance-0 --async --format json",
 		"nebius compute instance get --id instance-1 --format json",
 		"nebius compute instance get --id instance-0 --format json", "nebius compute instance get --id instance-1 --format json",
+		"nebius compute instance operation get --id op-start-instance-0 --format json",
 	}, runtime.calls, "a stopping instance cannot be started yet, and a running one is left alone")
 }
 
@@ -156,9 +160,22 @@ func TestWaitForInstanceOperationsWaitsPastAFailure(t *testing.T) {
 	err := waitForInstanceOperations(t.Context(), runtime, []string{"op-1", "op-2"}, time.Minute)
 
 	assert.EqualError(t, err, "Compute operation op-1 (Stop Instance of computeinstance-1) failed with code 13: internal error")
+	var finished completedComputeOperationsError
+	require.ErrorAs(t, err, &finished)
+	assert.Equal(t, []string{"op-1"}, finished.failedIDs)
 	assert.Equal(t, []string{
 		"nebius compute instance operation get --id op-1 --format json",
 		"nebius compute instance operation get --id op-2 --format json",
 		"nebius compute instance operation get --id op-2 --format json",
 	}, runtime.calls, "the operation still running after another failed is awaited, the failed one is not polled again")
+}
+
+func TestWaitForInstanceOperationsRejectsAnotherOperation(t *testing.T) {
+	runtime := &computeInstanceRuntime{operations: map[string][]string{
+		"op-1": {`{"id":"op-2","finished_at":"2026-12-10T11:00:00Z"}`},
+	}}
+	err := waitForInstanceOperations(t.Context(), runtime, []string{"op-1"}, time.Minute)
+	require.ErrorContains(t, err, `observed ID "op-2"`)
+	var finished completedComputeOperationsError
+	assert.NotErrorAs(t, err, &finished, "another operation cannot prove that the requested one finished")
 }
