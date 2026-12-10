@@ -2,20 +2,23 @@ versions:
   soperator: "5.1.0"
   nfsServer: "1.2.3"
   slurm: ["26.05.6-nebius-1"]
-  ubuntu: ["24.04"]
-  cuda: ["13.0.3"]
+  ubuntu: ["24.04", "26.04"]
+  cuda: ["13.0.3", "13.5.0"]
   libs:
     pyxis: ["0.24.0"]
     mungeByUbuntu:
       "24.04": "0.5.15-4ubuntu0.1"
+      "26.04": "0.5.16-1.1"
     ncclTestsByCuda:
       "13.0.3": "2.20.0"
+      "13.5.0": "2.22.0"
 
 # The chart uses the default Ubuntu and its CUDA pin. Each pair must have a jail variant.
 defaults:
   ubuntu: "24.04"
   cudaByUbuntu:
     "24.04": "13.0.3"
+    "26.04": "13.5.0"
 
 registries:
   stable:
@@ -32,6 +35,9 @@ baseImages:
       - slurm: "26.05.6-nebius-1"
         ubuntu: "24.04"
         tag: "26.05.6-nebius-1-ubuntu24.04-20261208082105"
+      - slurm: "26.05.6-nebius-1"
+        ubuntu: "26.04"
+        tag: "26.05.6-nebius-1-ubuntu26.04-20261208082105"
 
   neubuntu:
     repository: cr.nebius.cloud/ml-containers/neubuntu
@@ -39,6 +45,8 @@ baseImages:
       # https://github.com/nebius/ml-containers/pull/124
       - ubuntu: "24.04"
         tag: "noble-20261204091019"
+      - ubuntu: "26.04"
+        tag: "resolute-20261204091019"
 
   ansibleRoles:
     repository: cr.nebius.cloud/ml-containers/ansible_roles
@@ -46,6 +54,8 @@ baseImages:
       # https://github.com/nebius/ml-containers/pull/138
       - ubuntu: "24.04"
         tag: "noble-20261208082057"
+      - ubuntu: "26.04"
+        tag: "resolute-20261208082057"
 
   slurmTrainingDiag:
     repository: cr.nebius.cloud/ml-containers/slurm_training_diag
@@ -54,4 +64,8 @@ baseImages:
       - slurm: "26.05.6-nebius-1"
         ubuntu: "24.04"
         cuda: "13.0.3"
+        build: "20261208080020"
+      - slurm: "26.05.6-nebius-1"
+        ubuntu: "26.04"
+        cuda: "13.5.0"
         build: "20261208080020"

@@ -17,6 +17,7 @@ ncclTestsVersion: ""
 # Synced from versions.libs.ncclTestsByCuda in release.yaml.
 ncclTestsVersions:
   "13.0.3": "2.20.0"
+  "13.5.0": "2.22.0"
 waitForChecks:
   imagePullPolicy: "IfNotPresent"
   imagePullSecrets: []
