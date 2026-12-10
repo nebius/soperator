@@ -1,9 +1,8 @@
 # syntax=docker.io/docker/dockerfile-upstream:1.20.0
 
-ARG SLURM_VERSION
+ARG SLURM_BASE_IMAGE
 
-# https://github.com/nebius/ml-containers/pull/124
-FROM cr.nebius.cloud/ml-containers/slurm:${SLURM_VERSION}-20261028110527 AS worker_slurmd
+FROM ${SLURM_BASE_IMAGE} AS worker_slurmd
 
 # Install useful packages
 RUN apt-get update && \
@@ -61,7 +60,7 @@ RUN chown 0:0 /etc/enroot/enroot.conf && \
 
 # Install slurm pyxis plugin
 ARG SLURM_VERSION
-ARG PYXIS_VERSION=0.24.0
+ARG PYXIS_VERSION
 RUN apt-get update && \
     apt -y install nvslurm-plugin-pyxis=${SLURM_VERSION}-${PYXIS_VERSION}-1 && \
     apt-get clean && \
