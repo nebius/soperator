@@ -785,32 +785,53 @@ jobs:
         # language=bash
         run: make helmtest
 
-      - name: Verify rendered SlurmCluster and ActiveChecks images
+      - name: Verify rendered images for each Ubuntu release
         env:
           IMAGE_REGISTRY: ${{ needs.pre-build.outputs.image_registry }}
         # language=bash
         run: |
-          for chart in slurm-cluster soperator-activechecks; do
-            helm template transition "helm/$chart" --set clusterName=transition,slurmClusterRefName=transition |
-              bin/yq -N -r '.. | select(tag == "!!map" and has("image")) | .image' |
-              sort -u > "$RUNNER_TEMP/$chart.images"
+          charts=(slurm-cluster soperator-activechecks)
+          releases=(default)
           
-            inspected=0
-            while IFS= read -r image; do
-              case "$image" in
-                "$IMAGE_REGISTRY"/*)
-                  echo "Checking $chart image $image"
-                  docker buildx imagetools inspect "$image" >/dev/null
-                  inspected=$((inspected + 1)) ;;
-                cr.nebius.cloud/soperator-proxy-docker-io/prom/node-exporter:*|cr.nebius.cloud/soperator-proxy-docker-io/alpine/k8s:*)
-                  ;; # External images in the default renders.
-                *) echo "::error::$chart rendered unexpected image '$image'"; exit 1 ;;
-              esac
-            done < "$RUNNER_TEMP/$chart.images"
-            if (( inspected == 0 )); then
-              echo "::error::$chart rendered no images from $IMAGE_REGISTRY"
-              exit 1
-            fi
+          if [[ -f helm/nodesets/image-release.yaml ]]; then
+            charts+=(nodesets)
+            bin/yq -er '.versions.ubuntu[]' release.yaml > "$RUNNER_TEMP/ubuntu-versions"
+            default_ubuntu=$(bin/yq -er '.defaults.ubuntu' release.yaml)
+            while IFS= read -r ubuntu; do
+              if [[ "$ubuntu" != "$default_ubuntu" ]]; then releases+=("$ubuntu"); fi
+            done < "$RUNNER_TEMP/ubuntu-versions"
+          fi
+          
+          echo "Workflow $GITHUB_WORKFLOW_SHA, source $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          
+          for ubuntu in "${releases[@]}"; do
+            args=()
+            if [[ "$ubuntu" != default ]]; then args+=(--set-string "ubuntuVersion=$ubuntu"); fi
+            for chart in "${charts[@]}"; do
+              helm template transition "helm/$chart" --set clusterName=transition,slurmClusterRefName=transition "${args[@]}" |
+                bin/yq -N -r '.. | select(tag == "!!map" and has("image")) | .image |
+                  (select(tag == "!!str"), (select(tag == "!!map") | .repository + ":" + .tag))' |
+                sort -u > "$RUNNER_TEMP/$chart.images"
+          
+              inspected=0
+              while IFS= read -r image; do
+                case "$image" in
+                  "$IMAGE_REGISTRY"/*)
+                    echo "Checking $chart image $image for Ubuntu $ubuntu"
+                    digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+                    echo "- \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+                    inspected=$((inspected + 1)) ;;
+                  cr.nebius.cloud/soperator-proxy-docker-io/prom/node-exporter:*|cr.nebius.cloud/soperator-proxy-docker-io/alpine/k8s:*|cr.nebius.cloud/soperator-proxy-docker-io/library/busybox@sha256:*)
+                    ;;
+                  *) echo "::error::$chart rendered unexpected image '$image'"; exit 1 ;;
+                esac
+              done < "$RUNNER_TEMP/$chart.images"
+              
+              if (( inspected == 0 )); then
+                echo "::error::$chart rendered no images from $IMAGE_REGISTRY"
+                exit 1
+              fi
+            done
           done
 
       - name: Push Helm charts
