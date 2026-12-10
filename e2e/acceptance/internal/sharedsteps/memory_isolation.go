@@ -481,19 +481,7 @@ func (s *MemoryIsolation) readHost(ctx context.Context, since int64) (memoryHost
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	probe := "python3 -c " + framework.ShellQuote(memoryHostProbe) + " " + strconv.FormatInt(since, 10)
-	var output string
-	var err error
-	if s.hostProbePod != "" {
-		output, err = s.runtime.Kubectl().Run(ctx, "exec", "-n", framework.SoperatorNamespace, s.hostProbePod,
-			"-c", "probe", "--", "chroot", "/host", "nsenter", "-t", "1", "-m", "-u", "-i", "-n", "bash", "-c", probe)
-	} else {
-		root, rootErr := memoryHostRoot(s.health.Pod)
-		if rootErr != nil {
-			return memoryHost{}, rootErr
-		}
-		command := "chroot " + framework.ShellQuote(root) + " nsenter -t 1 -m -u -i -n bash -c " + framework.ShellQuote(probe)
-		output, err = s.runtime.WorkerPod(s.pod).Run(ctx, command)
-	}
+	output, err := s.runHostProbe(ctx, probe)
 	if err != nil {
 		return memoryHost{}, fmt.Errorf("inspect host processes and kernel OOM log on %s: %w", s.worker.Name, err)
 	}
@@ -535,15 +523,10 @@ func (s *MemoryIsolation) snapshot(ctx context.Context, cgroup string) (memorySn
 }
 
 func (s *MemoryIsolation) locateWorkload(ctx context.Context, role, startTicks string) (memoryWorkload, error) {
-	root, err := memoryHostRoot(s.health.Pod)
-	if err != nil {
-		return memoryWorkload{}, err
-	}
 	probe := "python3 -c " + framework.ShellQuote(memoryProbe) + " locate " +
 		framework.ShellQuote(s.workdir) + " " + framework.ShellQuote(role) + " " + framework.ShellQuote(startTicks)
 	// Pyxis can launch tasks outside the worker container's PID namespace.
-	command := "chroot " + framework.ShellQuote(root) + " nsenter -t 1 -m -u -i -n bash -c " + framework.ShellQuote(probe)
-	output, err := s.runtime.WorkerPod(s.pod).Run(ctx, command)
+	output, err := s.runHostProbe(ctx, probe)
 	if err != nil {
 		return memoryWorkload{}, fmt.Errorf("locate %s memory process from host process namespace: %w", role, err)
 	}

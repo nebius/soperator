@@ -28,6 +28,13 @@ type memoryHostProbeRuntime struct {
 	events         []string
 }
 
+func memoryHostProbeOutput(command string) string {
+	if strings.Contains(command, " locate ") {
+		return `{"pid":123,"start_ticks":"456","task_cgroup":"/slurm/job_42/step_0/user/task_0"}`
+	}
+	return `MEMORY_HOST={"boot_id":"host","last_sequence":99}`
+}
+
 func (r *memoryHostProbeRuntime) Kubectl() framework.ArgsScope {
 	return framework.NewArgsScope(func(ctx context.Context, args ...string) (string, error) {
 		if err := ctx.Err(); err != nil {
@@ -53,7 +60,7 @@ func (r *memoryHostProbeRuntime) Kubectl() framework.ArgsScope {
 			data, err := json.Marshal(pod)
 			return string(data), err
 		case "exec":
-			return `MEMORY_HOST={"boot_id":"host","last_sequence":99}`, nil
+			return memoryHostProbeOutput(args[len(args)-1]), nil
 		case "delete":
 			r.events = append(r.events, "delete")
 			return "", r.deleteErr
@@ -66,7 +73,7 @@ func (r *memoryHostProbeRuntime) Kubectl() framework.ArgsScope {
 func (r *memoryHostProbeRuntime) WorkerPod(framework.WorkerPodInfo) framework.CommandScope {
 	return framework.NewCommandScope(func(_ context.Context, command string) (string, error) {
 		r.workerCommands = append(r.workerCommands, command)
-		return `MEMORY_HOST={"boot_id":"host","last_sequence":99}`, nil
+		return memoryHostProbeOutput(command), nil
 	})
 }
 
@@ -158,6 +165,50 @@ func TestMemoryHostProbeWithoutWorkerMountUsesOnePodOnSelectedHost(t *testing.T)
 	assert.Empty(t, s.hostProbePod)
 	require.NoError(t, cleanupStepFamily(t.Context(), s))
 	assert.Len(t, runtime.calls, 5, "cleanup remains idempotent")
+}
+
+func TestMemoryHostProbeLocatesWorkloadThroughSelectedHost(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		source string
+	}{
+		{name: "fallback pod"},
+		{name: "CPU host mount", source: "/"},
+		{name: "GPU driver mount", source: "/run/nvidia/driver"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			runtime := &memoryHostProbeRuntime{}
+			s := newMemoryHostProbeTest(t, runtime)
+			s.workdir = "/artifacts/memory"
+			if test.source != "" {
+				s.health.Pod.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: "root", MountPath: "/host-root"}}
+				s.health.Pod.Spec.Volumes = []corev1.Volume{{Name: "root", VolumeSource: corev1.VolumeSource{
+					HostPath: &corev1.HostPathVolumeSource{Path: test.source},
+				}}}
+			}
+			require.NoError(t, s.prepareHostProbe(t.Context()))
+			_, err := s.readHost(t.Context(), -1)
+			require.NoError(t, err)
+			process, err := s.locateWorkload(t.Context(), "target", "456")
+			require.NoError(t, err)
+			assert.Equal(t, 123, process.PID)
+			assert.Equal(t, "456", process.StartTicks)
+			assert.Equal(t, "/slurm/job_42/step_0/user/task_0", process.TaskCgroup)
+			if test.source == "" {
+				call := runtime.calls[len(runtime.calls)-1]
+				assert.Equal(t, []string{"exec", "-n", framework.SoperatorNamespace, s.hostProbePod, "-c", "probe", "--",
+					"chroot", "/host", "nsenter", "-t", "1", "-m", "-u", "-i", "-n", "bash", "-c"}, call[:len(call)-1])
+				assert.Contains(t, call[len(call)-1], " locate ")
+				assert.Empty(t, runtime.workerCommands)
+			} else {
+				require.Len(t, runtime.workerCommands, 2)
+				assert.Contains(t, runtime.workerCommands[1], "chroot '/host-root' nsenter -t 1 -m -u -i -n")
+				assert.Contains(t, runtime.workerCommands[1], " locate ")
+				assert.Empty(t, runtime.calls)
+			}
+			require.NoError(t, s.cleanupHostProbe(t.Context()))
+		})
+	}
 }
 
 func TestMemoryHostProbeCleansUpPartialStartupAfterCancellation(t *testing.T) {

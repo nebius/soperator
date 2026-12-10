@@ -17,6 +17,19 @@ import (
 	"github.com/nebius/soperator/e2e/acceptance/internal/kubeobjects"
 )
 
+func (s *MemoryIsolation) runHostProbe(ctx context.Context, probe string) (string, error) {
+	if s.hostProbePod != "" {
+		return s.runtime.Kubectl().Run(ctx, "exec", "-n", framework.SoperatorNamespace, s.hostProbePod,
+			"-c", "probe", "--", "chroot", "/host", "nsenter", "-t", "1", "-m", "-u", "-i", "-n", "bash", "-c", probe)
+	}
+	root, err := memoryHostRoot(s.health.Pod)
+	if err != nil {
+		return "", err
+	}
+	command := "chroot " + framework.ShellQuote(root) + " nsenter -t 1 -m -u -i -n bash -c " + framework.ShellQuote(probe)
+	return s.runtime.WorkerPod(s.pod).Run(ctx, command)
+}
+
 func (s *MemoryIsolation) prepareHostProbe(ctx context.Context) error {
 	if _, err := memoryHostRoot(s.health.Pod); err == nil {
 		return nil
