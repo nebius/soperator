@@ -14,7 +14,7 @@ cudaVersion: 12.9.0
 # Flat override: if non-empty, takes precedence over ncclTestsVersions map.
 ncclTestsVersion: ""
 # Per-CUDA default NCCL tests versions.
-# Synced from versions.libs.ncclTestsByCuda in release.yaml.
+# Source of truth: https://github.com/nebius/ml-containers/blob/main/ansible/roles/nccl-tests/defaults/main.yml
 # Update this map together with activeCheckImageTags when adding new CUDA versions.
 ncclTestsVersions:
   "12.9.0": "2.17.9"
