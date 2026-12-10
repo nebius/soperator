@@ -1,11 +1,20 @@
 ---
 
+- name: Ensure Ubuntu release is supported
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution_release'] in squashfuse_libfuse_package_by_ubuntu_release
+    fail_msg: >-
+      Unsupported Ubuntu release {{ ansible_facts['distribution_release'] }} for squashfuse installation
+  tags:
+    - squashfuse
+
 - name: Ensure SquashFS FUSE support is installed
   ansible.builtin.apt:
     name:
       - squashfuse
       - fuse3
-      - libfuse3-3
+      - "{{ squashfuse_libfuse_package_by_ubuntu_release[ansible_facts['distribution_release']] }}"
     state: present
     update_cache: true
   tags:
