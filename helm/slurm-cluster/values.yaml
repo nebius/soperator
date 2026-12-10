@@ -13,8 +13,9 @@ annotations: {}
 # - downscaleAndOverwritePopulateJail: Scales down all components to 0 and overwrite populateJail (same as overwrite=true).
 # - skipPopulateJail: Skips the execution of the populateJail job during maintenance.
 maintenance: "none"
-# CUDA version used for populate-jail image selection.
-cudaVersion: 13.0.3
+# Omit CUDA to use the selected Ubuntu release's default.
+ubuntuVersion: ""
+cudaVersion: ""
 # Default image pull policy used for all Slurm cluster images.
 # Can be overridden per component below (e.g. slurmNodes.controller.slurmctld.imagePullPolicy).
 imagePullPolicy: "IfNotPresent"
@@ -848,16 +849,16 @@ sConfigController:
     # This field is required in the SlurmCluster CR - it will be automatically populated from this value
     name: ""
 images:
-  slurmctld: "cr.nebius.cloud/soperator/controller_slurmctld:5.1.0-slurm26.05.6-nebius-1"
-  slurmrestd: "cr.nebius.cloud/soperator/slurmrestd:5.1.0-slurm26.05.6-nebius-1"
-  slurmd: "cr.nebius.cloud/soperator/worker_slurmd:5.1.0-slurm26.05.6-nebius-1"
-  sshd: "cr.nebius.cloud/soperator/login_sshd:5.1.0-slurm26.05.6-nebius-1"
-  munge: "cr.nebius.cloud/soperator/munge:5.1.0-slurm26.05.6-nebius-1"
+  slurmctld: ""
+  slurmrestd: ""
+  slurmd: ""
+  sshd: ""
+  munge: ""
   sssd: "cr.nebius.cloud/soperator/sssd:2.9.4-1-68"
   populateJail: ""
   populateJailRepository: "cr.nebius.cloud/soperator/populate_jail"
   populateJailTag: "5.1.0-slurm26.05.6-nebius-1"
-  slurmdbd: "cr.nebius.cloud/soperator/controller_slurmdbd:5.1.0-slurm26.05.6-nebius-1"
+  slurmdbd: ""
   soperatorExporter: "cr.nebius.cloud/soperator/soperator-exporter:5.1.0-slurm26.05.6-nebius-1"
   sConfigController: "cr.nebius.cloud/soperator/sconfigcontroller:5.1.0"
   nodeExporter: "cr.nebius.cloud/soperator-proxy-docker-io/prom/node-exporter:v1.10.2"

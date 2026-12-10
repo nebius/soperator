@@ -201,14 +201,14 @@ tests:
           path: spec.populateJail.overwrite
           value: false
 
-  - it: should build populateJail image for an explicit cudaVersion
+  - it: should select the default CUDA for Ubuntu 26.04
     set:
       clusterName: test-cluster
-      cudaVersion: "12.9.0"
+      ubuntuVersion: "26.04"
     asserts:
       - matchRegex:
           path: spec.populateJail.image
-          pattern: -cuda12\.9\.0$
+          pattern: -ubuntu26\.04-cuda13\.5\.0$
 
   - it: should use images.populateJail as is when set
     set:

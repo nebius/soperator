@@ -44,17 +44,13 @@ func TestSlurmVersionAnnotationMatchesImages(t *testing.T) {
 		expectedTag += "-" + unstableSuffix
 	}
 
-	data, err := os.ReadFile(filepath.Join(chartsDir, "slurm-cluster", "values.yaml"))
-	require.NoError(t, err)
-	var values struct {
-		Images map[string]any `json:"images"`
-	}
-	require.NoError(t, yaml.Unmarshal(data, &values))
-
-	for _, image := range []string{"slurmctld", "slurmdbd", "slurmrestd", "slurmd", "sshd"} {
-		ref, ok := values.Images[image].(string)
-		require.Truef(t, ok, "images.%s is not a string", image)
-		tag := ref[strings.LastIndex(ref, ":")+1:]
-		require.Equalf(t, expectedTag, tag, "images.%s %q is not built for Slurm %s", image, ref, slurmVersion)
+	for _, chart := range []string{"slurm-cluster", "nodesets", "soperator-activechecks"} {
+		data, err := os.ReadFile(filepath.Join(chartsDir, chart, "image-release.yaml"))
+		require.NoError(t, err)
+		var release struct {
+			Tag string `json:"tag"`
+		}
+		require.NoError(t, yaml.Unmarshal(data, &release))
+		require.Equalf(t, expectedTag, release.Tag, "%s image tag must match the Slurm version annotation", chart)
 	}
 }
