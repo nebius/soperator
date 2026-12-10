@@ -321,6 +321,22 @@ func FinishWorkerReservation(ctx context.Context, runtime Runtime) (result error
 	return nil
 }
 
+// DrainWorkerReservation stops jobs before external restoration that requires their
+// allocations to be gone. Stop producers first; ownership remains with the scope
+// until FinishWorkerReservation. The configured job drain budget applies.
+func DrainWorkerReservation(ctx context.Context) error {
+	if err := requireReservedWorkers(ctx, nil); err != nil {
+		return err
+	}
+	r := workerReservationFromContext(ctx)
+	if r == nil {
+		return fmt.Errorf("drain worker reservation: ownership scope is required")
+	}
+	ctx, cancel := context.WithDeadline(ctx, r.expires)
+	defer cancel()
+	return r.drain(ctx)
+}
+
 func (r *workerReservation) drain(ctx context.Context) error {
 	drainCtx, cancel := context.WithTimeout(ctx, r.options.JobDrainTimeout)
 	defer cancel()

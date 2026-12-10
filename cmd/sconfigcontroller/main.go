@@ -19,6 +19,8 @@ package main
 import (
 	"crypto/tls"
 	"flag"
+	"fmt"
+	"os"
 	"time"
 
 	"go.uber.org/zap/zapcore"
@@ -44,6 +46,7 @@ import (
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/cli"
 	"nebius.ai/slurm-operator/internal/controller/sconfigcontroller"
+	"nebius.ai/slurm-operator/internal/controller/sconfigcontroller/deferral"
 	"nebius.ai/slurm-operator/internal/jwt"
 	metricsopts "nebius.ai/slurm-operator/internal/metrics"
 	"nebius.ai/slurm-operator/internal/slurmapi"
@@ -114,6 +117,9 @@ func main() {
 		cacheSyncTimeout        time.Duration
 		reconfigurePollInterval time.Duration
 		reconfigureWaitTimeout  time.Duration
+		reconfigureCooldown     time.Duration
+		reconfigureDebounce     time.Duration
+		reconfigureDebounceCap  time.Duration
 	)
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
@@ -131,11 +137,18 @@ func main() {
 	flag.DurationVar(&cacheSyncTimeout, "cache-sync-timeout", 1*time.Minute, "The maximum duration allowed for caching sync")
 	flag.DurationVar(&reconfigurePollInterval, "reconfigure-poll-interval", 20*time.Second, "The interval for polling node restart status during reconfiguration")
 	flag.DurationVar(&reconfigureWaitTimeout, "reconfigure-wait-timeout", 1*time.Minute, "The maximum time to wait for all nodes to restart during reconfiguration")
+	flag.DurationVar(&reconfigureCooldown, "reconfigure-cooldown", 15*time.Minute, "The least time between the previous Slurm reconfigure and a deferred one; 0 disables the cooldown")
+	flag.DurationVar(&reconfigureDebounce, "reconfigure-debounce", time.Minute, "How long the deferred reconfigure key has to stay unchanged before a deferred Slurm reconfigure runs")
+	flag.DurationVar(&reconfigureDebounceCap, "reconfigure-debounce-cap", 15*time.Minute, "The most a deferred Slurm reconfigure may wait for its key to settle; 0 disables the cap")
 	flag.StringVar(&jailPath, "jail-path", "/mnt/jail", "Path where jail is mounted")
 	flag.StringVar(&clusterNamespace, "cluster-namespace", "default", "Soperator cluster namespace")
 	flag.StringVar(&clusterName, "cluster-name", "soperator", "Name of the soperator cluster controller")
 	flag.StringVar(&slurmAPIServer, "slurmapiserver", "http://localhost:6820", "Address of the SlurmAPI")
 	flag.Parse()
+	if reconfigureCooldown < 0 || reconfigureDebounce < 0 || reconfigureDebounceCap < 0 {
+		fmt.Fprintln(os.Stderr, "Reconfigure cooldown, debounce and debounce cap must not be negative")
+		os.Exit(1)
+	}
 	opts := getZapOpts(logFormat, logLevel)
 	zapLogger := zap.New(opts...)
 	ctrl.SetLogger(zapLogger)
@@ -212,6 +225,7 @@ func main() {
 
 	if err = (sconfigcontroller.NewJailedConfigReconciler(
 		mgr.GetClient(),
+		mgr.GetAPIReader(),
 		mgr.GetScheme(),
 		clusterName,
 		mgr.GetEventRecorder("jailedconfig-controller"),
@@ -219,6 +233,11 @@ func main() {
 		jailFs,
 		reconfigurePollInterval,
 		reconfigureWaitTimeout,
+		deferral.Policy{
+			Cooldown:    reconfigureCooldown,
+			Debounce:    reconfigureDebounce,
+			DebounceCap: reconfigureDebounceCap,
+		},
 	)).SetupWithManager(mgr, maxConcurrency, cacheSyncTimeout); err != nil {
 		cli.Fail(setupLog, err, "unable to create controller", "controller", "JailedConfig")
 	}

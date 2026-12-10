@@ -1,4 +1,14 @@
 ---
 
-docker_engine_docker_ce_version: 5:29.9.2-1~ubuntu.24.04~noble
-docker_engine_containerd_io_version: 2.4.2-3~ubuntu.24.04~noble
+docker_engine_docker_ce_version_by_ubuntu_release:
+  noble: 5:29.10.1-1~ubuntu.24.04~noble
+  resolute: 5:29.10.1-1~ubuntu.26.04~resolute
+
+docker_engine_containerd_io_version_by_ubuntu_release:
+  noble: 2.4.2-4~ubuntu.24.04~noble
+  resolute: 2.4.2-4~ubuntu.26.04~resolute
+
+docker_engine_docker_ce_version: >-
+  {{ docker_engine_docker_ce_version_by_ubuntu_release[ansible_facts['distribution_release']] }}
+docker_engine_containerd_io_version: >-
+  {{ docker_engine_containerd_io_version_by_ubuntu_release[ansible_facts['distribution_release']] }}

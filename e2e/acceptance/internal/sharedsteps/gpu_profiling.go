@@ -49,11 +49,7 @@ func (s *GPUProfiling) RegisterSteps(sc *godog.ScenarioContext) {
 }
 
 func (s *GPUProfiling) CleanupAndReset(ctx context.Context) {
-	if !s.job.IsZero() {
-		if err := s.slurm.CancelJob(ctx, s.job.ID, gpuProfilingCleanup); err != nil {
-			s.runtime.Logf("cleanup: cancel GPU profiling job %s: %v", s.job.ID, err)
-		}
-	}
+	cancelUnreservedJob(ctx, s.runtime, s.slurm, s.job.ID, gpuProfilingCleanup)
 
 	s.worker = framework.WorkerInfo{}
 	s.job = framework.SbatchJob{}

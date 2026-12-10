@@ -58,6 +58,15 @@ func (r *ConfigMapReconciler) patch(existing, desired client.Object) (client.Pat
 		}
 		maps.Copy(dst.Labels, src.Labels)
 
+		// Annotations travel in the same patch as the data: a reconfigure key must never be stored
+		// without the content it was computed for.
+		if len(src.Annotations) > 0 {
+			if dst.Annotations == nil {
+				dst.Annotations = make(map[string]string, len(src.Annotations))
+			}
+			maps.Copy(dst.Annotations, src.Annotations)
+		}
+
 		return res
 	}
 	return patchImpl(existing.(*corev1.ConfigMap), desired.(*corev1.ConfigMap)), nil

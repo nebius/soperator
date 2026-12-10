@@ -29,7 +29,6 @@ import (
 	"nebius.ai/slurm-operator/internal/logfield"
 	"nebius.ai/slurm-operator/internal/naming"
 	render "nebius.ai/slurm-operator/internal/render/soperatorchecks"
-	"nebius.ai/slurm-operator/internal/utils"
 )
 
 var (
@@ -121,7 +120,7 @@ func (r *ActiveCheckReconciler) Reconcile(
 
 	check.Spec.SetDefaults()
 
-	if check.ObjectMeta.DeletionTimestamp.IsZero() == false {
+	if !check.ObjectMeta.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(check, consts.ActiveCheckFinalizer) {
 			return r.reconcileDelete(ctx, check)
 		}
@@ -163,87 +162,57 @@ func (r *ActiveCheckReconciler) Reconcile(
 		}, nil
 	}
 
-	reconcileActiveChecksImpl := func() error {
-		return utils.ExecuteMultiStep(ctx,
-			"Reconciliation of active check",
-			utils.MultiStepExecutionStrategyFailAtFirstError,
-
-			utils.MultiStepExecutionStep{
-				Name: "Active check CronJob",
-				Func: func(stepCtx context.Context) error {
-					stepLogger := log.FromContext(stepCtx)
-					stepLogger.V(1).Info("Reconciling")
-
-					if check.Spec.SlurmJobSpec.SbatchScript != nil {
-						desired := render.RenderSbatchConfigMap(
-							check.Spec.Name,
-							check.Spec.SlurmClusterRefName,
-							check.Namespace,
-							*check.Spec.SlurmJobSpec.SbatchScript,
-						)
-						stepLogger = stepLogger.WithValues(logfield.ResourceKV(&desired)...)
-						stepLogger.V(1).Info("Rendered")
-
-						if err = r.ConfigMap.Reconcile(stepCtx, slurmCluster, &desired); err != nil {
-							stepLogger.Error(err, "Failed to reconcile")
-							return fmt.Errorf("reconciling ActiveChecks sbatch script ConfigMap: %w", err)
-						}
-						stepLogger.V(1).Info("Reconciled")
-					}
-
-					var foundPodTemplate *corev1.PodTemplate
-
-					if check.Spec.PodTemplateNameRef != nil {
-						podTemplateName := *check.Spec.PodTemplateNameRef
-
-						foundPodTemplate = &corev1.PodTemplate{}
-						err := r.Get(
-							stepCtx,
-							types.NamespacedName{
-								Namespace: check.Namespace,
-								Name:      podTemplateName,
-							},
-							foundPodTemplate,
-						)
-						if err != nil {
-							stepLogger.Error(err, "Failed to get PodTemplate")
-							return fmt.Errorf("getting PodTemplate: %w", err)
-						}
-					}
-					desired, err := render.RenderK8sCronJob(check, foundPodTemplate)
-
-					if err != nil {
-						stepLogger.Error(err, "Failed to render")
-						return fmt.Errorf("rendering Active check CronJob: %w", err)
-					}
-					stepLogger = stepLogger.WithValues(logfield.ResourceKV(&desired)...)
-					stepLogger.V(1).Info("Rendered")
-
-					if err = r.CronJob.Reconcile(stepCtx, slurmCluster, &desired); err != nil {
-						stepLogger.Error(err, "Failed to reconcile")
-						return fmt.Errorf("reconciling ActiveChecks CronJob: %w", err)
-					}
-					stepLogger.V(1).Info("Reconciled")
-
-					if check.Spec.RunAfterCreation != nil && *check.Spec.RunAfterCreation && check.Status.K8sJobsStatus.LastTransitionTime.IsZero() {
-						if err := r.runAfterCreation(ctx, check, &desired); err != nil {
-							stepLogger.Error(err, "Failed to run after creation")
-							return fmt.Errorf("run job after creation: %w", err)
-						}
-					}
-					return nil
-				},
-			},
+	if script := check.Spec.SlurmJobSpec.SbatchScript; script != nil {
+		configMap := render.RenderSbatchConfigMap(
+			check.Spec.Name,
+			check.Spec.SlurmClusterRefName,
+			check.Namespace,
+			*script,
 		)
+		if err := r.ConfigMap.Reconcile(ctx, slurmCluster, &configMap); err != nil {
+			return ctrl.Result{}, fmt.Errorf("reconcile active check sbatch ConfigMap: %w", err)
+		}
+		logger.V(1).Info("Reconciled sbatch ConfigMap", logfield.ResourceKV(&configMap)...)
 	}
 
-	if err := reconcileActiveChecksImpl(); err != nil {
-		logger.Error(err, "Failed to reconcile ActiveChecks")
-		return ctrl.Result{}, fmt.Errorf("reconciling ActiveChecks: %w", err)
+	var podTemplate *corev1.PodTemplate
+	if name := check.Spec.PodTemplateNameRef; name != nil {
+		podTemplate = &corev1.PodTemplate{}
+		key := types.NamespacedName{Namespace: check.Namespace, Name: *name}
+		if err := r.Get(ctx, key, podTemplate); err != nil {
+			return ctrl.Result{}, fmt.Errorf("get PodTemplate %s: %w", key, err)
+		}
 	}
 
+	desired, err := render.RenderK8sCronJob(check, podTemplate)
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("render active check CronJob: %w", err)
+	}
+	// Keep API server defaults out of the rendered spec used for hashing.
+	if err := r.CronJob.Reconcile(ctx, slurmCluster, desired.DeepCopy()); err != nil {
+		return ctrl.Result{}, fmt.Errorf("reconcile active check CronJob: %w", err)
+	}
+	logger.V(1).Info("Reconciled CronJob", logfield.ResourceKV(&desired)...)
+
+	var initialJobCreated bool
+	if check.Spec.RunAfterCreation != nil && *check.Spec.RunAfterCreation && !hasPriorRun(check) {
+		initialJobCreated, err = r.createCheckJob(ctx, check, &desired, render.RenderK8sJobName(check))
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("run job after creation: %w", err)
+		}
+	}
+
+	result, err := r.reconcileUpdateRun(ctx, check, &desired, initialJobCreated)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	logger.Info("Reconciled ActiveChecks")
-	return ctrl.Result{}, nil
+	return result, nil
+}
+
+func hasPriorRun(check *slurmv1alpha1.ActiveCheck) bool {
+	return !check.Status.K8sJobsStatus.LastTransitionTime.IsZero() ||
+		!check.Status.SlurmJobsStatus.LastTransitionTime.IsZero()
 }
 
 func (r *ActiveCheckReconciler) reconcileDelete(ctx context.Context, check *slurmv1alpha1.ActiveCheck) (ctrl.Result, error) {
@@ -297,36 +266,6 @@ func (r *ActiveCheckReconciler) reconcileDelete(ctx context.Context, check *slur
 	}
 
 	return ctrl.Result{}, nil
-}
-
-func (r *ActiveCheckReconciler) runAfterCreation(
-	ctx context.Context,
-	check *slurmv1alpha1.ActiveCheck,
-	cronJob *batchv1.CronJob,
-) error {
-	jobName := types.NamespacedName{
-		Name:      render.RenderK8sJobName(check),
-		Namespace: check.Namespace,
-	}
-	err := r.Client.Get(ctx, jobName, &batchv1.Job{})
-	if err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("failed to get job: %w", err)
-	}
-
-	if err == nil {
-		// Do nothing, job is already present
-		return nil
-	}
-
-	cronJobName := types.NamespacedName{
-		Name:      cronJob.Name,
-		Namespace: cronJob.Namespace,
-	}
-	if err := r.Client.Get(ctx, cronJobName, cronJob); err != nil {
-		return fmt.Errorf("failed to get cronJob: %w", err)
-	}
-
-	return r.Client.Create(ctx, render.RenderK8sJob(check, cronJob))
 }
 
 func (r *ActiveCheckReconciler) dependenciesReady(

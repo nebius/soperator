@@ -469,8 +469,6 @@ class PartialCPUJobsTest(unittest.TestCase):
                 self.assertFalse(check_runner.Check(**config).skip_for_partial_cpu_jobs)
 
     def test_builtin_cleanup_runs_only_for_full_cpu_or_gpu_allocations(self):
-        config_path = CHECK_RUNNER_PATH.with_name("drop_posix_shmem.sh.json")
-        check = check_runner.Check(**json.loads(config_path.read_text()))
         cases = (
             ("", "8", False),
             ("", "64", True),
@@ -478,21 +476,27 @@ class PartialCPUJobsTest(unittest.TestCase):
             ("0", "64", False),
             ("0,1,2,3,4,5,6,7", "8", True),
         )
-        for context in ("prolog", "epilog"):
-            for gpus, cpus, should_run in cases:
-                with (
-                    self.subTest(context=context, gpus=gpus, cpus=cpus),
-                    mock.patch.multiple(check_runner,
-                        CHECKS_CONTEXT=context, SLURM_JOB_GPUS=gpus, SLURM_JOB_CPUS_PER_NODE=cpus,
-                    ),
-                    mock.patch.object(check_runner, "CHECKS_PLATFORM_TAGS", ["8xGPU"]),
-                ):
-                    check_runner.get_job_alloc_cpus.cache_clear()
-                    expected = [check] if should_run else []
-                    self.assertEqual(check_runner.filter_applicable_checks([check]), expected)
+        # Both cleanups are worker-wide, so they must not run while another job may share the worker.
+        for config_name, contexts in (
+            ("drop_posix_shmem.sh.json", ("prolog", "epilog")),
+            ("drop_page_cache.sh.json", ("epilog",)),
+        ):
+            check = check_runner.Check(**json.loads(CHECK_RUNNER_PATH.with_name(config_name).read_text()))
+            for context in ("prolog", "epilog"):
+                for gpus, cpus, full_allocation in cases:
+                    with (
+                        self.subTest(config=config_name, context=context, gpus=gpus, cpus=cpus),
+                        mock.patch.multiple(check_runner,
+                            CHECKS_CONTEXT=context, SLURM_JOB_GPUS=gpus, SLURM_JOB_CPUS_PER_NODE=cpus,
+                        ),
+                        mock.patch.object(check_runner, "CHECKS_PLATFORM_TAGS", ["8xGPU"]),
+                    ):
+                        check_runner.get_job_alloc_cpus.cache_clear()
+                        expected = [check] if full_allocation and context in contexts else []
+                        self.assertEqual(check_runner.filter_applicable_checks([check]), expected)
 
-        with mock.patch.object(check_runner, "CHECKS_CONTEXT", "hc_program"):
-            self.assertEqual(check_runner.filter_applicable_checks([check]), [])
+            with mock.patch.object(check_runner, "CHECKS_CONTEXT", "hc_program"):
+                self.assertEqual(check_runner.filter_applicable_checks([check]), [])
         self.subprocess_run.assert_called_once()
 
 

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/nebius/soperator/e2e/acceptance/framework"
+	"github.com/nebius/soperator/e2e/acceptance/internal/kubeobjects"
 )
 
 // renderedTopologyConfig is the topology.yaml the operator publishes, warning header included.
@@ -428,6 +429,48 @@ func TestSlurmNodeViewReadyAndIdle(t *testing.T) {
 			view := slurmNodeView{Info: framework.SlurmNodeInfo{Name: "worker-0", State: tc.state}}
 			assert.Equal(t, tc.ready, view.Ready())
 			assert.Equal(t, tc.idle, view.Idle())
+		})
+	}
+}
+
+func TestPendingReconfigure(t *testing.T) {
+	keyed := func(immediate, deferred string) kubeobjects.ConfigMap {
+		return kubeobjects.ConfigMap{Metadata: kubeobjects.ObjectMeta{Annotations: map[string]string{
+			reconfigureImmediateKeyAnnotation: immediate,
+			reconfigureDeferredKeyAnnotation:  deferred,
+		}}}
+	}
+	reconfiguredWith := func(immediate, deferred string) kubeobjects.JailedConfig {
+		return kubeobjects.JailedConfig{Status: kubeobjects.JailedConfigStatus{
+			Reconfigured: &kubeobjects.JailedConfigReconfigured{ImmediateKey: immediate, DeferredKey: deferred},
+		}}
+	}
+
+	tests := []struct {
+		name      string
+		config    kubeobjects.JailedConfig
+		configMap kubeobjects.ConfigMap
+		wantErr   string
+	}{
+		{name: "keys match the last reconfigure", config: reconfiguredWith("i1", "d1"), configMap: keyed("i1", "d1")},
+		{name: "never reconfigured", configMap: keyed("i1", "d1"), wantErr: "records no reconfigure yet"},
+		{name: "immediate key is ahead", config: reconfiguredWith("i1", "d1"), configMap: keyed("i2", "d1"), wantErr: "immediate key"},
+		{name: "deferred key is ahead", config: reconfiguredWith("i1", "d1"), configMap: keyed("i1", "d2"), wantErr: "deferred key"},
+		{name: "before 5.1.0 without a request"},
+		{
+			name:    "before 5.1.0 with a standing request",
+			config:  kubeobjects.JailedConfig{Spec: kubeobjects.JailedConfigSpec{UpdateActions: []string{"Reconfigure"}}},
+			wantErr: "still asks for Reconfigure",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := pendingReconfigure(tt.config, tt.configMap)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
 }

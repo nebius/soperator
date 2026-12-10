@@ -1,6 +1,6 @@
 ---
 name: release-notes
-description: Decide whether a Soperator change needs release notes and write them in the release notes file of the next version. Use it as the last step of every change in this repository, also when nobody asked for release notes - new features and options, changed defaults or behavior, removed options, fixes of bugs that users could see, component version changes, and changes of the Terraform recipe. Also use it when you cherry-pick or revert such a change, resolve a merge conflict in a release notes file, change the VERSION file, or review the release notes before a release.
+description: Decide whether a Soperator change needs release notes and write them in the release notes file of the next version. Use it as the last step of every change in this repository, also when nobody asked for release notes - new features and options, changed defaults or behavior, removed options, fixes of bugs that users could see, component version changes, and changes of the Terraform recipe. Also use it when you cherry-pick or revert such a change, resolve a merge conflict in a release notes file, change the Soperator release version, or review the release notes before a release.
 ---
 
 # Release notes
@@ -21,7 +21,7 @@ Include:
 - changes of defaults and of behavior, and removed options
 - fixes of bugs that could be seen in a released version
 - version changes of components, also of infrastructure components. Their versions are often not visible directly, but they matter for debugging and compatibility
-- changes of the Terraform recipe, see section 8
+- changes of the Terraform recipe, see section 9
 
 Do not include:
 
@@ -38,18 +38,22 @@ If the change needs no release notes, do not touch the file. Tell the developer 
 
 ## 2. Find the file
 
-The file is `release-notes/<VERSION>.md`, where `VERSION` is the content of the `VERSION` file in the base branch of the pull request. `VERSION` always holds the next version, not the last released one.
+The file is `release-notes/<VERSION>.md`, where `<VERSION>` is the next Soperator version on the pull request’s base branch. Read `versions.soperator` from that branch’s `release.yaml`. For branches without the manifest, read the root `VERSION` file.
 
-If your change itself changes `VERSION`, this section does not apply. Read "Change of `VERSION`" in section 9.
+If your change bumps the Soperator version, this section does not apply. Read "Soperator version bump" in section 10.
 
 In the commands below, `origin` is the remote of `nebius/soperator`. In a clone of a fork it can have another name, for example `upstream`.
 
-1. Find the base branch. If a pull request exists, it is its base. If the developer named it, use that. Otherwise take `MAJOR.MINOR` from the local `VERSION` file: the base is `soperator-release-MAJOR.MINOR` if this branch exists on `origin`, and `main` if it does not. Say which base branch you assumed.
-2. Read `VERSION` from the fresh base branch, not from the working tree. A branch that was created before a version bump still has the old number.
+1. Find the base branch. If a pull request exists, it is its base. If the developer named it, use that. Otherwise take `MAJOR.MINOR` from the local Soperator version using the same manifest or marker lookup: the base is `soperator-release-MAJOR.MINOR` if this branch exists on `origin`, and `main` if it does not. Say which base branch you assumed.
+2. Set `base` to that branch name. Use the repository’s pinned `bin/yq` (`make yq`) to read the version from the fetched commit. A branch that was created before a version bump still has the old number.
 
    ```bash
-   git fetch origin <base>
-   git show origin/<base>:VERSION
+   git fetch origin "$base"
+   if git cat-file -e FETCH_HEAD:release.yaml 2>/dev/null; then
+     git show FETCH_HEAD:release.yaml | bin/yq -er '.versions.soperator' -
+   else
+     git show FETCH_HEAD:VERSION
+   fi
    ```
 
 3. Check that this version is not released yet. A released version has a tag with the same name.
@@ -70,7 +74,7 @@ If a command fails because there is no network or the sandbox forbids it, use th
 Stop and tell the developer, without writing anything, in these cases:
 
 - The tag exists. The version is released, and the version bump pull request must be merged first. Text added to a released file is never published.
-- The file does not exist in the base branch. It comes with the pull request that changes `VERSION`, so the version bump is not finished. Do not add the file in a pull request of another change, also when `make sync-version` created it in your working tree. Do not write into the file of another version. Several pull requests that create the same file conflict with each other.
+- The file does not exist in the base branch. It comes with the pull request that bumps the Soperator version, so the version bump is not finished. Do not add the file in a pull request of another change, also when `make sync-version` created it in your working tree. Do not write into the file of another version. Several pull requests that create the same file conflict with each other.
 
 If the file exists in the base branch but not in your branch, your branch is behind. Update it from the base branch, and then write the text.
 
@@ -105,10 +109,10 @@ The file is a document that a person reads from the start to the end. It is not 
 - Use simple language and short sentences. Many readers are not native English speakers.
 - Name the exact options, values and commands that changed, in backticks, so that the reader can search for them.
 - Keep technical details in the documentation. The release notes say shortly what changed and link to the documentation page. If the page does not exist or is outdated, update it in the same pull request. The documentation can say in which version something appeared or changed, like "available since 5.1", so the release notes do not need to repeat the details.
-- Start a sentence with ⚠️ when the change can affect an existing cluster or its configuration, and say what to do.
+- Start a sentence with ⚠️ when the change can affect an existing cluster or its configuration. Say what to do when the reader must act, for example change a value before the upgrade, or when the change is important. A small change of behavior needs no such sentence: do not explain how to get the old behavior back only to have an action in the text. This belongs in the documentation.
 - Start a sentence with 🔧 when it says how the Nebius Terraform recipe sets up new clusters.
 - The preamble of the file explains these two markers. If you use a marker in a file that does not explain it yet, add the explanation to the preamble.
-- Do not add links to pull requests and do not use commit hashes. The important pull requests are linked in the review before the release. Leave the links that are already in the file.
+- Do not use commit hashes. Important changes get a link to their pull request, see section 6. Leave the links that are already in the file.
 - Do not use internal names: no internal tools, tickets, or customer and cluster names. The file is public.
 
 The file must stay under 62 500 characters, because the description of a GitHub release has a size limit and the list of pull requests must fit too. Check with `wc -m` if the file is large.
@@ -124,7 +128,20 @@ Relative links do not work in a GitHub release, and nothing rewrites them. Which
 git ls-remote --heads origin soperator-release-<MAJOR.MINOR>
 ```
 
-## 6. Structure
+## 6. Links to pull requests
+
+An important change has a link to its pull request, so that the reader can look at the details. Link new features, ⚠️ changes, and fixes that a reader may want to look at. Do not link every pull request, because the full list is already below the release notes in the GitHub release.
+
+The link goes at the end of the sentence, in this form: `([#1234](https://github.com/nebius/soperator/pull/1234))`. If one feature was made by several pull requests, put them into the same brackets. A pull request of the recipe is linked as `[nebius-solutions-library#1234](https://github.com/nebius/nebius-solutions-library/pull/1234)`.
+
+The number is known only after the pull request is created, and the text is usually written before that. So:
+
+- If the pull request of this change already exists, add the link now. `gh pr view --json number,url` shows the pull request of the current branch.
+- If it does not exist yet, write the text without the link. Do not guess the number and do not leave a placeholder in the file. Tell the developer to add the link after they create the pull request, see section 12.
+
+The review before the release adds the links that were forgotten, see [pre-release-review.md](pre-release-review.md).
+
+## 7. Structure
 
 `release-notes/5.0.0.md` is the reference for tone and structure. It was written before these rules, so where it differs from them, follow the rules.
 
@@ -152,7 +169,7 @@ This release fixes two problems of login nodes and updates the health checker.
 | Health checker | 1.1.38 | 1.1.39 |
 ```
 
-## 7. Component versions table
+## 8. Component versions table
 
 The "Component versions" table is the last part of the file. It exists only if the version of some component changed.
 
@@ -161,16 +178,16 @@ The "Component versions" table is the last part of the file. It exists only if t
 - The table has two version columns: the version we compare with, and the version of this file. A patch version is compared with the previous patch of the same line. An `X.Y.0` version is compared with the latest public release of the previous line.
 - If you change the version of a component, also say in the text what it means for the reader, if it means something.
 
-## 8. Terraform recipe
+## 9. Terraform recipe
 
 The Terraform recipe is the `soperator` folder of the `nebius/nebius-solutions-library` repository. It has no release notes of its own. Its changes are described in the same Soperator file.
 
 - When the work has pull requests in both repositories, the Soperator pull request adds the text for both.
 - When the change is only in the recipe, tell the developer that it still needs a line in the Soperator release notes.
-- The file name always comes from the `VERSION` file of the Soperator repository. The `VERSION` file of the recipe can be different.
+- Use the Soperator repository’s base-branch version from section 2. The recipe has its own version.
 - Name the Terraform variables that changed. Use 🔧 for how the recipe sets up new clusters when it differs from the chart defaults.
 
-## 9. Special cases
+## 10. Special cases
 
 Cherry-pick to an older release branch. The change is already in `main` and is described in the file of the next major or minor version. The cherry-pick pull request describes it in the file of the release branch, for example `5.0.2.md`. Later the bot opens a forward merge pull request into the newer branch. In that pull request the text in the file of the newer version must be removed or changed, because the change is not new there anymore. You cannot do this in the cherry-pick pull request, so remind the developer about it.
 
@@ -180,20 +197,21 @@ Merge conflict in a release notes file. Resolve it in the same way as in code: k
 
 Released files. The file of a released version changes only to fix a mistake, or when the Terraform recipe is released again without a new Soperator version. Such a change does not update the GitHub release, so tell the developer to edit the GitHub release by hand. The pull request gets the `no-release-notes` label, because it does not change the file of the next version.
 
-Change of `VERSION`. After you change `VERSION`, run `make sync-version-from-scratch`. It creates the file of the new version with only the title, like `# Soperator 5.0.2 release notes`, if the file does not exist yet. Add this file to the same pull request: CI fails without it. If a future version is renamed, the same pull request renames its file with `git mv` and changes the title. Do this before you run `make`, or it creates a second file with the new name. Only files of versions that are not released can be renamed.
+Soperator version bump. Include the generated `release-notes/<version>.md` in the version-bump PR. When renaming an unreleased version, use `git mv` to rename its notes and update the title before regenerating.
 
-## 10. Labels
+## 11. Labels
 
 - `no-release-notes`: the pull request needs no text in the release notes file. It stays in the generated list of pull requests of the release. Use it for tests, CI, refactoring, documentation, and updates of libraries and build tools. A version change of a component that runs in the cluster is not such an update: it needs release notes, see section 1.
 - `ignore-for-release`: the pull request is removed from the generated list of pull requests. Forward merge pull requests get it from the bot.
 
 These labels mean different things. Do not use `ignore-for-release` to skip the release notes.
 
-## 11. Tell the developer
+## 12. Tell the developer
 
 At the end, say:
 
 - which file you changed, and which base branch you assumed
 - the text you added or changed, so that they can read it
 - or why the change needs no release notes, and that the pull request needs the `no-release-notes` label
-- anything they must do later, for example fix the newer file in a forward merge pull request
+- if the text needs a link to the pull request by section 6 and you could not add it: that they must add the link after they create the pull request. Name the sentence, and show the link in the form of section 6 with `<number>` in place of the number, so that they can copy it
+- anything else they must do later, for example fix the newer file in a forward merge pull request

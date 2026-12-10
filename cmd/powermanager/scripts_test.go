@@ -16,7 +16,6 @@ import (
 	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
-	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/consts"
 	"nebius.ai/slurm-operator/internal/render/common"
 	"nebius.ai/slurm-operator/internal/values"
@@ -108,7 +107,7 @@ func TestRenderedPowerActions(t *testing.T) {
 		rendered := common.RenderConfigMapSlurmConfigs(cluster).Data[consts.ConfigMapKeySlurmBaseConfig]
 		require.Contains(t, rendered, fmt.Sprintf("ResumeTimeout=%d", *config.ResumeTimeout))
 		require.Contains(t, rendered, fmt.Sprintf("SuspendTimeout=%d", *config.SuspendTimeout))
-		require.Contains(t, common.RenderJailedConfigSlurmConfigs(cluster).Spec.UpdateActions, slurmv1alpha1.UpdateActionReconfigure)
+		require.NotEmpty(t, common.RenderConfigMapSlurmConfigs(cluster).Annotations[consts.AnnotationReconfigureImmediateKey])
 		programs := regexp.MustCompile(`(?m)^PowerAction=(soperator-(?:resume|resume-fail|suspend)) Location=slurmctld Program="([^"]+)"$`).FindAllStringSubmatch(rendered, -1)
 		require.Len(t, programs, 3)
 		for _, program := range programs {

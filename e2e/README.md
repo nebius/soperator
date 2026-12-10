@@ -536,6 +536,11 @@ Finalization closes submission admission, awaits in-flight operations, drains
 reservation jobs and epilogs, verifies recovery, and deletes the lease. It runs
 after cancellation and returns the same result on repeated calls.
 
+Leave ordinary job draining to finalization. When external cleanup needs stopped
+allocations first, stop producers and call `DrainWorkerReservation` before removing
+those resources. It uses the configured job drain budget and keeps ownership for
+the remaining cleanup and finalization.
+
 The runner also tracks cleanup errors for unleased scenarios, including
 sequential exclusions, through a lightweight `WithWorkerCleanup` scope. It
 preserves ordinary worker selection and submission behavior. External callers

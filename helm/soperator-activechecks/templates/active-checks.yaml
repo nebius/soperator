@@ -30,6 +30,7 @@ spec:
   suspend: {{ default false $check.suspend }}
   activeDeadlineSeconds: {{ default 1800 $check.activeDeadlineSeconds }}
   runAfterCreation: {{ default false $check.runAfterCreation }}
+  updateStrategy: {{ default "none" $check.updateStrategy | quote }}
   {{- $nodeSelector := $root.Values.nodeSelector }}
   {{- if hasKey $check "nodeSelector" }}
     {{- $nodeSelector = $check.nodeSelector }}

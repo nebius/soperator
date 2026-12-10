@@ -9,6 +9,9 @@ import (
 type NamespaceConfig struct {
 	Enabled       bool
 	ConfigMapName string
+	// CustomContent is namespace.yaml as read from ConfigMapName, copied into the Slurm configs
+	// ConfigMap. It is nil while it has not been read.
+	CustomContent *string
 }
 
 func buildNamespaceConfigFrom(config *slurmv1.NamespaceConfig) NamespaceConfig {

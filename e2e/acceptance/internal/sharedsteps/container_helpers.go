@@ -21,7 +21,7 @@ const (
 	// container GPU visibility. Only the Enroot GPU smoke uses it, to cover a
 	// realistic CUDA image. Other GPU container checks use the small Ubuntu image.
 	// https://github.com/nebius/ml-containers/pull/129
-	gpuSmokeEnrootImage = "docker://cr.nebius.cloud#ml-containers/training_diag:13.0.3-ubuntu24.04-20261120081116"
+	gpuSmokeEnrootImage = "docker://cr.nebius.cloud#ml-containers/training_diag:13.0.3-ubuntu24.04-20261202110354"
 )
 
 func assertJobStdoutReportsVisibleGPUs(ctx context.Context, exec framework.Exec, job framework.SbatchJob) error {
@@ -37,4 +37,12 @@ func assertGPUListing(output, source string) error {
 		return nil
 	}
 	return fmt.Errorf("expected nvidia-smi GPU listing in %s, got output:\n%s", source, strings.TrimSpace(output))
+}
+
+func runDockerContainerAction(ctx context.Context, runtime framework.Runtime, worker framework.WorkerInfo, action, name string) error {
+	output, err := runtime.Worker(worker).Run(ctx, "sudo docker "+action+" "+framework.ShellQuote(name))
+	if err != nil && !strings.Contains(output+err.Error(), "No such container") {
+		return err
+	}
+	return nil
 }

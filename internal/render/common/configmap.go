@@ -18,6 +18,7 @@ import (
 	"nebius.ai/slurm-operator/internal/naming"
 	renderutils "nebius.ai/slurm-operator/internal/render/utils"
 	"nebius.ai/slurm-operator/internal/utils"
+	"nebius.ai/slurm-operator/internal/utils/jailedpayload"
 	topologyrefs "nebius.ai/slurm-operator/internal/utils/slurm/topology"
 	"nebius.ai/slurm-operator/internal/values"
 )
@@ -30,7 +31,7 @@ import (
 // [consts.ConfigMapKeySpankConfig] - SPANK plugins config
 // [consts.ConfigMapKeyGresConfig] - GRES config
 // [consts.ConfigMapKeyMPIConfig] - PMIx config
-// [consts.ConfigMapKeyNamespaceConfig] - Job mount namespace config
+// [consts.ConfigMapKeyNamespaceConfig] - Job mount namespace config, generated or copied from the ConfigMap the cluster references
 func RenderConfigMapSlurmConfigs(cluster *values.SlurmCluster) corev1.ConfigMap {
 	res := corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
@@ -49,9 +50,18 @@ func RenderConfigMapSlurmConfigs(cluster *values.SlurmCluster) corev1.ConfigMap 
 			consts.ConfigMapKeyMPIConfig:           WithManagedSlurmConfigWarning(generateMPIConfig(cluster)).Render(),
 		},
 	}
-	if cluster.NamespaceConfig.Enabled && cluster.NamespaceConfig.ConfigMapName == "" {
-		res.Data[consts.ConfigMapKeyNamespaceConfig] = WithManagedSlurmConfigWarning(generateNamespaceConfig()).Render()
+	if cluster.NamespaceConfig.Enabled {
+		switch {
+		case cluster.NamespaceConfig.ConfigMapName == "":
+			res.Data[consts.ConfigMapKeyNamespaceConfig] = WithManagedSlurmConfigWarning(generateNamespaceConfig()).Render()
+		case cluster.NamespaceConfig.CustomContent != nil:
+			// Copied rather than placed from the user's ConfigMap, so that the file and its reconfigure
+			// key reach sconfigcontroller in one write.
+			res.Data[consts.ConfigMapKeyNamespaceConfig] = *cluster.NamespaceConfig.CustomContent
+		}
 	}
+	// Every change of these files needs Slurm to re-read them at once.
+	jailedpayload.ReconfigureKeys{Immediate: jailedpayload.ContentKey(&res)}.ApplyTo(&res)
 	return res
 }
 
@@ -83,7 +93,6 @@ func RenderJailedConfigSlurmConfigs(cluster *values.SlurmCluster) slurmv1alpha1.
 				{Key: consts.ConfigMapKeyGresConfig, Path: filepath.Join("/etc/slurm/", consts.ConfigMapKeyGresConfig)},
 				{Key: consts.ConfigMapKeyMPIConfig, Path: filepath.Join("/etc/slurm/", consts.ConfigMapKeyMPIConfig)},
 			},
-			UpdateActions: []slurmv1alpha1.UpdateAction{slurmv1alpha1.UpdateActionReconfigure},
 		},
 	}
 }
