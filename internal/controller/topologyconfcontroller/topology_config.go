@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/go-logr/logr"
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -79,13 +80,39 @@ func (c *topologyConfig) currentTopology() (topology.MultiTopology, error) {
 	return current, nil
 }
 
+// reconfigureTiming is when slurmctld has to re-read a published topology file. It tells which
+// reconfigure key the file gets; sconfigcontroller runs the reconfigure from the keys.
+type reconfigureTiming int
+
+const (
+	// reconfigureNotNeeded keeps both keys: dynamic node registration carries the change.
+	reconfigureNotNeeded reconfigureTiming = iota
+	// reconfigureDeferred renews the deferred key: the reconfigure runs after the quiet window.
+	reconfigureDeferred
+	// reconfigureImmediate renews the immediate key: the reconfigure runs at once.
+	reconfigureImmediate
+)
+
+func (t reconfigureTiming) String() string {
+	switch t {
+	case reconfigureDeferred:
+		return "Deferred"
+	case reconfigureImmediate:
+		return "Immediate"
+	default:
+		return "NotNeeded"
+	}
+}
+
 // publish writes the topology and its reconfigure keys to the ConfigMap, which sconfigcontroller
 // picks up on its own.
 //
-// The file and the keys go in one update of the ConfigMap that change was computed from. A key is
-// therefore never stored without the content it was chosen for, and a failed or conflicting write
-// leaves everything as it was: the retry sees the same change and chooses the same keys.
-func (c *topologyConfig) publish(ctx context.Context, topo *topology.MultiTopology, change topology.Change) error {
+// The file and the keys go in one update of the ConfigMap they were chosen for. A key is therefore
+// never stored without the content it was chosen for, and a failed or conflicting write leaves
+// everything as it was: the retry sees the same change and chooses the same keys.
+func (c *topologyConfig) publish(ctx context.Context, logger logr.Logger, topo *topology.MultiTopology, timing reconfigureTiming) error {
+	logger = logger.WithValues("ConfigMap", c.key.Name, "Reconfigure", timing)
+
 	content, err := yaml.Marshal(topo)
 	if err != nil {
 		return fmt.Errorf("marshal %s: %w", consts.ConfigMapKeyTopologyYAML, err)
@@ -102,43 +129,52 @@ func (c *topologyConfig) publish(ctx context.Context, topo *topology.MultiTopolo
 		return fmt.Errorf("set owner of ConfigMap %q: %w", c.key.Name, err)
 	}
 	configMap.Data = map[string]string{consts.ConfigMapKeyTopologyYAML: rendered}
-	nextReconfigureKeys(jailedpayload.ReconfigureKeysOf(configMap), change, jailedpayload.ContentKey(configMap)).ApplyTo(configMap)
+	previousKeys := jailedpayload.ReconfigureKeysOf(configMap)
+	keys := nextReconfigureKeys(previousKeys, timing, jailedpayload.ContentKey(configMap))
+	keys.ApplyTo(configMap)
+	logger = logger.WithValues("ImmediateKey", keys.Immediate, "DeferredKey", keys.Deferred)
 
 	if c.published == nil {
 		if err := c.client.Create(ctx, configMap); err != nil {
 			return fmt.Errorf("create ConfigMap %q: %w", c.key.Name, err)
 		}
 		c.published = configMap
+		logger.Info("Published the first topology config")
 		return nil
 	}
 	if equality.Semantic.DeepEqual(c.published, configMap) {
+		logger.V(1).Info("Topology config is up to date")
 		return nil
 	}
 	if err := c.client.Update(ctx, configMap); err != nil {
 		return fmt.Errorf("update ConfigMap %q: %w", c.key.Name, err)
 	}
 	c.published = configMap
+	if keys == previousKeys {
+		logger.V(1).Info("Published the topology config, no reconfigure needed")
+		return nil
+	}
+	logger.Info("Published the topology config with renewed reconfigure keys",
+		"PreviousImmediateKey", previousKeys.Immediate, "PreviousDeferredKey", previousKeys.Deferred)
 	return nil
 }
 
 // nextReconfigureKeys chooses the reconfigure keys of the file being published.
 //
-// A key is renewed when the change needs slurmctld to re-read the file: the immediate key for a
-// restructure, which nodes cannot register without, and the deferred key for a reorder, which only
-// node ranks wait for. Any other change keeps both keys, so a reconfigure that is still owed stays
-// owed and one that ran is not asked for again. A ConfigMap published before the keys existed gets
-// both.
+// The key of the timing is renewed, and a file that needs no reconfigure keeps both keys, so a
+// reconfigure that is still owed stays owed and one that ran is not asked for again. A ConfigMap
+// published before the keys existed gets both.
 //
 // A renewed key never repeats an earlier value. A key taken from the content alone would: a block
 // that disappears and comes back with the same nodes would bring back the immediate key Slurm
 // already has, and the block would not be loaded.
-func nextReconfigureKeys(current jailedpayload.ReconfigureKeys, change topology.Change, contentKey string) jailedpayload.ReconfigureKeys {
+func nextReconfigureKeys(current jailedpayload.ReconfigureKeys, timing reconfigureTiming, contentKey string) jailedpayload.ReconfigureKeys {
 	renewed := current.Next(contentKey)
 	keys := current
-	if keys.Immediate == "" || change == topology.ChangeRestructured {
+	if keys.Immediate == "" || timing == reconfigureImmediate {
 		keys.Immediate = renewed
 	}
-	if keys.Deferred == "" || change == topology.ChangeReordered {
+	if keys.Deferred == "" || timing == reconfigureDeferred {
 		keys.Deferred = renewed
 	}
 	return keys
@@ -154,11 +190,11 @@ var obsoleteAnnotations = []string{
 
 // ensureJailedConfig creates the JailedConfig that places the file into the jail, or restores its
 // spec. The JailedConfig carries nothing about reconfigures: those follow the keys on the ConfigMap.
-func (c *topologyConfig) ensureJailedConfig(ctx context.Context) error {
+func (c *topologyConfig) ensureJailedConfig(ctx context.Context, logger logr.Logger) error {
 	jailedConfig := &v1alpha1.JailedConfig{
 		ObjectMeta: metav1.ObjectMeta{Name: c.key.Name, Namespace: c.key.Namespace},
 	}
-	_, err := controllerutil.CreateOrUpdate(ctx, c.client, jailedConfig, func() error {
+	result, err := controllerutil.CreateOrUpdate(ctx, c.client, jailedConfig, func() error {
 		if jailedConfig.Labels == nil {
 			jailedConfig.Labels = make(map[string]string, 2)
 		}
@@ -178,6 +214,9 @@ func (c *topologyConfig) ensureJailedConfig(ctx context.Context) error {
 	})
 	if err != nil {
 		return fmt.Errorf("ensure JailedConfig %q: %w", c.key.Name, err)
+	}
+	if result != controllerutil.OperationResultNone {
+		logger.Info("Reconciled the topology JailedConfig", "JailedConfig", c.key.Name, "Operation", result)
 	}
 	return nil
 }

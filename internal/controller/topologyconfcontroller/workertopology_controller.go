@@ -246,26 +246,39 @@ func (r *WorkerTopologyReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	// What slurmctld needs to pick up the difference decides which reconfigure key the new file gets.
 	// Whether and when the reconfigure runs is sconfigcontroller's to decide from those keys.
 	change := desiredSlurmTopology.ChangeFrom(&currentSlurmTopology)
+	timing := reconfigureTimingOf(change)
 	logger = logger.WithValues("ConfigChange", change)
 
-	if err := config.ensureJailedConfig(ctx); err != nil {
+	if err := config.ensureJailedConfig(ctx, logger); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := config.publish(ctx, desiredSlurmTopology, change); err != nil {
+	if err := config.publish(ctx, logger, desiredSlurmTopology, timing); err != nil {
 		return ctrl.Result{}, fmt.Errorf("publish topology config: %w", err)
 	}
 
-	switch change {
-	case topology.ChangeRestructured:
-		logger.Info("Published a restructured topology, Slurm reconfigures at once")
+	switch timing {
+	case reconfigureImmediate:
 		r.truncEventRecorder.Eventf(slurmCluster, nil, corev1.EventTypeNormal, reasonReconfigureRequested, actionReconfigure,
 			"Asked for a Slurm reconfigure at once: the topology structure changed")
-	case topology.ChangeReordered:
-		logger.Info("Published a reordered topology, Slurm reconfigures after the quiet window")
+	case reconfigureDeferred:
 		r.truncEventRecorder.Eventf(slurmCluster, nil, corev1.EventTypeNormal, reasonReconfigureRequested, actionReconfigure,
 			"Asked for a Slurm reconfigure after the quiet window: leaf switches or blocks were reordered")
 	}
 	return ctrl.Result{RequeueAfter: defaultInterval}, nil
+}
+
+// reconfigureTimingOf is when slurmctld has to re-read the topology file after the change: at once
+// when nodes could not register without it, after the quiet window when only node ranks wait for it,
+// and never when dynamic node registration carries the change.
+func reconfigureTimingOf(change topology.Change) reconfigureTiming {
+	switch change {
+	case topology.ChangeRestructured:
+		return reconfigureImmediate
+	case topology.ChangeReordered:
+		return reconfigureDeferred
+	default:
+		return reconfigureNotNeeded
+	}
 }
 
 func (r *WorkerTopologyReconciler) newTopoSpecs(

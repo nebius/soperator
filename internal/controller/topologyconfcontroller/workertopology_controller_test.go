@@ -166,6 +166,23 @@ func Test_listedNodeSetNames_Basic(t *testing.T) {
 	})
 }
 
+func Test_reconfigureTimingOf_Basic(t *testing.T) {
+	tests := []struct {
+		change topology.Change
+		want   reconfigureTiming
+	}{
+		{change: topology.ChangeIdentical, want: reconfigureNotNeeded},
+		{change: topology.ChangeRegistered, want: reconfigureNotNeeded},
+		{change: topology.ChangeReordered, want: reconfigureDeferred},
+		{change: topology.ChangeRestructured, want: reconfigureImmediate},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.change), func(t *testing.T) {
+			assert.Equal(t, tt.want, reconfigureTimingOf(tt.change))
+		})
+	}
+}
+
 func Test_podOrdinal_Basic(t *testing.T) {
 	tests := []struct {
 		pod  string
