@@ -1199,25 +1199,66 @@ func (s *Topology) waitForSlurmBaseBlockSize(ctx context.Context, topology strin
 		})
 }
 
-// noPendingReconfigureRequest waits for the request to be withdrawn rather than reading it once.
-// Withdrawal trails the reconfigure it asked for: the operator only drops the action after seeing
-// the JailedConfig's applied hash move past the value it recorded when raising it, which takes a
-// further reconciliation after slurmctld has already picked the new config up.
+// noPendingReconfigureRequest waits until Slurm owes no reconfigure for the published topology
+// config rather than reading the state once: the reconfigure trails the publish, and the operator
+// records it only after every slurmd has restarted.
 func (s *Topology) noPendingReconfigureRequest(ctx context.Context) error {
 	return s.runtime.WaitFor(ctx,
-		fmt.Sprintf("JailedConfig %s to withdraw its reconfigure request", s.configName),
+		fmt.Sprintf("Slurm to be reconfigured for topology config %s", s.configName),
 		topologyConvergeTimeout, framework.DefaultPollInterval,
 		func(waitCtx context.Context) (bool, error) {
 			config, err := s.readJailedConfig(waitCtx)
 			if err != nil {
 				return false, err
 			}
-			if len(config.Spec.UpdateActions) > 0 {
-				return false, fmt.Errorf("JailedConfig %s still asks for %s",
-					s.configName, strings.Join(config.Spec.UpdateActions, ", "))
+			var configMap kubeobjects.ConfigMap
+			if err := s.kubectl.GetJSON(waitCtx, &configMap,
+				"get", "configmap", s.configName, "-n", framework.SoperatorNamespace, "-o", "json"); err != nil {
+				return false, fmt.Errorf("get ConfigMap %s: %w", s.configName, err)
+			}
+			if err := pendingReconfigure(config, configMap); err != nil {
+				return false, err
 			}
 			return true, nil
 		})
+}
+
+// Reconfigure keys the operator writes on a ConfigMap since Soperator 5.1.0.
+const (
+	reconfigureImmediateKeyAnnotation = "slurm.nebius.ai/reconfigure-immediate-key"
+	reconfigureDeferredKeyAnnotation  = "slurm.nebius.ai/reconfigure-deferred-key"
+)
+
+// pendingReconfigure tells why Slurm still owes a reconfigure for a topology config, nil when it
+// owes none.
+//
+// Since Soperator 5.1.0 the ConfigMap carries reconfigure keys, and a reconfigure is owed while they
+// differ from the keys the JailedConfig status recorded at the last one. Before that the operator
+// put a Reconfigure action on the JailedConfig and removed it once the reconfigure was confirmed.
+func pendingReconfigure(config kubeobjects.JailedConfig, configMap kubeobjects.ConfigMap) error {
+	immediateKey := configMap.Metadata.Annotations[reconfigureImmediateKeyAnnotation]
+	deferredKey := configMap.Metadata.Annotations[reconfigureDeferredKeyAnnotation]
+	if immediateKey == "" && deferredKey == "" {
+		if len(config.Spec.UpdateActions) > 0 {
+			return fmt.Errorf("JailedConfig %s still asks for %s",
+				config.Metadata.Name, strings.Join(config.Spec.UpdateActions, ", "))
+		}
+		return nil
+	}
+
+	reconfigured := config.Status.Reconfigured
+	if reconfigured == nil {
+		return fmt.Errorf("JailedConfig %s records no reconfigure yet", config.Metadata.Name)
+	}
+	if reconfigured.ImmediateKey != immediateKey {
+		return fmt.Errorf("JailedConfig %s was last reconfigured with immediate key %q, the ConfigMap carries %q",
+			config.Metadata.Name, reconfigured.ImmediateKey, immediateKey)
+	}
+	if reconfigured.DeferredKey != deferredKey {
+		return fmt.Errorf("JailedConfig %s was last reconfigured with deferred key %q, the ConfigMap carries %q",
+			config.Metadata.Name, reconfigured.DeferredKey, deferredKey)
+	}
+	return nil
 }
 
 func (s *Topology) readJailedConfig(ctx context.Context) (kubeobjects.JailedConfig, error) {

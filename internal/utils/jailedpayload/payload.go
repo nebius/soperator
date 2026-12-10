@@ -1,8 +1,4 @@
 // Package jailedpayload renders the files a JailedConfig writes into the jail and fingerprints them.
-//
-// The hash is a contract between controllers: sconfigcontroller stores it in status.appliedHash
-// after writing the files, and a controller that publishes a ConfigMap through a JailedConfig can
-// compute the same hash for its own content to tell whether that content has been applied.
 package jailedpayload
 
 import (
@@ -15,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"nebius.ai/slurm-operator/api/v1alpha1"
+	"nebius.ai/slurm-operator/internal/consts"
 )
 
 // File is one file of the payload: its contents and permission bits.
@@ -83,6 +80,72 @@ func Hash(payload map[string]File) string {
 	for _, path := range paths {
 		fmt.Fprintf(hash, "%s\x00%d\x00%d\x00", path, payload[path].Mode, len(payload[path].Data))
 		hash.Write(payload[path].Data)
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// ReconfigureKeys are the reconfigure keys a ConfigMap carries in its annotations. A key is opaque:
+// only whether it differs from the one recorded at the last reconfigure matters.
+type ReconfigureKeys struct {
+	// Immediate asks for a reconfigure at once when it changes.
+	Immediate string
+	// Deferred asks for a reconfigure after the quiet window when it changes.
+	Deferred string
+}
+
+// ReconfigureKeysOf reads the reconfigure keys of a ConfigMap.
+func ReconfigureKeysOf(configMap *corev1.ConfigMap) ReconfigureKeys {
+	return ReconfigureKeys{
+		Immediate: configMap.Annotations[consts.AnnotationReconfigureImmediateKey],
+		Deferred:  configMap.Annotations[consts.AnnotationReconfigureDeferredKey],
+	}
+}
+
+// Next is a new reconfigure key for content with the given content key. It is derived from the
+// content and from both current keys, so a key never takes a value it had before, also when the
+// content returns to an earlier version. A retried write derives the same key.
+func (k ReconfigureKeys) Next(contentKey string) string {
+	hash := sha256.New()
+	fmt.Fprintf(hash, "%s\x00%s\x00%s", contentKey, k.Immediate, k.Deferred)
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// ApplyTo writes the non-empty keys to the ConfigMap annotations.
+func (k ReconfigureKeys) ApplyTo(configMap *corev1.ConfigMap) {
+	if k.Immediate == "" && k.Deferred == "" {
+		return
+	}
+	if configMap.Annotations == nil {
+		configMap.Annotations = make(map[string]string, 2)
+	}
+	if k.Immediate != "" {
+		configMap.Annotations[consts.AnnotationReconfigureImmediateKey] = k.Immediate
+	}
+	if k.Deferred != "" {
+		configMap.Annotations[consts.AnnotationReconfigureDeferredKey] = k.Deferred
+	}
+}
+
+// ContentKey is a reconfigure key that changes whenever the ConfigMap content does.
+func ContentKey(configMap *corev1.ConfigMap) string {
+	names := make([]string, 0, len(configMap.Data)+len(configMap.BinaryData))
+	for name := range configMap.Data {
+		names = append(names, name)
+	}
+	for name := range configMap.BinaryData {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	hash := sha256.New()
+	for _, name := range names {
+		data, isString := configMap.Data[name]
+		content := []byte(data)
+		if !isString {
+			content = configMap.BinaryData[name]
+		}
+		fmt.Fprintf(hash, "%s\x00%d\x00", name, len(content))
+		hash.Write(content)
 	}
 	return hex.EncodeToString(hash.Sum(nil))
 }
