@@ -17,6 +17,27 @@
   tags:
     - spank-nccl-inspector-preconf
 
+- name: Ensure common Slurm plugin directory exists
+  ansible.builtin.file:
+    path: /usr/lib/slurm
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags:
+    - spank-nccl-inspector-preconf
+
+- name: Link NCCL Inspector PreConf plugin into common Slurm plugin directory
+  ansible.builtin.file:
+    src: "/usr/lib/{{ ansible_facts['architecture'] }}-linux-gnu/slurm/spank_nccl_inspector_preconf.so"
+    dest: /usr/lib/slurm/spank_nccl_inspector_preconf.so
+    state: link
+    force: true
+    owner: root
+    group: root
+  tags:
+    - spank-nccl-inspector-preconf
+
 - name: Ensure default NCCL Inspector PreConf profile directory exists
   ansible.builtin.file:
     path: "{{ spank_nccl_inspector_preconf_dump_dir }}"
