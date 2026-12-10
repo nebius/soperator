@@ -1,8 +1,7 @@
 # syntax=docker.io/docker/dockerfile-upstream:1.20.0
 
-ARG ANSIBLE_ROLES_BASE_IMAGE
-
-FROM ${ANSIBLE_ROLES_BASE_IMAGE} AS sansible
+# https://github.com/nebius/ml-containers/tree/refs/heads/fix_nccl_test_checksum
+FROM cr.nebius.cloud/ml-containers/ansible_roles:noble-20261201091619 AS sansible
 
 # Install common packages
 RUN apt update && \

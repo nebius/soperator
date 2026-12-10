@@ -89,4 +89,4 @@ data:
 
 ## Version Sync
 
-The bootstrap chart follows the [Soperator release version](../../docs/release-flow.md#release-versions).
+The chart version is automatically synchronized via `make sync-version` from the main VERSION file.

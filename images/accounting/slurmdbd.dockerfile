@@ -1,8 +1,9 @@
 # syntax=docker.io/docker/dockerfile-upstream:1.20.0
 
-ARG SLURM_BASE_IMAGE
+ARG SLURM_VERSION
 
-FROM ${SLURM_BASE_IMAGE} AS controller_slurmdbd
+# https://github.com/nebius/ml-containers/pull/129
+FROM cr.nebius.cloud/ml-containers/slurm:${SLURM_VERSION}-20261120080011 AS controller_slurmdbd
 
 COPY ansible/sssd.yml /opt/ansible/sssd.yml
 COPY ansible/roles/sssd /opt/ansible/roles/sssd

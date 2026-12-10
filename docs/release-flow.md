@@ -17,13 +17,6 @@ Both repositories follow the same structure:
 - Development branch: `main`
 - Release branches: `soperator-release-MAJOR.MINOR`
 
-## Release versions
-
-For builds that use `release.yaml`, the source branch defines the stable
-Soperator version in `versions.soperator` and the stable NFS server version
-in `versions.nfsServer`. Unstable builds append a Git SHA suffix at build time.
-Use the stable Soperator version for the Git tag and `release-notes/<version>.md`.
-
 ## Automatic Merge-Backs
 
 Changes made to release branches are automatically merged forward through the chain of

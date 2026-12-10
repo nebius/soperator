@@ -1,6 +1,6 @@
 ---
 name: release-notes
-description: Decide whether a Soperator change needs release notes and write them in the release notes file of the next version. Use it as the last step of every change in this repository, also when nobody asked for release notes - new features and options, changed defaults or behavior, removed options, fixes of bugs that users could see, component version changes, and changes of the Terraform recipe. Also use it when you cherry-pick or revert such a change, resolve a merge conflict in a release notes file, change the Soperator release version, or review the release notes before a release.
+description: Decide whether a Soperator change needs release notes and write them in the release notes file of the next version. Use it as the last step of every change in this repository, also when nobody asked for release notes - new features and options, changed defaults or behavior, removed options, fixes of bugs that users could see, component version changes, and changes of the Terraform recipe. Also use it when you cherry-pick or revert such a change, resolve a merge conflict in a release notes file, change the VERSION file, or review the release notes before a release.
 ---
 
 # Release notes
@@ -38,22 +38,18 @@ If the change needs no release notes, do not touch the file. Tell the developer 
 
 ## 2. Find the file
 
-The file is `release-notes/<VERSION>.md`, where `<VERSION>` is the next Soperator version on the pull request’s base branch. Read `versions.soperator` from that branch’s `release.yaml`. For branches without the manifest, read the root `VERSION` file.
+The file is `release-notes/<VERSION>.md`, where `VERSION` is the content of the `VERSION` file in the base branch of the pull request. `VERSION` always holds the next version, not the last released one.
 
-If your change bumps the Soperator version, this section does not apply. Read "Soperator version bump" in section 10.
+If your change itself changes `VERSION`, this section does not apply. Read "Change of `VERSION`" in section 10.
 
 In the commands below, `origin` is the remote of `nebius/soperator`. In a clone of a fork it can have another name, for example `upstream`.
 
-1. Find the base branch. If a pull request exists, it is its base. If the developer named it, use that. Otherwise take `MAJOR.MINOR` from the local Soperator version using the same manifest or marker lookup: the base is `soperator-release-MAJOR.MINOR` if this branch exists on `origin`, and `main` if it does not. Say which base branch you assumed.
-2. Set `base` to that branch name. Use the repository’s pinned `bin/yq` (`make yq`) to read the version from the fetched commit. A branch that was created before a version bump still has the old number.
+1. Find the base branch. If a pull request exists, it is its base. If the developer named it, use that. Otherwise take `MAJOR.MINOR` from the local `VERSION` file: the base is `soperator-release-MAJOR.MINOR` if this branch exists on `origin`, and `main` if it does not. Say which base branch you assumed.
+2. Read `VERSION` from the fresh base branch, not from the working tree. A branch that was created before a version bump still has the old number.
 
    ```bash
-   git fetch origin "$base"
-   if git cat-file -e FETCH_HEAD:release.yaml 2>/dev/null; then
-     git show FETCH_HEAD:release.yaml | bin/yq -er '.versions.soperator' -
-   else
-     git show FETCH_HEAD:VERSION
-   fi
+   git fetch origin <base>
+   git show origin/<base>:VERSION
    ```
 
 3. Check that this version is not released yet. A released version has a tag with the same name.
@@ -74,7 +70,7 @@ If a command fails because there is no network or the sandbox forbids it, use th
 Stop and tell the developer, without writing anything, in these cases:
 
 - The tag exists. The version is released, and the version bump pull request must be merged first. Text added to a released file is never published.
-- The file does not exist in the base branch. It comes with the pull request that bumps the Soperator version, so the version bump is not finished. Do not add the file in a pull request of another change, also when `make sync-version` created it in your working tree. Do not write into the file of another version. Several pull requests that create the same file conflict with each other.
+- The file does not exist in the base branch. It comes with the pull request that changes `VERSION`, so the version bump is not finished. Do not add the file in a pull request of another change, also when `make sync-version` created it in your working tree. Do not write into the file of another version. Several pull requests that create the same file conflict with each other.
 
 If the file exists in the base branch but not in your branch, your branch is behind. Update it from the base branch, and then write the text.
 
@@ -184,7 +180,7 @@ The Terraform recipe is the `soperator` folder of the `nebius/nebius-solutions-l
 
 - When the work has pull requests in both repositories, the Soperator pull request adds the text for both.
 - When the change is only in the recipe, tell the developer that it still needs a line in the Soperator release notes.
-- Use the Soperator repository’s base-branch version from section 2. The recipe has its own version.
+- The file name always comes from the `VERSION` file of the Soperator repository. The `VERSION` file of the recipe can be different.
 - Name the Terraform variables that changed. Use 🔧 for how the recipe sets up new clusters when it differs from the chart defaults.
 
 ## 10. Special cases
@@ -197,7 +193,7 @@ Merge conflict in a release notes file. Resolve it in the same way as in code: k
 
 Released files. The file of a released version changes only to fix a mistake, or when the Terraform recipe is released again without a new Soperator version. Such a change does not update the GitHub release, so tell the developer to edit the GitHub release by hand. The pull request gets the `no-release-notes` label, because it does not change the file of the next version.
 
-Soperator version bump. Include the generated `release-notes/<version>.md` in the version-bump PR. When renaming an unreleased version, use `git mv` to rename its notes and update the title before regenerating.
+Change of `VERSION`. After you change `VERSION`, run `make sync-version-from-scratch`. It creates the file of the new version with only the title, like `# Soperator 5.0.2 release notes`, if the file does not exist yet. Add this file to the same pull request: CI fails without it. If a future version is renamed, the same pull request renames its file with `git mv` and changes the title. Do this before you run `make`, or it creates a second file with the new name. Only files of versions that are not released can be renamed.
 
 ## 11. Labels
 

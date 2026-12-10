@@ -281,8 +281,16 @@ helm install soperator-bootstrap \
 
 ## Version Management
 
-Version sync applies the Soperator release version to the Soperator charts and
-the NFS server version to the NFS chart. See [Release versions](../docs/release-flow.md#release-versions).
+All chart versions are synchronized automatically via `make sync-version` which reads from the `VERSION` file in the repository root.
+
+To update versions:
+```bash
+# Update VERSION file
+echo "1.24.0" > VERSION
+
+# Sync all chart versions
+make sync-version
+```
 
 ## Development
 
