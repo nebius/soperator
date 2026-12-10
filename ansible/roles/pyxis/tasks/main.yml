@@ -1,0 +1,39 @@
+---
+
+- name: Assert Slurm package version is set
+  ansible.builtin.assert:
+    that:
+      - slurm_apt_version is defined
+      - slurm_apt_version | length > 0
+    fail_msg: Set slurm_apt_version to match the installed Slurm package version.
+  tags:
+    - pyxis
+
+- name: Ensure Pyxis SPANK plugin is installed
+  ansible.builtin.apt:
+    name:
+      - "nvslurm-plugin-pyxis={{ slurm_apt_version }}-{{ pyxis_version }}-1"
+    update_cache: true
+  tags:
+    - pyxis
+
+- name: Ensure common Slurm plugin directory exists
+  ansible.builtin.file:
+    path: /usr/lib/slurm
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags:
+    - pyxis
+
+- name: Link Pyxis plugin into common Slurm plugin directory
+  ansible.builtin.file:
+    src: "/usr/lib/{{ ansible_facts['architecture'] }}-linux-gnu/slurm/spank_pyxis.so"
+    dest: /usr/lib/slurm/spank_pyxis.so
+    state: link
+    force: true
+    owner: root
+    group: root
+  tags:
+    - pyxis

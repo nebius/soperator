@@ -31,9 +31,14 @@ RUN chown 0:0 /etc/enroot/enroot.conf && \
 
 ARG SLURM_DEB_VERSION
 ARG PYXIS_VERSION
-# Install slurm pyxis plugin \
-RUN apt-get update && \
-    apt -y install nvslurm-plugin-pyxis=${SLURM_DEB_VERSION}-${PYXIS_VERSION}-1 && \
+# Install slurm pyxis plugin
+COPY ansible/pyxis.yml /opt/ansible/pyxis.yml
+COPY ansible/roles/pyxis /opt/ansible/roles/pyxis
+RUN cd /opt/ansible && \
+    ansible-playbook -i inventory/ -c local \
+      -e "slurm_apt_version=${SLURM_DEB_VERSION}" \
+      -e "pyxis_version=${PYXIS_VERSION}" \
+      pyxis.yml && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
@@ -63,15 +68,6 @@ RUN ARCH="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')" && \
 
 # Update linker cache
 RUN ldconfig
-
-# Create symlinks for SPANK plugins so Slurm can find them at /usr/lib/slurm/
-# Plugins are installed at /usr/lib/${ARCH}-linux-gnu/slurm/ but Slurm looks at /usr/lib/slurm/
-RUN ARCH="$(uname -m)" && \
-    mkdir -p /usr/lib/slurm && \
-    ln -s "/usr/lib/${ARCH}-linux-gnu/slurm/chroot.so" /usr/lib/slurm/chroot.so && \
-    ln -s "/usr/lib/${ARCH}-linux-gnu/slurm/spank_pyxis.so" /usr/lib/slurm/spank_pyxis.so && \
-    ln -s "/usr/lib/${ARCH}-linux-gnu/slurm/spanknccldebug.so" /usr/lib/slurm/spanknccldebug.so && \
-    ln -s "/usr/lib/${ARCH}-linux-gnu/slurm/spank_nccl_inspector_preconf.so" /usr/lib/slurm/spank_nccl_inspector_preconf.so
 
 # Disable NCCL Debug SPANK plugin by default for Slurm jobs
 ENV SNCCLD_ENABLED="false"
