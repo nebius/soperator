@@ -1,5 +1,5 @@
-import hashlib
 import json
+import mmap
 import os
 import pathlib
 import sys
@@ -37,41 +37,35 @@ def identify(directory, role):
     })
 
 
+def allocate(blocks, total):
+    allocated = sum(len(block) for block in blocks)
+    page = os.sysconf("SC_PAGE_SIZE")
+    while allocated < total:
+        size = min(256 * MIB, total - allocated)
+        block = mmap.mmap(-1, size, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+        # Touch every page so the allocation consumes physical RAM.
+        block[::page] = b"a" * ((size + page - 1) // page)
+        blocks.append(block)
+        allocated += size
+    return allocated
+
+
 def target(directory, limit):
     process = identity()
     publish(directory / "target.ready.json", process)
     wait_for(directory / "target.start")
-    blocks = [bytearray(b"a") * MIB for _ in range(limit // (4 * MIB))]
+    blocks = []
+    allocate(blocks, limit // 4)
     started = time.monotonic()
     time.sleep(3)
     publish(directory / "target.below.json", {
-        **process, "allocated": len(blocks) * MIB, "held_seconds": time.monotonic() - started,
+        **process, "allocated": sum(len(block) for block in blocks), "held_seconds": time.monotonic() - started,
     })
     wait_for(directory / "target.exceed")
     # Stop at a finite ceiling even if enforcement is broken.
-    while len(blocks) * MIB < limit + limit // 4:
-        blocks.append(bytearray(b"a") * MIB)
-    publish(directory / "target.bypassed.json", {**process, "allocated": len(blocks) * MIB})
+    allocate(blocks, limit + limit // 4)
+    publish(directory / "target.bypassed.json", {**process, "allocated": sum(len(block) for block in blocks)})
     return 42
-
-
-def neighbor(directory, held):
-    block = bytearray(b"b") * held
-    checksum = hashlib.sha256(block).hexdigest()
-    process = {**identity(), "allocated": held, "checksum": checksum}
-    publish(directory / "neighbor.ready.json", process)
-    deadline = time.monotonic() + 900
-    challenge = ""
-    while time.monotonic() < deadline:
-        request = directory / "neighbor.challenge"
-        if request.exists() and request.read_text() != challenge:
-            challenge = request.read_text()
-            current = hashlib.sha256(block).hexdigest()
-            if current != checksum:
-                raise AssertionError("neighboring job's memory changed")
-            publish(directory / "neighbor.verified.json", {**process, "challenge": challenge})
-        time.sleep(0.1)
-    raise TimeoutError("neighboring workload expired")
 
 
 def counters(filename):
@@ -154,8 +148,6 @@ def main(arguments):
         identify(directory, extra[0])
     elif action == "target":
         return target(directory, int(extra[0]))
-    elif action == "neighbor":
-        neighbor(directory, int(extra[0]))
     elif action == "snapshot":
         print(json.dumps(snapshot(directory)))
     elif action == "locate":

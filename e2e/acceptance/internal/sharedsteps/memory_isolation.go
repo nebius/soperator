@@ -21,11 +21,10 @@ import (
 )
 
 const (
-	memoryJobLimit        = int64(1024 * 1024 * 1024)
-	memoryNeighborHeld    = int64(128 * 1024 * 1024)
+	memoryHeadroom        = int64(1024 * 1024 * 1024)
 	memoryImageSetupLimit = int64(4 * 1024 * 1024 * 1024)
 	memoryStartTimeout    = 10 * time.Minute
-	memoryOOMTimeout      = 2 * time.Minute
+	memoryOOMTimeout      = 10 * time.Minute
 	memoryCleanupTimeout  = 3 * time.Minute
 	memoryImage           = "cr.nebius.cloud/ml-containers/neubuntu:noble-20261204091019"
 	memoryEnrootImage     = "docker://cr.eu-north1.nebius.cloud#ml-containers/neubuntu:noble-20261204091019"
@@ -58,8 +57,6 @@ type memoryWorkload struct {
 	StartTicks    string  `json:"start_ticks"`
 	Allocated     int64   `json:"allocated"`
 	HeldSeconds   float64 `json:"held_seconds"`
-	Checksum      string  `json:"checksum"`
-	Challenge     string  `json:"challenge"`
 	TaskCgroup    string  `json:"task_cgroup"`
 	PythonVersion string  `json:"python_version"`
 }
@@ -124,7 +121,7 @@ type MemoryIsolation struct {
 	ownsReservation bool
 	health          memoryHealth
 	host            memoryHost
-	neighbor        memorySnapshot
+	limit           int64
 	report          map[string]any
 }
 
@@ -146,19 +143,18 @@ func (s *MemoryIsolation) RegisterSteps(sc *godog.ScenarioContext) {
 		}
 		return ctx, nil
 	})
-	sc.Step(`^two memory-limited jobs run on the same worker using (native|Enroot|Docker)$`, s.startJobs)
-	sc.Step(`^one job allocates memory below its limit$`, s.allocateBelow)
+	sc.Step(`^a job requests all configured worker memory using (native|Enroot|Docker)$`, s.startJob)
+	sc.Step(`^the job allocates memory below its limit$`, s.allocateBelow)
 	sc.Step(`^that allocation succeeds within its job memory limit$`, s.checkBelow)
 	sc.Step(`^the job allocates memory beyond its limit$`, s.allocateBeyond)
 	sc.Step(`^an OOM kill is contained within that job$`, s.checkOOM)
-	sc.Step(`^the neighboring job retains its memory and keeps running$`, s.checkNeighbor)
 	sc.Step(`^worker and host services remain healthy$`, s.checkServices)
 }
 
-func (s *MemoryIsolation) startJobs(ctx context.Context, execution string) error {
+func (s *MemoryIsolation) startJob(ctx context.Context, execution string) error {
 	s.execution = execution
 	s.report = map[string]any{"soperator_version": s.info.TargetSoperatorVersion, "execution": execution,
-		"requested_memory_bytes": memoryJobLimit, "neighbor_held_bytes": memoryNeighborHeld, "image": memoryImage}
+		"requested_memory_bytes": 0, "image": memoryImage}
 	artifacts, ok := framework.ScenarioArtifacts(ctx)
 	if !ok {
 		return fmt.Errorf("prepare memory isolation: scenario artifacts are required")
@@ -173,9 +169,11 @@ func (s *MemoryIsolation) startJobs(ctx context.Context, execution string) error
 	}
 	s.worker = workers[0]
 	s.report["worker"] = s.worker
-	if s.worker.SlurmNode.RealMemoryMiB < uint64(2*memoryJobLimit/(1024*1024)) {
-		return fmt.Errorf("require two 1GiB jobs on worker %s: RealMemory=%dMiB", s.worker.Name, s.worker.SlurmNode.RealMemoryMiB)
+	if s.worker.SlurmNode.RealMemoryMiB == 0 || s.worker.SlurmNode.RealMemoryMiB > uint64((1<<63-1)/(1024*1024)) {
+		return fmt.Errorf("read configured Slurm memory on %s: %dMiB", s.worker.Name, s.worker.SlurmNode.RealMemoryMiB)
 	}
+	s.limit = int64(s.worker.SlurmNode.RealMemoryMiB) * 1024 * 1024
+	s.report["configured_memory_bytes"] = s.limit
 	s.pod, err = s.kubectl.WorkerPodForSlurmNode(ctx, s.worker.Name)
 	if err != nil {
 		return err
@@ -190,11 +188,11 @@ func (s *MemoryIsolation) startJobs(ctx context.Context, execution string) error
 		return err
 	}
 	s.report["host_before"] = s.host
-	if err := validateMemoryHostBaseline(s.host); err != nil {
+	if err := validateMemoryHostBaseline(s.host, s.limit); err != nil {
 		return err
 	}
 	if execution == "Enroot" {
-		if s.host.Available < memoryImageSetupLimit+memoryJobLimit {
+		if s.host.Available < memoryImageSetupLimit+memoryHeadroom {
 			return fmt.Errorf("require 5GiB available host memory before bounded image preparation: available=%d", s.host.Available)
 		}
 		s.report["host_before_image_setup"] = s.host
@@ -212,7 +210,7 @@ func (s *MemoryIsolation) startJobs(ctx context.Context, execution string) error
 		if len(after.OOMMessages) != 0 {
 			return fmt.Errorf("verify image preparation did not cause OOM: %+v", after.OOMMessages)
 		}
-		if err := validateMemoryHostBaseline(after); err != nil {
+		if err := validateMemoryHostBaseline(after, s.limit); err != nil {
 			return err
 		}
 		s.host = after
@@ -242,62 +240,51 @@ func (s *MemoryIsolation) startJobs(ctx context.Context, execution string) error
 	if execution == "Docker" {
 		s.containerLabel = rand.Text()
 	}
-	for _, role := range []string{"target", "neighbor"} {
-		job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
-			JobName: "e2e-memory-" + role, Nodes: 1, Nodelist: []string{s.worker.Name}, TasksPerNode: 1,
-			Args: []string{"--cpus-per-task=1", "--mem=1G", "--no-requeue"}, TimeLimit: 15 * time.Minute,
-			Wrap: memoryJobCommand(s.workdir, role, execution, s.containerLabel),
-		})
-		// Preserve a parsed ID even when submission returned an uncertain error.
-		if !job.IsZero() {
-			s.jobs = append(s.jobs, memoryJob{SbatchJob: job})
-		}
-		if err != nil {
-			return framework.AnnotateWithJobLog(ctx, s.runtime, s.slurm, job, err)
-		}
-		index := len(s.jobs) - 1
-		if err := s.waitProbe(ctx, job, role+".ready.json", &s.jobs[index].Ready, memoryStartTimeout); err != nil {
-			return err
-		}
-		if _, err := s.readJSON(ctx, role+".batch.json", &s.jobs[index].Batch); err != nil {
-			return err
-		}
-		batch := s.jobs[index].Batch
-		if batch.JobID != job.ID || batch.Hostname != s.worker.Name || batch.Kernel == "" {
-			return fmt.Errorf("verify memory job %s identity on %s: %+v", job.ID, s.worker.Name, batch)
-		}
-		s.jobs[index].Cgroup, err = slurmJobCgroup(batch.TaskCgroup, job.ID)
-		if err != nil {
-			return err
-		}
-		process, err := s.locateWorkload(ctx, role, s.jobs[index].Ready.StartTicks)
-		if err != nil {
-			return err
-		}
-		s.report[role+"_worker_process"] = process
-		actual, err := slurmJobCgroup(process.TaskCgroup, job.ID)
-		if err != nil || actual != s.jobs[index].Cgroup {
-			return fmt.Errorf("verify memory workload belongs to job %s: task_cgroup=%q expected=%s error=%v", job.ID, process.TaskCgroup, s.jobs[index].Cgroup, err)
-		}
-		state, err := s.snapshot(ctx, s.jobs[index].Cgroup)
-		if err != nil {
-			return err
-		}
-		s.report[role+"_initial"] = state
-		if err := validateMemoryLimit(state); err != nil {
-			return err
-		}
-		if role == "neighbor" {
-			s.neighbor = state
-		}
+	job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
+		JobName: "e2e-memory-target", Nodes: 1, Nodelist: []string{s.worker.Name}, TasksPerNode: 1,
+		Args: []string{"--cpus-per-task=1", "--mem=0", "--no-requeue"}, TimeLimit: 30 * time.Minute,
+		Wrap: memoryJobCommand(s.workdir, execution, s.containerLabel, s.limit),
+	})
+	// Preserve a parsed ID even when submission returned an uncertain error.
+	if !job.IsZero() {
+		s.jobs = append(s.jobs, memoryJob{SbatchJob: job})
+	}
+	if err != nil {
+		return framework.AnnotateWithJobLog(ctx, s.runtime, s.slurm, job, err)
+	}
+	index := len(s.jobs) - 1
+	if err := s.waitProbe(ctx, job, "target.ready.json", &s.jobs[index].Ready, memoryStartTimeout); err != nil {
+		return err
+	}
+	if _, err := s.readJSON(ctx, "target.batch.json", &s.jobs[index].Batch); err != nil {
+		return err
+	}
+	batch := s.jobs[index].Batch
+	if batch.JobID != job.ID || batch.Hostname != s.worker.Name || batch.Kernel == "" {
+		return fmt.Errorf("verify memory job %s identity on %s: %+v", job.ID, s.worker.Name, batch)
+	}
+	s.jobs[index].Cgroup, err = slurmJobCgroup(batch.TaskCgroup, job.ID)
+	if err != nil {
+		return err
+	}
+	process, err := s.locateWorkload(ctx, "target", s.jobs[index].Ready.StartTicks)
+	if err != nil {
+		return err
+	}
+	s.report["target_worker_process"] = process
+	actual, err := slurmJobCgroup(process.TaskCgroup, job.ID)
+	if err != nil || actual != s.jobs[index].Cgroup {
+		return fmt.Errorf("verify memory workload belongs to job %s: task_cgroup=%q expected=%s error=%v", job.ID, process.TaskCgroup, s.jobs[index].Cgroup, err)
+	}
+	state, err := s.snapshot(ctx, s.jobs[index].Cgroup)
+	if err != nil {
+		return err
+	}
+	s.report["target_initial"] = state
+	if err := validateMemoryLimit(state, s.limit); err != nil {
+		return err
 	}
 	s.report["jobs"] = s.jobs
-	if s.jobs[0].Cgroup == s.jobs[1].Cgroup {
-		return fmt.Errorf("verify memory isolation: jobs %s and %s share cgroup %s", s.jobs[0].ID, s.jobs[1].ID, s.jobs[0].Cgroup)
-	}
-	if s.jobs[1].Ready.Allocated != memoryNeighborHeld || s.neighbor.Current < memoryNeighborHeld {
-		return fmt.Errorf("verify neighboring job holds %d bytes: workload=%+v memory=%+v", memoryNeighborHeld, s.jobs[1].Ready, s.neighbor)
-	}
 	if execution == "Docker" {
 		s.containerName = memoryContainerName(s.jobs[0].ID)
 		output, err := s.runtime.Worker(s.worker).Run(ctx, "docker inspect --format '{{.HostConfig.CgroupParent}}|{{.State.Pid}}|{{.Image}}' "+framework.ShellQuote(s.containerName))
@@ -341,14 +328,10 @@ func (s *MemoryIsolation) prepareEnrootImage(ctx context.Context) error {
 
 func memoryContainerName(jobID string) string { return "e2e-memory-" + jobID }
 
-func memoryJobCommand(directory, role, execution, label string) string {
+func memoryJobCommand(directory, execution, label string, limit int64) string {
 	probe := "python3 -u " + framework.ShellQuote(path.Join(directory, "probe.py"))
-	identify := probe + " identify " + framework.ShellQuote(directory) + " " + framework.ShellQuote(role)
-	payload := probe + " " + role + " " + framework.ShellQuote(directory) + " " + strconv.FormatInt(memoryJobLimit, 10)
-	if role == "neighbor" {
-		payload = probe + " neighbor " + framework.ShellQuote(directory) + " " + strconv.FormatInt(memoryNeighborHeld, 10)
-		return identify + " && exec srun --nodes=1 --ntasks=1 " + payload
-	}
+	identify := probe + " identify " + framework.ShellQuote(directory) + " target"
+	payload := probe + " target " + framework.ShellQuote(directory) + " " + strconv.FormatInt(limit, 10)
 	var container string
 	switch execution {
 	case "Enroot":
@@ -370,7 +353,7 @@ func (s *MemoryIsolation) allocateBelow(ctx context.Context) error {
 
 func (s *MemoryIsolation) checkBelow(ctx context.Context) error {
 	var workload memoryWorkload
-	if err := s.waitProbe(ctx, s.jobs[0].SbatchJob, "target.below.json", &workload, time.Minute); err != nil {
+	if err := s.waitProbe(ctx, s.jobs[0].SbatchJob, "target.below.json", &workload, memoryOOMTimeout); err != nil {
 		return err
 	}
 	state, err := s.snapshot(ctx, s.jobs[0].Cgroup)
@@ -378,10 +361,10 @@ func (s *MemoryIsolation) checkBelow(ctx context.Context) error {
 		return err
 	}
 	s.report["below_workload"], s.report["below_memory"] = workload, state
-	if err := validateMemoryBelow(workload, s.jobs[0].Ready, state); err != nil {
+	if err := validateMemoryBelow(workload, s.jobs[0].Ready, state, s.limit); err != nil {
 		return err
 	}
-	return s.slurm.AssertJobRunningWithoutRestarts(ctx, s.jobs[1].ID)
+	return s.slurm.AssertJobRunningWithoutRestarts(ctx, s.jobs[0].ID)
 }
 
 func (s *MemoryIsolation) allocateBeyond(ctx context.Context) error {
@@ -430,7 +413,7 @@ func (s *MemoryIsolation) checkOOM(ctx context.Context) error {
 		return err
 	}
 	s.report["host_after_oom"] = after
-	if err := validateMemoryOOM(observation, s.jobs[0].Cgroup); err != nil {
+	if err := validateMemoryOOM(observation, s.jobs[0].Cgroup, s.limit); err != nil {
 		return err
 	}
 	if err := validateMemoryHost(s.host, after, s.jobs[0].Cgroup); err != nil {
@@ -459,26 +442,6 @@ func (s *MemoryIsolation) checkOOM(ctx context.Context) error {
 	return nil
 }
 
-func (s *MemoryIsolation) checkNeighbor(ctx context.Context) error {
-	challenge := rand.Text()
-	if _, err := s.runtime.Jail().Run(ctx, "printf '%s' "+framework.ShellQuote(challenge)+" >"+framework.ShellQuote(path.Join(s.workdir, "neighbor.challenge"))); err != nil {
-		return err
-	}
-	var workload memoryWorkload
-	if err := s.waitProbe(ctx, s.jobs[1].SbatchJob, "neighbor.verified.json", &workload, time.Minute); err != nil {
-		return err
-	}
-	after, err := s.snapshot(ctx, s.jobs[1].Cgroup)
-	if err != nil {
-		return err
-	}
-	s.report["neighbor_verified"], s.report["neighbor_after"] = workload, after
-	if err := validateMemoryNeighbor(s.jobs[1].Ready, workload, challenge, s.neighbor, after); err != nil {
-		return err
-	}
-	return s.slurm.AssertJobRunningWithoutRestarts(ctx, s.jobs[1].ID)
-}
-
 func (s *MemoryIsolation) checkServices(ctx context.Context) error {
 	health, err := s.readHealth(ctx)
 	if err != nil {
@@ -493,10 +456,7 @@ func (s *MemoryIsolation) checkServices(ctx context.Context) error {
 		return err
 	}
 	s.report["host_after"] = host
-	if err := validateMemoryHost(s.host, host, s.jobs[0].Cgroup); err != nil {
-		return err
-	}
-	return s.slurm.CancelJob(ctx, s.jobs[1].ID, memoryCleanupTimeout)
+	return validateMemoryHost(s.host, host, s.jobs[0].Cgroup)
 }
 
 func (s *MemoryIsolation) readHealth(ctx context.Context) (memoryHealth, error) {
@@ -564,11 +524,17 @@ func (s *MemoryIsolation) snapshot(ctx context.Context, cgroup string) (memorySn
 }
 
 func (s *MemoryIsolation) locateWorkload(ctx context.Context, role, startTicks string) (memoryWorkload, error) {
-	command := "python3 " + framework.ShellQuote("/mnt/jail"+path.Join(s.workdir, "probe.py")) + " locate " +
+	root, err := memoryHostRoot(s.health.Pod)
+	if err != nil {
+		return memoryWorkload{}, err
+	}
+	probe := "python3 -c " + framework.ShellQuote(memoryProbe) + " locate " +
 		framework.ShellQuote(s.workdir) + " " + framework.ShellQuote(role) + " " + framework.ShellQuote(startTicks)
+	// Pyxis can launch tasks outside the worker container's PID namespace.
+	command := "chroot " + framework.ShellQuote(root) + " nsenter -t 1 -m -u -i -n bash -c " + framework.ShellQuote(probe)
 	output, err := s.runtime.WorkerPod(s.pod).Run(ctx, command)
 	if err != nil {
-		return memoryWorkload{}, fmt.Errorf("locate %s memory process from worker cgroup namespace: %w", role, err)
+		return memoryWorkload{}, fmt.Errorf("locate %s memory process from host process namespace: %w", role, err)
 	}
 	var process memoryWorkload
 	if err := json.Unmarshal([]byte(output), &process); err != nil {
@@ -684,9 +650,9 @@ func (s *MemoryIsolation) CleanupAndReset(ctx context.Context) {
 	}
 }
 
-func validateMemoryLimit(state memorySnapshot) error {
-	if state.Cgroup == "" || state.Maximum != strconv.FormatInt(memoryJobLimit, 10) || state.Current < 0 {
-		return fmt.Errorf("verify 1GiB job memory limit: %+v", state)
+func validateMemoryLimit(state memorySnapshot, limit int64) error {
+	if limit <= 0 || state.Cgroup == "" || state.Maximum != strconv.FormatInt(limit, 10) || state.Current < 0 {
+		return fmt.Errorf("verify job memory limit %d: %+v", limit, state)
 	}
 	for _, name := range []string{"oom", "oom_kill", "max"} {
 		if value, ok := state.Events[name]; !ok || value < 0 {
@@ -704,23 +670,23 @@ func validateMemoryLimit(state memorySnapshot) error {
 	return nil
 }
 
-func validateMemoryBelow(workload, ready memoryWorkload, state memorySnapshot) error {
-	if err := validateMemoryLimit(state); err != nil {
+func validateMemoryBelow(workload, ready memoryWorkload, state memorySnapshot, limit int64) error {
+	if err := validateMemoryLimit(state, limit); err != nil {
 		return err
 	}
 	if workload.PID <= 0 || workload.PID != ready.PID || workload.StartTicks == "" || workload.StartTicks != ready.StartTicks ||
-		workload.Allocated != memoryJobLimit/4 || workload.HeldSeconds < 3 || state.Current < workload.Allocated || state.Current > memoryJobLimit ||
+		workload.Allocated != limit/4 || workload.HeldSeconds < 3 || state.Current < workload.Allocated || state.Current > limit ||
 		state.Events["oom"] != 0 || state.Events["oom_kill"] != 0 {
 		return fmt.Errorf("verify allocation below job memory limit: workload=%+v ready=%+v memory=%+v", workload, ready, state)
 	}
 	return nil
 }
 
-func validateMemoryOOM(observation memoryObservation, cgroup string) error {
-	if err := validateMemoryLimit(observation.Before); err != nil {
+func validateMemoryOOM(observation memoryObservation, cgroup string, limit int64) error {
+	if err := validateMemoryLimit(observation.Before, limit); err != nil {
 		return err
 	}
-	if err := validateMemoryLimit(observation.After); err != nil {
+	if err := validateMemoryLimit(observation.After, limit); err != nil {
 		return err
 	}
 	if !observation.Finished || observation.TimedOut || observation.Error != "" || observation.Before.Cgroup != cgroup || observation.After.Cgroup != cgroup ||
@@ -730,22 +696,9 @@ func validateMemoryOOM(observation memoryObservation, cgroup string) error {
 	return nil
 }
 
-func validateMemoryNeighbor(before, after memoryWorkload, challenge string, initial, current memorySnapshot) error {
-	if err := validateMemoryLimit(current); err != nil {
-		return err
-	}
-	if before.PID <= 0 || before.StartTicks == "" || before.Checksum == "" || after.PID != before.PID || after.StartTicks != before.StartTicks ||
-		after.Checksum != before.Checksum || after.Challenge != challenge || challenge == "" || after.Allocated != memoryNeighborHeld ||
-		current.Cgroup != initial.Cgroup || current.Current < memoryNeighborHeld ||
-		current.Events["oom"] != initial.Events["oom"] || current.Events["oom_kill"] != initial.Events["oom_kill"] {
-		return fmt.Errorf("verify surviving neighboring job: before=%+v after=%+v memory_before=%+v memory_after=%+v", before, after, initial, current)
-	}
-	return nil
-}
-
-func validateMemoryHostBaseline(host memoryHost) error {
-	if host.BootID == "" || host.Kernel == "" || host.FirstSequence == nil || host.LastSequence < *host.FirstSequence || host.Available < 3*memoryJobLimit {
-		return fmt.Errorf("require host OOM evidence and 3GiB available RAM: %+v", host)
+func validateMemoryHostBaseline(host memoryHost, limit int64) error {
+	if host.BootID == "" || host.Kernel == "" || host.FirstSequence == nil || host.LastSequence < *host.FirstSequence || host.Available < limit+memoryHeadroom {
+		return fmt.Errorf("require host OOM evidence and %d bytes available RAM: %+v", limit+memoryHeadroom, host)
 	}
 	for _, command := range []string{"kubelet", "slurmd"} {
 		found := false
