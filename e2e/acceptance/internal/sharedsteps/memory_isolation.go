@@ -121,6 +121,7 @@ type MemoryIsolation struct {
 	artifacts       framework.ScenarioArtifactPaths
 	containerName   string
 	containerLabel  string
+	hostProbePod    string
 	ownsReservation bool
 	health          memoryHealth
 	host            memoryHost
@@ -185,6 +186,9 @@ func (s *MemoryIsolation) startJobs(ctx context.Context, execution string) error
 		return err
 	}
 	s.report["health_before"] = s.health
+	if err := s.prepareHostProbe(ctx); err != nil {
+		return err
+	}
 	s.host, err = s.readHost(ctx, -1)
 	if err != nil {
 		return err
@@ -517,12 +521,19 @@ func (s *MemoryIsolation) readHost(ctx context.Context, since int64) (memoryHost
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	probe := "python3 -c " + framework.ShellQuote(memoryHostProbe) + " " + strconv.FormatInt(since, 10)
-	root, err := memoryHostRoot(s.health.Pod)
-	if err != nil {
-		return memoryHost{}, err
+	var output string
+	var err error
+	if s.hostProbePod != "" {
+		output, err = s.runtime.Kubectl().Run(ctx, "exec", "-n", framework.SoperatorNamespace, s.hostProbePod,
+			"-c", "probe", "--", "chroot", "/host", "nsenter", "-t", "1", "-m", "-u", "-i", "-n", "bash", "-c", probe)
+	} else {
+		root, rootErr := memoryHostRoot(s.health.Pod)
+		if rootErr != nil {
+			return memoryHost{}, rootErr
+		}
+		command := "chroot " + framework.ShellQuote(root) + " nsenter -t 1 -m -u -i -n bash -c " + framework.ShellQuote(probe)
+		output, err = s.runtime.WorkerPod(s.pod).Run(ctx, command)
 	}
-	command := "chroot " + framework.ShellQuote(root) + " nsenter -t 1 -m -u -i -n bash -c " + framework.ShellQuote(probe)
-	output, err := s.runtime.WorkerPod(s.pod).Run(ctx, command)
 	if err != nil {
 		return memoryHost{}, fmt.Errorf("inspect host processes and kernel OOM log on %s: %w", s.worker.Name, err)
 	}
@@ -616,6 +627,9 @@ func (s *MemoryIsolation) CleanupAndReset(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, memoryCleanupTimeout)
 	defer cancel()
 	var failures []error
+	if err := s.cleanupHostProbe(ctx); err != nil {
+		failures = append(failures, err)
+	}
 	if !s.imageSetupJob.IsZero() {
 		if err := s.slurm.CancelJob(ctx, s.imageSetupJob.ID, time.Minute); err != nil {
 			failures = append(failures, err)
