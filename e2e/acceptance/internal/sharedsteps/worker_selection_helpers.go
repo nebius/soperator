@@ -7,6 +7,15 @@ import (
 	"github.com/nebius/soperator/e2e/acceptance/framework"
 )
 
+// Migrated disruptive scenarios also acquire ownership in otherwise unleased suites.
+// The runner finalizes the returned scope after all scenario cleanup hooks.
+func withDisruptiveReservation(ctx context.Context, name string) context.Context {
+	if framework.HasWorkerReservation(ctx) {
+		return ctx
+	}
+	return framework.WithWorkerReservation(ctx, framework.NewReservationManager(), name)
+}
+
 // selectDockerWorkers preserves immediate selection for suites without ownership scopes.
 func selectDockerWorkers(ctx context.Context, selector *framework.WorkerSelector, kind string, count int) ([]framework.WorkerInfo, error) {
 	if framework.HasWorkerReservation(ctx) {

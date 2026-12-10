@@ -315,11 +315,11 @@ func (r *Runner) initializeSuiteScenario(
 	recordCleanupFailure func(string, error),
 ) {
 	sc.Before(func(ctx context.Context, scenario *godog.Scenario) (context.Context, error) {
+		ctx = framework.WithReservationOptions(ctx, r.reservationOptions)
+		ctx = framework.WithWorkerAcquireTimeout(ctx, r.workerAcquireTimeout)
+		ctx = framework.WithWorkerCleanupTimeout(ctx, r.workerCleanupTimeout)
 		if suite.WorkerReservations {
 			manager := ctx.Value(reservationManagerContextKey{}).(*framework.ReservationManager)
-			ctx = framework.WithReservationOptions(ctx, r.reservationOptions)
-			ctx = framework.WithWorkerAcquireTimeout(ctx, r.workerAcquireTimeout)
-			ctx = framework.WithWorkerCleanupTimeout(ctx, r.workerCleanupTimeout)
 			return framework.WithWorkerReservation(ctx, manager, suite.Name+"/"+scenario.Id+"/"+scenario.Name), nil
 		}
 		return framework.WithWorkerCleanup(ctx), nil

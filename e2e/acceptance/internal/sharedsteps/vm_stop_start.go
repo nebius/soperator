@@ -17,12 +17,6 @@ import (
 )
 
 const (
-	// vmStopStartReservationPrefix names the scenario's reservations, so a later run finds and deletes stale ones.
-	vmStopStartReservationPrefix = "e2e-vm-stop-start-"
-
-	// vmStopStartReservationDuration releases the workers even if cleanup is lost.
-	vmStopStartReservationDuration = 60 * time.Minute
-
 	// vmStopStartIdleTimeout lets jobs already running on the reserved workers finish.
 	vmStopStartIdleTimeout = 10 * time.Minute
 
@@ -47,7 +41,7 @@ const (
 	// vmStopStartCleanupTimeout bounds the cleanup wait for stopped workers to become usable again.
 	vmStopStartCleanupTimeout = 15 * time.Minute
 
-	// vmStopStartReleaseTimeout bounds each quick cleanup call: resuming the drain and deleting the reservation.
+	// vmStopStartReleaseTimeout bounds restoration of the scenario's manual drain.
 	vmStopStartReleaseTimeout = 2 * time.Minute
 
 	// vmStopStartDrainReason carries no Soperator-owned reason prefix, so no controller or check may clear it.
@@ -70,17 +64,19 @@ type VMStopStart struct {
 	kubectl  *framework.KubectlClient
 	selector *framework.WorkerSelector
 
-	reservation string
+	hosts           map[string]string
+	uncertainAction error
 	// workers keep the Slurm node state recorded at selection.
 	workers []framework.WorkerInfo
 	// nodeSets are the NodeSets of the reserved workers, kept so later steps need not read the whole cluster.
 	nodeSets []framework.NodeSetInfo
 	// topologies lists, by worker, the topologies slurmctld placed it in before the stop-start.
 	topologies map[string][]string
-	// workersDisrupted records that the scenario requested to stop the reserved instances and has not yet seen
-	// the workers back in service: cleanup starts the instances again and waits for the workers.
+	// workersDisrupted retains Compute restoration and recovery through scenario cleanup.
 	workersDisrupted bool
-	// operations are the Compute operations requested last; cleanup waits for them before it looks at instance states.
+	stoppedInstances map[string]bool
+	stopOperations   map[string]string
+	// Retain every operation until cleanup, including IDs returned with a transport error.
 	operations []string
 	// drainedWorker is the worker drained by hand before the stop-start; cleanup resumes it.
 	drainedWorker string
@@ -96,7 +92,10 @@ func NewVMStopStart(
 }
 
 func (s *VMStopStart) RegisterSteps(sc *godog.ScenarioContext) {
-	sc.Step(`^up to (\d+) workers of every NodeSet are reserved for a VM stop-start$`, s.reserveWorkers)
+	sc.Step(`^up to (\d+) workers of every NodeSet are reserved for a VM stop-start$`, func(ctx context.Context, count int) (context.Context, error) {
+		ctx = withDisruptiveReservation(ctx, "VM stop-start")
+		return ctx, s.reserveWorkers(ctx, count)
+	})
 	sc.Step(`^the reserved workers are idle$`, s.reservedWorkersAreIdle)
 	sc.Step(`^an administrator drains one reserved worker$`, s.drainOneWorker)
 	sc.Step(`^the VMs of the reserved workers are stopped$`, s.stopVMs)
@@ -113,79 +112,94 @@ func (s *VMStopStart) RegisterSteps(sc *godog.ScenarioContext) {
 }
 
 // CleanupAndReset starts every instance the scenario stopped, resumes its own drain,
-// waits for the workers to become usable again, and releases the reservation.
+// and waits for worker recovery before shared reservation finalization.
 func (s *VMStopStart) CleanupAndReset(ctx context.Context) {
 	if s.workersDisrupted {
 		ids := s.instanceIDs()
-		runCleanupPhase(ctx, s.runtime, "start stopped Compute instances "+strings.Join(ids, ","), 2*vmStopStartInstanceTimeout, func(ctx context.Context) error {
-			// A stop requested just before a failure may not show yet: an instance still reported RUNNING would be
-			// left alone and stop afterwards, so the operations must finish first.
-			// A failed operation changes nothing, so its error only matters as a log.
-			if err := waitForInstanceOperations(ctx, s.runtime, s.operations, vmStopStartInstanceTimeout); err != nil {
-				s.runtime.Logf("Cleanup: wait for Compute operations %s: %v", strings.Join(s.operations, ","), err)
+		runRequiredCleanupPhase(ctx, s.runtime, "restore Compute instances "+strings.Join(ids, ","), 3*vmStopStartInstanceTimeout, func(ctx context.Context) error {
+			// Pending or unobservable stops may still complete after a RUNNING observation.
+			operationErr := waitForInstanceOperations(ctx, s.runtime, s.operations, vmStopStartInstanceTimeout)
+			var finished completedComputeOperationsError
+			if operationErr != nil && !errors.As(operationErr, &finished) {
+				framework.RecordWorkerCleanupError(ctx, operationErr)
 			}
+			framework.RecordWorkerCleanupError(ctx, s.uncertainAction)
+			for _, operation := range finished.failedIDs {
+				id, ok := s.stopOperations[operation]
+				if !ok {
+					continue
+				}
+				state, err := instanceState(ctx, s.runtime, id)
+				if err != nil {
+					framework.RecordWorkerCleanupError(ctx, err)
+					continue
+				}
+				// Check before restoration: a failed stop may still have powered off its VM.
+				if state == instanceStateRunning {
+					s.stoppedInstances[id] = false
+				}
+			}
+			// The captured instances remain ours to restore if their original Pods are evicted.
 			return startStoppedInstances(ctx, s.runtime, ids, vmStopStartInstanceTimeout)
 		})
 	}
-	// A drained worker never becomes usable, so the drain goes before the wait below.
 	if s.drainedWorker != "" {
-		runCleanupPhase(ctx, s.runtime, "resume manually drained worker "+s.drainedWorker, vmStopStartReleaseTimeout, func(ctx context.Context) error {
+		runRequiredCleanupPhase(ctx, s.runtime, "resume manually drained worker "+s.drainedWorker, vmStopStartReleaseTimeout, func(ctx context.Context) error {
 			return s.slurm.ResumeNodeIfDrainedByReason(ctx, s.drainedWorker, vmStopStartDrainReason)
 		})
 	}
 	if s.workersDisrupted {
-		runCleanupPhase(ctx, s.runtime, "wait for reserved workers "+strings.Join(s.workerNames(), ","), vmStopStartCleanupTimeout, func(ctx context.Context) error {
-			return s.waitForWorkers(ctx, "reserved workers usable after cleanup", vmStopStartCleanupTimeout, framework.SlurmNodeInfo.IsUsable)
-		})
-	}
-	if s.reservation != "" {
-		runCleanupPhase(ctx, s.runtime, "delete reservation "+s.reservation, vmStopStartReleaseTimeout, func(ctx context.Context) error {
-			_, err := s.runtime.Jail().RunWithDefaultRetry(ctx, deleteReservationCommand(s.reservation))
-			return err
+		runRequiredCleanupPhase(ctx, s.runtime, "recover reserved workers", vmStopStartCleanupTimeout, func(ctx context.Context) error {
+			return s.waitForWorkers(ctx, "reserved workers usable after cleanup", vmStopStartCleanupTimeout, framework.SlurmNodeInfo.IsIdle)
 		})
 	}
 	*s = VMStopStart{runtime: s.runtime, slurm: s.slurm, kubectl: s.kubectl, selector: s.selector}
 }
 
 func (s *VMStopStart) reserveWorkers(ctx context.Context, perNodeSet int) error {
-	if err := deleteStaleReservations(ctx, s.runtime, vmStopStartReservationPrefix); err != nil {
-		return err
-	}
 	snapshot, err := s.selector.Snapshot(ctx)
 	if err != nil {
 		return err
 	}
-	selected, skipped, err := selectVMStopStartWorkers(snapshot, perNodeSet)
+	nodeSets := snapshot.NodeSets
+	names, skipped, err := selectVMStopStartWorkers(nodeSets, perNodeSet)
 	for _, note := range skipped {
 		s.runtime.Logf("VM stop-start: %s", note)
 	}
 	if err != nil {
 		return err
 	}
-	if len(selected) == 0 {
-		s.runtime.Logf("VM stop-start: no static NodeSet has workers, skipping scenario")
+	if len(names) == 0 {
 		return godog.ErrSkip
 	}
-
-	names := framework.WorkerNames(selected)
-	name := fmt.Sprintf("%s%d", vmStopStartReservationPrefix, time.Now().UnixNano())
-	// Record ownership before the create: a lost response may still have created it.
-	s.reservation = name
-	// The show after the create decides success, so a retry after a lost exec
-	// stream finds the reservation already created instead of failing.
-	command := nodeReservationCommand(name, "root", names, vmStopStartReservationDuration, "IGNORE_JOBS") +
-		"; scontrol show reservation " + framework.ShellQuote(name) + " --oneliner"
-	shown, err := s.runtime.Jail().RunWithDefaultRetry(ctx, command)
+	workers, err := s.selector.Acquire(ctx, framework.WorkerRequirements{Names: names, Count: len(names), Idle: true})
 	if err != nil {
-		return fmt.Errorf("reserve workers %s: %w", strings.Join(names, ","), err)
+		return err
 	}
-	if nodes := extractField(reservationsByName(shown)[name], "Nodes"); nodes == "" {
-		return fmt.Errorf("reservation %s for workers %s was not created: %s", name, strings.Join(names, ","), strings.TrimSpace(shown))
+	s.workers = workers
+	snapshot, err = s.selector.Snapshot(ctx)
+	if err != nil {
+		return err
 	}
-
-	s.workers = selected
-	for _, nodeSet := range snapshot.NodeSets {
-		if slices.ContainsFunc(selected, func(worker framework.WorkerInfo) bool { return worker.NodeSetName == nodeSet.Name }) {
+	nodeSets = snapshot.NodeSets
+	s.hosts = make(map[string]string, len(workers))
+	for _, worker := range workers {
+		if !slices.ContainsFunc(nodeSets, func(ns framework.NodeSetInfo) bool {
+			return ns.Name == worker.NodeSetName && !ns.Ephemeral && ns.Replicas > 0
+		}) {
+			return fmt.Errorf("record VM baseline for %s: NodeSet %s is no longer static with workers", worker.Name, worker.NodeSetName)
+		}
+		if worker.SlurmNode.InstanceID == "" || worker.SlurmNode.SlurmdStartTime.IsZero() {
+			return fmt.Errorf("record VM baseline for %s: missing InstanceId or SlurmdStartTime", worker.Name)
+		}
+		pod, err := s.kubectl.WorkerPodForSlurmNode(ctx, worker.Name)
+		if err != nil {
+			return err
+		}
+		s.hosts[worker.Name] = pod.KubernetesNodeName
+	}
+	for _, nodeSet := range nodeSets {
+		if slices.ContainsFunc(workers, func(worker framework.WorkerInfo) bool { return worker.NodeSetName == nodeSet.Name }) {
 			s.nodeSets = append(s.nodeSets, nodeSet)
 		}
 	}
@@ -193,9 +207,9 @@ func (s *VMStopStart) reserveWorkers(ctx context.Context, perNodeSet int) error 
 	if err != nil {
 		return err
 	}
-	s.topologies = make(map[string][]string, len(selected))
+	s.topologies = make(map[string][]string, len(workers))
 	var unknown []string
-	for _, worker := range selected {
+	for _, worker := range workers {
 		units := placements[worker.Name]
 		s.topologies[worker.Name] = slices.Sorted(maps.Keys(units))
 		for _, topology := range s.topologies[worker.Name] {
@@ -209,19 +223,15 @@ func (s *VMStopStart) reserveWorkers(ctx context.Context, perNodeSet int) error 
 	if len(unknown) > 0 {
 		return fmt.Errorf("reserved workers are already outside their topologies before the stop-start: %s", strings.Join(unknown, "; "))
 	}
-	s.runtime.Logf("VM stop-start: reservation %s holds %s for %s", name, strings.Join(names, ","), vmStopStartReservationDuration)
 	return nil
 }
 
-// selectVMStopStartWorkers picks up to perNodeSet usable workers of every static NodeSet with replicas,
-// idle ones first, and fails when a static NodeSet cannot offer min(perNodeSet, replicas) of them.
-// Ephemeral NodeSets are skipped: power saving would turn their idle workers off during the stop-start.
-func selectVMStopStartWorkers(snapshot framework.WorkerSnapshot, perNodeSet int) (selected []framework.WorkerInfo, skipped []string, err error) {
-	if perNodeSet < 1 {
-		return nil, nil, fmt.Errorf("invalid worker count per NodeSet %d", perNodeSet)
+// Select logical membership from configuration; acquisition waits for temporary unavailability.
+func selectVMStopStartWorkers(nodeSets []framework.NodeSetInfo, perNodeSet int) (names, skipped []string, err error) {
+	if perNodeSet < 1 || perNodeSet > 2 {
+		return nil, nil, fmt.Errorf("invalid worker count per NodeSet %d: require 1 or 2", perNodeSet)
 	}
-	var problems []error
-	for _, nodeSet := range snapshot.NodeSets {
+	for _, nodeSet := range nodeSets {
 		if nodeSet.Replicas <= 0 {
 			continue
 		}
@@ -229,45 +239,11 @@ func selectVMStopStartWorkers(snapshot framework.WorkerSnapshot, perNodeSet int)
 			skipped = append(skipped, fmt.Sprintf("skipping ephemeral NodeSet %s", nodeSet.Name))
 			continue
 		}
-		pool := snapshot.WorkersByNodeSet[nodeSet.Name]
-		var candidates []framework.WorkerInfo
-		for _, worker := range pool {
-			if worker.IsUsable() {
-				candidates = append(candidates, worker)
-			}
-		}
-		slices.SortStableFunc(candidates, func(a, b framework.WorkerInfo) int {
-			if a.IsIdle() != b.IsIdle() {
-				if a.IsIdle() {
-					return -1
-				}
-				return 1
-			}
-			return strings.Compare(a.Name, b.Name)
-		})
-
-		want := min(perNodeSet, nodeSet.Replicas)
-		if len(candidates) < want {
-			problems = append(problems, errors.New(framework.WorkerAvailability(pool, nodeSet.Replicas, want,
-				"workers of NodeSet "+nodeSet.Name, framework.WorkerInfo.IsUsable)))
-			continue
-		}
-		for _, worker := range candidates[:want] {
-			if worker.SlurmNode.InstanceID == "" {
-				problems = append(problems, fmt.Errorf("worker %s of NodeSet %s has no InstanceId: state=%s reason=%q",
-					worker.Name, nodeSet.Name, worker.SlurmNode.State, worker.SlurmNode.Reason))
-				continue
-			}
-			selected = append(selected, worker)
+		for ordinal := range min(perNodeSet, nodeSet.Replicas) {
+			names = append(names, fmt.Sprintf("%s-%d", nodeSet.Name, ordinal))
 		}
 	}
-	if err := errors.Join(problems...); err != nil {
-		return nil, skipped, fmt.Errorf("select workers for a VM stop-start: %w", err)
-	}
-	if len(selected) == 0 && len(skipped) == 0 {
-		return nil, nil, fmt.Errorf("select workers for a VM stop-start: no NodeSet has workers")
-	}
-	return selected, skipped, nil
+	return names, skipped, nil
 }
 
 func (s *VMStopStart) reservedWorkersAreIdle(ctx context.Context) error {
@@ -275,8 +251,6 @@ func (s *VMStopStart) reservedWorkersAreIdle(ctx context.Context) error {
 }
 
 func (s *VMStopStart) stopVMs(ctx context.Context) error {
-	// Record ownership before the requests: a lost response may still have stopped an instance.
-	s.workersDisrupted = true
 	return s.applyInstanceAction(ctx, "stop", instanceStateStopped)
 }
 
@@ -328,13 +302,31 @@ func (s *VMStopStart) startVMs(ctx context.Context) error {
 // which report a failure such as missing capacity directly, and then confirms the instance states.
 func (s *VMStopStart) applyInstanceAction(ctx context.Context, action, state string) error {
 	ids := s.instanceIDs()
-	s.operations = nil
+	if action == "stop" {
+		if err := s.requireVMHosts(ctx); err != nil {
+			return err
+		}
+		// A lost response may still have stopped an instance.
+		s.workersDisrupted = true
+		s.stoppedInstances = make(map[string]bool, len(ids))
+		s.stopOperations = make(map[string]string, len(ids))
+	}
 	for _, id := range ids {
+		if action == "stop" {
+			s.stoppedInstances[id] = true
+		}
 		operation, err := requestInstanceAction(ctx, s.runtime, action, id)
+		if operation != "" {
+			s.operations = append(s.operations, operation)
+			if action == "stop" {
+				s.stopOperations[operation] = id
+			}
+		} else {
+			s.uncertainAction = errors.Join(s.uncertainAction, fmt.Errorf("reconcile %s of Compute instance %s: operation ID is unknown: %w", action, id, err))
+		}
 		if err != nil {
 			return err
 		}
-		s.operations = append(s.operations, operation)
 	}
 	s.runtime.Logf("VM stop-start: requested %s of Compute instances %s, operations %s",
 		action, strings.Join(ids, ","), strings.Join(s.operations, ","))
@@ -381,7 +373,6 @@ func (s *VMStopStart) reservedWorkersReturnToService(ctx context.Context) error 
 	if err := s.waitForWorkers(ctx, "reserved workers back in service", vmStopStartRecoveryTimeout, ready); err != nil {
 		return err
 	}
-	s.workersDisrupted = false
 	return nil
 }
 
@@ -531,8 +522,7 @@ func topologyPlacementProblems(workers []string, expected map[string][]string, p
 
 func (s *VMStopStart) jobRunsAcrossReservedWorkers(ctx context.Context) error {
 	names := s.workerNames()
-	output, err := s.runtime.Jail().Run(ctx, vmStopStartSrunCommand(s.reservation, names,
-		`echo "`+vmStopStartNodeKey+`=$SLURMD_NODENAME"`))
+	output, err := s.runCheckJob(ctx, names, `echo "`+vmStopStartNodeKey+`=$SLURMD_NODENAME"`)
 	if err != nil {
 		return fmt.Errorf("run a job across reserved workers %s: %w", strings.Join(names, ","), err)
 	}
@@ -585,8 +575,8 @@ func (s *VMStopStart) runGPUJob(ctx context.Context, nodeSet string, workers []f
 		}
 		names = append(names, worker.Name)
 	}
-	output, err := s.runtime.Jail().Run(ctx, vmStopStartSrunCommand(s.reservation, names,
-		`echo "`+vmStopStartGPUsKey+`=$SLURMD_NODENAME $(nvidia-smi -L | grep -c '^GPU ')"`, "--gpus-per-node="+strconv.Itoa(gpus)))
+	output, err := s.runCheckJob(ctx, names,
+		`echo "`+vmStopStartGPUsKey+`=$SLURMD_NODENAME $(nvidia-smi -L | grep -c '^GPU ')"`, "--gpus-per-node="+strconv.Itoa(gpus))
 	if err != nil {
 		return fmt.Errorf("run a GPU job on reserved workers %s of NodeSet %s: %w", strings.Join(names, ","), nodeSet, err)
 	}
@@ -707,8 +697,8 @@ func reservedScratchNodeSets(
 }
 
 func (s *VMStopStart) checkLocalScratch(ctx context.Context, nodeSet localNVMeNodeSet, worker string) error {
-	output, err := s.runtime.Jail().Run(ctx, vmStopStartSrunCommand(s.reservation, []string{worker},
-		framework.ShellJoin("bash", "-c", localNVMeFilesystemProbe(), "bash", nodeSet.MountPath)))
+	output, err := s.runCheckJob(ctx, []string{worker},
+		framework.ShellJoin("bash", "-c", localNVMeFilesystemProbe(), "bash", nodeSet.MountPath))
 	if err != nil {
 		return fmt.Errorf("probe scratch %s: %w", nodeSet.MountPath, err)
 	}
@@ -724,20 +714,25 @@ func (s *VMStopStart) checkLocalScratch(ctx context.Context, nodeSet localNVMeNo
 	return nil
 }
 
-// vmStopStartSrunCommand runs command once on each named node inside the reservation, with extra srun flags.
-// The outer timeout bounds the whole job and --immediate turns an unavailable node into a fast failure.
-func vmStopStartSrunCommand(reservation string, nodes []string, command string, extraFlags ...string) string {
-	args := []string{
-		"timeout", strconv.Itoa(int(vmStopStartJobTimeout.Seconds())),
-		"srun", fmt.Sprintf("--immediate=%d", int(vmStopStartJobImmediate.Seconds())),
-		"--partition=" + framework.MainPartitionName,
-		"--reservation=" + reservation,
-		fmt.Sprintf("--nodes=%d", len(nodes)),
-		"--ntasks-per-node=1",
-		"--nodelist=" + strings.Join(nodes, ","),
+func (s *VMStopStart) runCheckJob(ctx context.Context, nodes []string, command string, extraArgs ...string) (string, error) {
+	jobCtx, cancel := context.WithTimeout(ctx, vmStopStartJobTimeout)
+	defer cancel()
+	args := append([]string{"--partition=" + framework.MainPartitionName, fmt.Sprintf("--immediate=%d", int(vmStopStartJobImmediate.Seconds())), "--ntasks-per-node=1"}, extraArgs...)
+	return s.slurm.RunSlurm(jobCtx, "srun", framework.SlurmCommandOptions{
+		Nodelist: nodes, Nodes: len(nodes), TimeLimit: vmStopStartJobTimeout, Args: args,
+	}, "bash", "-c", command)
+}
+
+func (s *VMStopStart) requireVMHosts(ctx context.Context) error {
+	if !framework.HasWorkerReservation(ctx) {
+		return nil
 	}
-	args = append(args, extraFlags...)
-	return framework.ShellJoin(args...) + " " + framework.ShellJoin("bash", "-c", command)
+	for _, worker := range s.workers {
+		if err := framework.RequireReservedHost(ctx, s.kubectl, s.hosts[worker.Name]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *VMStopStart) waitForWorkers(ctx context.Context, description string, timeout time.Duration, ready func(framework.SlurmNodeInfo) bool) error {
@@ -751,6 +746,12 @@ func (s *VMStopStart) waitForWorkers(ctx context.Context, description string, ti
 		for _, node := range nodes {
 			if !ready(node) {
 				pending = append(pending, fmt.Sprintf("%s state=%s reason=%q", node.Name, node.State, node.Reason))
+				continue
+			}
+			if s.workersDisrupted && !node.HasStateFlag("NOT_RESPONDING") {
+				if err := s.verifyWorkerRecovery(waitCtx, node); err != nil {
+					return false, err
+				}
 			}
 		}
 		if len(pending) > 0 {
@@ -758,6 +759,30 @@ func (s *VMStopStart) waitForWorkers(ctx context.Context, description string, ti
 		}
 		return true, nil
 	})
+}
+
+func (s *VMStopStart) verifyWorkerRecovery(ctx context.Context, node framework.SlurmNodeInfo) error {
+	for _, worker := range s.workers {
+		if worker.Name != node.Name || node.SlurmdStartTime.After(worker.SlurmNode.SlurmdStartTime) {
+			continue
+		}
+		unchanged := node.InstanceID == worker.SlurmNode.InstanceID && node.SlurmdStartTime.Equal(worker.SlurmNode.SlurmdStartTime)
+		if s.stoppedInstances == nil || s.stoppedInstances[worker.SlurmNode.InstanceID] || !unchanged {
+			return fmt.Errorf("worker %s has no fresh slurmd registration: started=%s baseline=%s", node.Name, node.SlurmdStartTime, worker.SlurmNode.SlurmdStartTime)
+		}
+	}
+	pod, err := s.kubectl.WorkerPodForSlurmNode(ctx, node.Name)
+	if err != nil {
+		return err
+	}
+	host, present, err := s.kubectl.NodeIfPresent(ctx, pod.KubernetesNodeName)
+	if err != nil {
+		return err
+	}
+	if !pod.Ready || !present || !k8sNodeReady(host) || host.Spec.Unschedulable || host.DeletionTimestamp != nil {
+		return fmt.Errorf("worker %s recovery pending: pod Ready=%t host=%s present=%t Ready=%t", node.Name, pod.Ready, host.Name, present, k8sNodeReady(host))
+	}
+	return nil
 }
 
 func (s *VMStopStart) workerNames() []string {

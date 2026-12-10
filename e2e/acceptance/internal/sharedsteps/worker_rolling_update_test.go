@@ -320,18 +320,19 @@ func TestWorkerRolloutCleanupSettlesPartiallyRestartedDaemonSets(t *testing.T) {
 
 type rolloutWorkersRuntime struct {
 	framework.Runtime
-	nodeSet       kubeobjects.NodeSet
-	nodeSets      []kubeobjects.NodeSet
-	active        []int32
-	pods          []corev1.Pod
-	podsByNodeSet map[string][]corev1.Pod
-	nodes         []corev1.Node
-	kubeResponses map[string]string
-	instanceIDs   map[string]string
-	submissions   []string
-	local         func(...string) (string, error)
-	afterKubeRead func(...string)
-	calls         []string
+	nodeSet              kubeobjects.NodeSet
+	nodeSets             []kubeobjects.NodeSet
+	active               []int32
+	pods                 []corev1.Pod
+	podsByNodeSet        map[string][]corev1.Pod
+	nodes                []corev1.Node
+	kubeResponses        map[string]string
+	instanceIDs          map[string]string
+	submissions          []string
+	local                func(...string) (string, error)
+	afterKubeRead        func(...string)
+	calls                []string
+	lease, reservedNodes string
 }
 
 type rolloutPowerReply struct {
@@ -645,15 +646,8 @@ func TestRolloutJobSubmissionLeavesTimeToCompleteAfterGate(t *testing.T) {
 			gateWait := workerRolloutJobGateWait()
 			owned, err := steps.submitRolloutJob(t.Context(), workers[0], gateWait)
 			require.NoError(t, err)
-			var timeLimitMinutes int
-			for _, field := range strings.Fields(runtime.submission) {
-				if value, ok := strings.CutPrefix(field, "--time="); ok {
-					var err error
-					timeLimitMinutes, err = strconv.Atoi(value)
-					require.NoError(t, err)
-				}
-			}
-			assert.Greater(t, time.Duration(timeLimitMinutes)*time.Minute, gateWait)
+			assert.Contains(t, runtime.submission, "--time=1:10:00")
+			assert.Greater(t, 70*time.Minute, gateWait)
 			assert.Contains(t, runtime.submission, "--wrap="+framework.ShellQuote(framework.JobReleaseGate(owned.releasePath, gateWait)))
 			assert.Contains(t, runtime.submission, "--no-requeue")
 			assert.Contains(t, runtime.submission, "--gpus-per-node=1")
@@ -680,7 +674,7 @@ func TestWorkerRolloutJobsHaveIndependentTargetsAndReleaseGates(t *testing.T) {
 	}{{"worker-3", first}, {"worker-8", second}} {
 		assert.Contains(t, runtime.submissions[i], "--nodelist="+framework.ShellQuote(target.worker))
 		assert.Contains(t, runtime.submissions[i], "--wrap="+framework.ShellQuote(framework.JobReleaseGate(target.owned.releasePath, gateWait)))
-		assert.Contains(t, runtime.submissions[i], fmt.Sprintf("--time=%.0f", (gateWait+workerRolloutJobFinishWait).Minutes()))
+		assert.Contains(t, runtime.submissions[i], "--time=1:10:00")
 	}
 }
 
@@ -833,6 +827,13 @@ func (r *rolloutWorkersRuntime) Kubectl() framework.ArgsScope {
 				nodeSets = []kubeobjects.NodeSet{r.nodeSet}
 			}
 			object = kubeobjects.NodeSetList{Items: nodeSets}
+		case "nodeset":
+			object = r.nodeSet
+			for _, ns := range r.nodeSets {
+				if ns.Metadata.Name == args[2] {
+					object = ns
+				}
+			}
 		case "nodesetpowerstate":
 			object = kubeobjects.NodeSetPowerState{Spec: kubeobjects.NodeSetPowerStateSpec{ActiveNodes: r.active}}
 		case "pods":
@@ -905,10 +906,36 @@ func (r *rolloutWorkersRuntime) Controller() framework.CommandScope {
 	return framework.NewCommandScope(func(_ context.Context, command string) (string, error) {
 		r.calls = append(r.calls, command)
 		switch {
+		case strings.HasPrefix(command, "scontrol create reservation"):
+			for _, field := range strings.Fields(command) {
+				if value, ok := strings.CutPrefix(field, "ReservationName="); ok {
+					r.lease = strings.Trim(value, "'")
+				}
+				if value, ok := strings.CutPrefix(field, "Nodes="); ok {
+					r.reservedNodes = strings.Trim(value, "'")
+				}
+			}
+			return "", nil
+		case strings.HasPrefix(command, "scontrol -o show reservation"):
+			if r.lease == "" {
+				if command == "scontrol -o show reservations" {
+					return "No reservations in the system", nil
+				}
+				return "", errors.New("Invalid reservation name")
+			}
+			return fmt.Sprintf("ReservationName=%s Nodes=%s Flags=SPEC_NODES,STATIC Users=root Duration=08:00:00 State=ACTIVE", r.lease, r.reservedNodes), nil
+		case strings.HasPrefix(command, "scontrol delete "):
+			r.lease = ""
+			return "", nil
+		case strings.HasPrefix(command, "scancel "), strings.HasPrefix(command, "squeue "):
+			return "", nil
 		case command == "scontrol show config":
 			return "SuspendExcNodes = worker-0,worker-3\n", nil
 		case strings.HasPrefix(command, "scontrol show hostnames "):
-			return "worker-0\nworker-3\n", nil
+			if strings.Contains(command, "worker-0,worker-3") || strings.Contains(command, "worker-[0,3]") {
+				return "worker-0\nworker-3\n", nil
+			}
+			return strings.ReplaceAll(strings.Trim(strings.TrimPrefix(command, "scontrol show hostnames "), "'"), ",", "\n"), nil
 		case command == "scontrol -o show nodes", strings.HasPrefix(command, "scontrol -o show node "):
 			nodeSets := r.nodeSets
 			if len(nodeSets) == 0 {
@@ -963,9 +990,11 @@ func (r *rolloutWorkersRuntime) Jail() framework.CommandScope {
 	return framework.NewCommandScope(func(_ context.Context, command string) (string, error) {
 		r.calls = append(r.calls, command)
 		switch {
-		case strings.Contains(command, " && sbatch "):
+		case strings.Contains(command, "sbatch "):
 			r.submissions = append(r.submissions, command)
 			return strconv.Itoa(100 + len(r.submissions)), nil
+		case strings.HasPrefix(command, "mkdir -p "):
+			return "", nil
 		case strings.HasPrefix(command, "squeue "):
 			return "RUNNING", nil
 		case strings.HasPrefix(command, "timeout 180 srun "):

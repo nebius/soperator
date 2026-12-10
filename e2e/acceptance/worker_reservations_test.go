@@ -21,9 +21,10 @@ import (
 
 type reservationRunnerRuntime struct {
 	framework.Runtime
-	events []string
-	lease  string
-	jobs   bool
+	events         []string
+	lease          string
+	jobs           bool
+	lastSubmission string
 }
 
 func (r *reservationRunnerRuntime) Controller() framework.CommandScope {
@@ -89,11 +90,36 @@ func (r *reservationRunnerRuntime) Jail() framework.CommandScope {
 			return "", err
 		}
 		if strings.Contains(command, "sbatch") {
+			r.lastSubmission = command
 			r.jobs = true
 			return "123\n", nil
 		}
 		return "", nil
 	})
+}
+
+func TestScenarioOwnedReservationInheritsRunnerLimits(t *testing.T) {
+	runtime := &reservationRunnerRuntime{}
+	suite := reservationTestSuite("scenario-owned", func(sc *godog.ScenarioContext, _ *framework.ClusterInfo, runtime framework.Runtime) {
+		sc.Step(`^the test runs$`, func(ctx context.Context) (context.Context, error) {
+			assert.Equal(t, 7*time.Minute, framework.WorkerAcquireTimeout(ctx))
+			ctx = framework.WithWorkerReservation(ctx, framework.NewReservationManager(), "disruptive scenario")
+			slurm := framework.NewSlurmClient(runtime)
+			_, err := framework.NewWorkerSelector(framework.NewKubectlClient(runtime), slurm, "soperator").Acquire(ctx, framework.WorkerRequirements{Count: 1})
+			if err != nil {
+				return ctx, err
+			}
+			_, err = slurm.SubmitBatch(ctx, framework.SbatchOptions{JobName: "bounded", Wrap: "true"})
+			return ctx, err
+		})
+	})
+	suite.WorkerReservations = false
+	runner, err := NewRunner(RunnerConfig{KubectlContext: "dev", TargetSoperatorVersion: "5.0.0", Suites: []SuiteConfig{suite},
+		WorkerAcquireTimeout: 7 * time.Minute, ReservationOptions: framework.ReservationOptions{JobTimeLimit: time.Minute}})
+	require.NoError(t, err)
+	require.NoError(t, runner.runConfiguredSuites(t.Context(), testClusterInfo(), runtime, runner.suites))
+	assert.Contains(t, runtime.lastSubmission, "--time=0:01:00")
+	assert.Empty(t, runtime.lease)
 }
 func (*reservationRunnerRuntime) Logf(string, ...any) {}
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -465,6 +466,9 @@ func (s *WorkerRollingUpdate) changeMK8sGroup(ctx context.Context) error {
 	// Log before the request: a timeout can still leave an accepted update running.
 	s.runtime.Logf("Update MK8s group %s to max_pods=%d with at least two unavailable nodes; original settings will be restored",
 		s.mk8s.groupID, s.mk8s.changedMaxPods)
+	if err := s.requireMK8sHosts(ctx); err != nil {
+		return err
+	}
 	// Ownership is recorded before the request, whose response may be lost.
 	s.mk8s.requestedMaxPods = new(s.mk8s.changedMaxPods)
 	args := workerMK8sUpdateArgs(s.mk8s.groupID, group.Metadata.ResourceVersion, s.mk8s.changedMaxPods)
@@ -567,7 +571,32 @@ func (s *WorkerRollingUpdate) restoreMK8sGroupState(ctx context.Context, allowFa
 	return nil
 }
 
+func (s *WorkerRollingUpdate) requireMK8sHosts(ctx context.Context) error {
+	if !framework.HasWorkerReservation(ctx) {
+		return nil
+	}
+	var nodes corev1.NodeList
+	if err := s.kubectl.GetJSON(ctx, &nodes, "get", "nodes", "-o", "json"); err != nil {
+		return err
+	}
+	pods, err := s.kubectl.WorkerPods(ctx)
+	if err != nil {
+		return err
+	}
+	for _, host := range nodes.Items {
+		if host.Labels[workerMK8sGroupLabel] == s.mk8s.groupID && slices.ContainsFunc(pods, func(pod framework.WorkerPodInfo) bool { return pod.KubernetesNodeName == host.Name }) {
+			if err := framework.RequireReservedHost(ctx, s.kubectl, host.Name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *WorkerRollingUpdate) startMK8sRestore(ctx context.Context, args []string) error {
+	if err := s.requireMK8sHosts(ctx); err != nil {
+		return err
+	}
 	// Clear the previous ID before sending: acceptance may outlive the response.
 	s.mk8s.operationID = ""
 	output, err := s.runtime.Local().Run(ctx, args...)

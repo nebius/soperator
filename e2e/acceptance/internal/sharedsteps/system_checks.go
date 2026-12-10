@@ -43,15 +43,16 @@ type SystemChecks struct {
 	kubectl  *framework.KubectlClient
 	selector *framework.WorkerSelector
 
-	worker               framework.WorkerInfo
-	workerPodInfo        framework.WorkerPodInfo
-	workerPod            corev1.Pod
-	kubeletWorker        framework.WorkerInfo
-	kubeletWorkerPodName string
-	kubeletK8sNodeName   string
-	kubeletK8sNodeUID    string
-	kubeletWorkerPodUID  string
-	kubeletDebugPodName  string
+	worker                 framework.WorkerInfo
+	workerPodInfo          framework.WorkerPodInfo
+	workerPod              corev1.Pod
+	kubeletWorker          framework.WorkerInfo
+	kubeletWorkerPodName   string
+	kubeletK8sNodeName     string
+	kubeletK8sNodeUID      string
+	kubeletWorkerPodUID    string
+	kubeletDebugPodName    string
+	ephemeralFaultInjected bool
 
 	restartedWorkerPodUID string
 	libslurmProbeCancel   context.CancelFunc
@@ -91,7 +92,10 @@ func NewSystemChecks(runtime framework.Runtime, slurm *framework.SlurmClient, ku
 }
 
 func (s *SystemChecks) RegisterSteps(sc *godog.ScenarioContext) {
-	sc.Step(`^a healthy worker pod is selected$`, s.aHealthyWorkerPodIsSelected)
+	sc.Step(`^a healthy worker pod is selected$`, func(ctx context.Context) (context.Context, error) {
+		ctx = withDisruptiveReservation(ctx, "system checks")
+		return ctx, s.aHealthyWorkerPodIsSelected(ctx)
+	})
 	sc.Step(`^pod-local ephemeral storage is filled above the warning threshold$`, s.podLocalEphemeralStorageIsFilledAboveTheWarningThreshold)
 	sc.Step(`^the selected worker is drained by pod_ephemeral_storage$`, s.theSelectedWorkerIsDrainedByPodEphemeralStorage)
 	sc.Step(`^the pod-local ephemeral storage fill file is removed$`, s.thePodLocalEphemeralStorageFillFileIsRemoved)
@@ -111,19 +115,35 @@ func (s *SystemChecks) RegisterSteps(sc *godog.ScenarioContext) {
 func (s *SystemChecks) CleanupAndReset(ctx context.Context) {
 	s.stopLibslurmProbe(ctx)
 	s.removeLibslurmProbeFiles(ctx)
+	if s.kubeletWorker.Name != "" {
+		runRequiredCleanupPhase(ctx, s.runtime, "recover worker after kubelet fault", systemKubeletNodeRecreateTimeout+systemKubeletWorkerReadyTimeout+systemKubeletSlurmRecoverTimeout, func(ctx context.Context) error {
+			if err := s.theSelectedWorkerKubernetesNodeIsRecreated(ctx); err != nil {
+				return err
+			}
+			if err := s.theSelectedWorkerPodIsRecreatedAndReady(ctx); err != nil {
+				return err
+			}
+			return s.theSelectedSlurmWorkerIsUsableAfterKubeletReplacement(ctx)
+		})
+	}
+	if s.restartedWorkerPodUID != "" {
+		runRequiredCleanupPhase(ctx, s.runtime, "recover restarted worker", systemKubeletWorkerReadyTimeout, func(ctx context.Context) error {
+			return s.waitForRestartedWorker(ctx, false, systemKubeletWorkerReadyTimeout)
+		})
+	}
 	if s.kubeletDebugPodName != "" {
 		if _, err := s.runtime.Kubectl().Run(ctx, "delete", "pod", "-n", framework.SoperatorNamespace, s.kubeletDebugPodName, "--ignore-not-found"); err != nil {
 			s.runtime.Logf("cleanup: delete kubelet debug pod %s: %v", s.kubeletDebugPodName, err)
 		}
 	}
-	if s.workerPod.Name != "" {
-		if _, err := s.runtime.WorkerPod(s.workerPodInfo).Run(ctx, fmt.Sprintf("rm -f %s >/dev/null 2>&1 || true", framework.ShellQuote(systemEphemeralFillPath))); err != nil {
-			s.runtime.Logf("cleanup: remove ephemeral fill file from %s: %v", s.workerPod.Name, err)
+	if s.ephemeralFaultInjected {
+		if _, err := s.runtime.WorkerPod(s.workerPodInfo).Run(ctx, fmt.Sprintf("rm -f %s && test ! -e %s", framework.ShellQuote(systemEphemeralFillPath), framework.ShellQuote(systemEphemeralFillPath))); err != nil {
+			reportCleanupErrorf(ctx, s.runtime, "remove ephemeral fill file from %s: %w", s.workerPod.Name, err)
 		}
 	}
-	if s.worker.Name != "" {
+	if s.ephemeralFaultInjected {
 		if err := s.slurm.ResumeNodeIfDrainedByReason(ctx, s.worker.Name, systemEphemeralReason); err != nil {
-			s.runtime.Logf("cleanup: resume %s after pod_ephemeral_storage: %v", s.worker.Name, err)
+			reportCleanupErrorf(ctx, s.runtime, "resume %s after pod_ephemeral_storage: %w", s.worker.Name, err)
 		}
 	}
 	s.worker = framework.WorkerInfo{}
@@ -136,61 +156,22 @@ func (s *SystemChecks) CleanupAndReset(ctx context.Context) {
 	s.kubeletWorkerPodUID = ""
 	s.kubeletDebugPodName = ""
 	s.restartedWorkerPodUID = ""
+	s.ephemeralFaultInjected = false
 	s.resetLibslurmProbe()
 }
 
 func (s *SystemChecks) aHealthyWorkerPodIsSelected(ctx context.Context) error {
-	workers, err := s.selector.Workers(ctx)
+	workers, err := s.selector.Acquire(ctx, framework.WorkerRequirements{Count: 1, Idle: true})
 	if err != nil {
 		return err
 	}
-	var problems []string
-	for _, worker := range workers {
-		node, err := s.slurm.NodeInfo(ctx, worker.Name)
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", worker.Name, err))
-			continue
-		}
-		if !node.IsUsable() {
-			problems = append(problems, fmt.Sprintf("%s: Slurm node is not usable", worker.Name))
-			continue
-		}
-
-		podInfo, err := s.kubectl.WorkerPodForSlurmNode(ctx, worker.Name)
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", worker.Name, err))
-			continue
-		}
-		pod, err := s.workerPodByName(ctx, podInfo.PodName)
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", worker.Name, err))
-			continue
-		}
-		if pod.Status.Phase != corev1.PodRunning || !kubeobjects.PodReady(pod) || pod.Spec.NodeName == "" {
-			problems = append(problems, fmt.Sprintf("%s: pod phase=%s ready=%t node=%q", worker.Name, pod.Status.Phase, kubeobjects.PodReady(pod), pod.Spec.NodeName))
-			continue
-		}
-		k8sNode, err := s.k8sNodeByName(ctx, pod.Spec.NodeName)
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", worker.Name, err))
-			continue
-		}
-		if !k8sNodeReady(k8sNode) {
-			problems = append(problems, fmt.Sprintf("%s: Kubernetes node %s is not Ready", worker.Name, k8sNode.Name))
-			continue
-		}
-
-		s.worker = worker
-		s.workerPodInfo = podInfo
-		s.workerPod = pod
-		s.runtime.Logf("system checks: selected worker=%s pod=%s k8s_node=%s",
-			s.worker.Name, pod.Name, pod.Spec.NodeName)
-		return nil
+	s.worker = workers[0]
+	s.workerPodInfo, err = s.kubectl.WorkerPodForSlurmNode(ctx, s.worker.Name)
+	if err != nil {
+		return err
 	}
-	if len(problems) == 0 {
-		return fmt.Errorf("no usable workers found")
-	}
-	return fmt.Errorf("no healthy worker pod found: %s", strings.Join(problems, "; "))
+	s.workerPod, err = s.workerPodByName(ctx, s.workerPodInfo.PodName)
+	return err
 }
 
 func (s *SystemChecks) podLocalEphemeralStorageIsFilledAboveTheWarningThreshold(ctx context.Context) error {
@@ -216,6 +197,7 @@ func (s *SystemChecks) podLocalEphemeralStorageIsFilledAboveTheWarningThreshold(
 		framework.ShellQuote(systemEphemeralFillPath),
 		framework.ShellQuote(systemEphemeralFillPath),
 	)
+	s.ephemeralFaultInjected = true
 	if _, err := s.runtime.WorkerPod(s.workerPodInfo).Run(ctx, cmd); err != nil {
 		return fmt.Errorf("fill ephemeral storage in worker pod %s: %w", s.workerPod.Name, err)
 	}
@@ -278,6 +260,9 @@ func (s *SystemChecks) kubeletIsStoppedOnTheSelectedWorkerKubernetesNode(ctx con
 	}
 	if !k8sNodeReady(k8sNode) {
 		return fmt.Errorf("selected Kubernetes node %s is not Ready", k8sNode.Name)
+	}
+	if err := framework.RequireReservedHost(ctx, s.kubectl, k8sNode.Name); err != nil {
+		return err
 	}
 	s.kubeletWorker = s.worker
 	s.kubeletWorkerPodName = pod.Name
@@ -352,7 +337,7 @@ func (s *SystemChecks) theSelectedSlurmWorkerIsUsableAfterKubeletReplacement(ctx
 		if err != nil {
 			return false, err
 		}
-		return node.IsUsable(), nil
+		return node.IsUsable() && node.SlurmdStartTime.After(s.kubeletWorker.SlurmNode.SlurmdStartTime), nil
 	}); err != nil {
 		return err
 	}
@@ -462,6 +447,9 @@ finally:
 }
 
 func (s *SystemChecks) theSelectedWorkerPodIsRestarted(ctx context.Context) error {
+	if s.worker.SlurmNode.SlurmdStartTime.IsZero() {
+		return fmt.Errorf("read SlurmdStartTime before restarting worker %s", s.worker.Name)
+	}
 	if s.workerPod.Name == "" || s.workerPod.UID == "" {
 		return fmt.Errorf("worker pod is not selected")
 	}
@@ -481,25 +469,35 @@ func (s *SystemChecks) theSelectedWorkerPodIsRestarted(ctx context.Context) erro
 }
 
 func (s *SystemChecks) theRestartedWorkerPodIsReady(ctx context.Context) error {
+	return s.waitForRestartedWorker(ctx, true, systemWorkerRestartTimeout)
+}
+
+func (s *SystemChecks) waitForRestartedWorker(ctx context.Context, watchProbe bool, timeout time.Duration) error {
 	if s.workerPod.Name == "" || s.restartedWorkerPodUID == "" {
 		return fmt.Errorf("worker pod restart was not started")
 	}
 
-	waitCtx, cancel := context.WithTimeout(ctx, systemWorkerRestartTimeout)
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
 	var lastErr error
 	for {
-		if err := s.ensureLibslurmProbeRunning(); err != nil {
-			return err
+		if watchProbe {
+			if err := s.ensureLibslurmProbeRunning(); err != nil {
+				return err
+			}
 		}
 		pod, found, err := s.kubectl.PodIfPresent(waitCtx, framework.SoperatorNamespace, s.workerPod.Name)
 		if err != nil {
 			lastErr = err
 		} else if found && string(pod.UID) != s.restartedWorkerPodUID && pod.Status.Phase == corev1.PodRunning && kubeobjects.PodReady(pod) {
-			return nil
+			node, err := s.slurm.NodeInfoOnce(waitCtx, s.worker.Name)
+			if err == nil && node.IsReadyForImmediateWork() && node.SlurmdStartTime.After(s.worker.SlurmNode.SlurmdStartTime) {
+				return nil
+			}
+			lastErr = fmt.Errorf("observe fresh slurmd registration for %s: started=%s baseline=%s: %v", s.worker.Name, node.SlurmdStartTime, s.worker.SlurmNode.SlurmdStartTime, err)
 		}
 
 		select {
@@ -507,7 +505,7 @@ func (s *SystemChecks) theRestartedWorkerPodIsReady(ctx context.Context) error {
 			if lastErr != nil {
 				return fmt.Errorf("wait for worker pod %s restarted and ready: %w", s.workerPod.Name, lastErr)
 			}
-			return fmt.Errorf("wait for worker pod %s restarted and ready: timed out after %s", s.workerPod.Name, systemWorkerRestartTimeout)
+			return fmt.Errorf("wait for worker pod %s restarted and ready: timed out after %s", s.workerPod.Name, timeout)
 		case <-ticker.C:
 		}
 	}
