@@ -101,8 +101,13 @@ RUN chown 0:0 /etc/enroot/enroot.conf && \
 # Install slurm pyxis plugin
 ARG SLURM_DEB_VERSION
 ARG PYXIS_VERSION
-RUN apt-get update && \
-    apt -y install nvslurm-plugin-pyxis=${SLURM_DEB_VERSION}-${PYXIS_VERSION}-1 && \
+COPY ansible/pyxis.yml /opt/ansible/pyxis.yml
+COPY ansible/roles/pyxis /opt/ansible/roles/pyxis
+RUN cd /opt/ansible && \
+    ansible-playbook -i inventory/ -c local \
+      -e "slurm_apt_version=${SLURM_DEB_VERSION}" \
+      -e "pyxis_version=${PYXIS_VERSION}" \
+      pyxis.yml && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 

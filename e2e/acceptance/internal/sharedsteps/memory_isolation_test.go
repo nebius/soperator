@@ -47,9 +47,29 @@ func TestMemoryReservationHookHandlesFocusedScenarioLocations(t *testing.T) {
 	}
 }
 
+const memoryJobLimit = int64(1024 * 1024 * 1024)
+
 func memoryTestSnapshot() memorySnapshot {
 	return memorySnapshot{Cgroup: "/sys/fs/cgroup/slurm/job_42", Maximum: strconv.FormatInt(memoryJobLimit, 10),
 		Current: memoryJobLimit / 3, Events: map[string]int64{"max": 0, "oom": 0, "oom_kill": 0}}
+}
+
+func TestMemoryUsesConfiguredWorkerLimit(t *testing.T) {
+	for _, limit := range []int64{8193 * 1024 * 1024, 1435 * memoryJobLimit} {
+		state := memoryTestSnapshot()
+		state.Maximum, state.Current = strconv.FormatInt(limit, 10), limit/3
+		ready := memoryWorkload{PID: 123, StartTicks: "456"}
+		workload := ready
+		workload.Allocated, workload.HeldSeconds = limit/4, 3
+		require.NoError(t, validateMemoryBelow(workload, ready, state, limit))
+		state.Maximum = strconv.FormatInt(memoryJobLimit, 10)
+		require.Error(t, validateMemoryLimit(state, limit), "a 1GiB cap must not satisfy an all-memory request")
+		host := memoryTestHost()
+		host.Available = limit + memoryHeadroom
+		require.NoError(t, validateMemoryHostBaseline(host, limit))
+		host.Available--
+		require.Error(t, validateMemoryHostBaseline(host, limit))
+	}
 }
 
 func TestMemoryLimitRejectsMissingEnforcementAndUsableSwap(t *testing.T) {
@@ -63,21 +83,21 @@ func TestMemoryLimitRejectsMissingEnforcementAndUsableSwap(t *testing.T) {
 		func(s *memorySnapshot) { s.Swap = true },
 	} {
 		state := memoryTestSnapshot()
-		require.NoError(t, validateMemoryLimit(state))
+		require.NoError(t, validateMemoryLimit(state, memoryJobLimit))
 		change(&state)
-		require.Error(t, validateMemoryLimit(state))
+		require.Error(t, validateMemoryLimit(state, memoryJobLimit))
 	}
 	state := memoryTestSnapshot()
 	state.Swap = true
 	state.SwapLimits = map[string]string{"job": "max", "ancestor": "0"}
-	require.NoError(t, validateMemoryLimit(state), "an inherited swap prohibition is sufficient")
+	require.NoError(t, validateMemoryLimit(state, memoryJobLimit), "an inherited swap prohibition is sufficient")
 }
 
 func TestMemoryBelowLimitRequiresHeldMemoryInSameProcess(t *testing.T) {
 	ready := memoryWorkload{PID: 123, StartTicks: "456"}
 	workload := ready
 	workload.Allocated, workload.HeldSeconds = memoryJobLimit/4, 3
-	require.NoError(t, validateMemoryBelow(workload, ready, memoryTestSnapshot()))
+	require.NoError(t, validateMemoryBelow(workload, ready, memoryTestSnapshot(), memoryJobLimit))
 	for _, change := range []func(*memoryWorkload){
 		func(w *memoryWorkload) { w.PID++ },
 		func(w *memoryWorkload) { w.StartTicks = "reused PID" },
@@ -86,14 +106,14 @@ func TestMemoryBelowLimitRequiresHeldMemoryInSameProcess(t *testing.T) {
 	} {
 		invalid := workload
 		change(&invalid)
-		require.Error(t, validateMemoryBelow(invalid, ready, memoryTestSnapshot()))
+		require.Error(t, validateMemoryBelow(invalid, ready, memoryTestSnapshot(), memoryJobLimit))
 	}
 	state := memoryTestSnapshot()
 	state.Events["oom_kill"] = 1
-	require.Error(t, validateMemoryBelow(workload, ready, state))
+	require.Error(t, validateMemoryBelow(workload, ready, state, memoryJobLimit))
 	state = memoryTestSnapshot()
 	state.Current = workload.Allocated - 1
-	require.Error(t, validateMemoryBelow(workload, ready, state))
+	require.Error(t, validateMemoryBelow(workload, ready, state, memoryJobLimit))
 }
 
 func memoryTestOOM() memoryObservation {
@@ -113,34 +133,10 @@ func TestMemoryOOMRejectsTimeoutsAndUnrelatedKills(t *testing.T) {
 		func(o *memoryObservation) { o.After.Events["oom"] = o.Before.Events["oom"] },
 	} {
 		observation := memoryTestOOM()
-		require.NoError(t, validateMemoryOOM(observation, observation.Before.Cgroup), "transient kernel memory.max overshoot is allowed")
+		require.NoError(t, validateMemoryOOM(observation, observation.Before.Cgroup, memoryJobLimit), "transient kernel memory.max overshoot is allowed")
 		change(&observation)
-		require.Error(t, validateMemoryOOM(observation, observation.Before.Cgroup))
+		require.Error(t, validateMemoryOOM(observation, observation.Before.Cgroup, memoryJobLimit))
 	}
-}
-
-func TestMemoryNeighborRequiresFreshChecksumFromOriginalProcess(t *testing.T) {
-	ready := memoryWorkload{PID: 123, StartTicks: "456", Checksum: "original memory", Allocated: memoryNeighborHeld}
-	verified := ready
-	verified.Challenge = "new challenge"
-	require.NoError(t, validateMemoryNeighbor(ready, verified, verified.Challenge, memoryTestSnapshot(), memoryTestSnapshot()))
-	for _, change := range []func(*memoryWorkload){
-		func(w *memoryWorkload) { w.PID++ },
-		func(w *memoryWorkload) { w.StartTicks = "restarted" },
-		func(w *memoryWorkload) { w.Checksum = "corrupted" },
-		func(w *memoryWorkload) { w.Challenge = "old challenge" },
-		func(w *memoryWorkload) { w.Allocated = 0 },
-	} {
-		invalid := verified
-		change(&invalid)
-		require.Error(t, validateMemoryNeighbor(ready, invalid, verified.Challenge, memoryTestSnapshot(), memoryTestSnapshot()))
-	}
-	state := memoryTestSnapshot()
-	state.Events["oom_kill"]++
-	require.Error(t, validateMemoryNeighbor(ready, verified, verified.Challenge, memoryTestSnapshot(), state))
-	state = memoryTestSnapshot()
-	state.Current = memoryNeighborHeld - 1
-	require.Error(t, validateMemoryNeighbor(ready, verified, verified.Challenge, memoryTestSnapshot(), state))
 }
 
 func memoryTestHost() memoryHost {
@@ -164,7 +160,7 @@ func memoryTestHostAfter() memoryHost {
 
 func TestMemoryHostRequiresCompleteAttributedOOMAndStableServices(t *testing.T) {
 	before := memoryTestHost()
-	require.NoError(t, validateMemoryHostBaseline(before))
+	require.NoError(t, validateMemoryHostBaseline(before, memoryJobLimit))
 	for _, change := range []func(*memoryHost){
 		func(h *memoryHost) { h.BootID = "new boot" },
 		func(h *memoryHost) {
@@ -189,7 +185,7 @@ func TestMemoryHostRequiresCompleteAttributedOOMAndStableServices(t *testing.T) 
 		require.Error(t, validateMemoryHost(before, after, memoryTestSnapshot().Cgroup))
 	}
 	before.Available = memoryJobLimit
-	require.Error(t, validateMemoryHostBaseline(before))
+	require.Error(t, validateMemoryHostBaseline(before, memoryJobLimit))
 }
 
 func memoryTestHealth() memoryHealth {
@@ -245,11 +241,12 @@ func TestMemoryJobCommandsQuotePathsAndPreserveOOMExit(t *testing.T) {
 	require.NoError(t, os.Mkdir(directory, 0o755))
 	for _, execution := range []string{"native", "Enroot", "Docker"} {
 		command := "SLURM_JOB_ID=42\npython3() { return 0; }\ntimeout() { return 0; }\nsrun() { printf '<%s>\\n' \"$@\"; return 137; }\n" +
-			memoryJobCommand(directory, "target", execution, "owned-label")
+			memoryJobCommand(directory, execution, "owned-label", 1435*memoryJobLimit)
 		output, err := exec.CommandContext(t.Context(), "bash", "-c", command).CombinedOutput()
 		require.ErrorContains(t, err, "exit status 137", string(output))
 		assert.Contains(t, string(output), "<"+filepath.Join(directory, "probe.py")+">")
 		assert.Contains(t, string(output), "<"+directory+">")
+		assert.Contains(t, string(output), "<1540819517440>")
 		switch execution {
 		case "Enroot":
 			assert.Contains(t, string(output), "<--container-mounts="+directory+":"+directory+">")
@@ -423,7 +420,6 @@ func TestMemoryPreparesEnrootImageOutsideMeasuredJob(t *testing.T) {
 		assert.Contains(t, command, "--mem=4G")
 		assert.Contains(t, command, "ENROOT_MAX_PROCESSORS=2")
 		assert.Contains(t, command, "python3 --version")
-		assert.Equal(t, int64(1073741824), memoryJobLimit)
 	}
 }
 
@@ -472,7 +468,7 @@ func TestMemoryCleanupSurvivesCancellationAndReportsFailure(t *testing.T) {
 			s.workdir = "/artifacts/memory"
 			s.execution = "Docker"
 			s.containerLabel = "owned-label"
-			s.jobs = []memoryJob{{SbatchJob: framework.SbatchJob{ID: "42"}}, {SbatchJob: framework.SbatchJob{ID: "43"}}}
+			s.jobs = []memoryJob{{SbatchJob: framework.SbatchJob{ID: "42"}}}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			err := cleanupStepFamily(ctx, s)
@@ -483,7 +479,6 @@ func TestMemoryCleanupSurvivesCancellationAndReportsFailure(t *testing.T) {
 			}
 			commands := strings.Join(runtime.commands, "\n")
 			assert.Contains(t, commands, "scancel '42'")
-			assert.Contains(t, commands, "scancel '43'")
 			assert.Contains(t, commands, "observer.stop")
 			assert.Contains(t, commands, "label=soperator.e2e.memory=owned-label")
 			assert.Contains(t, commands, "docker rm -f 'owned-container'")

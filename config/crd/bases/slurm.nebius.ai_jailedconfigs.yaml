@@ -20,7 +20,7 @@ spec:
       name: Files Written
       type: string
     - description: Status of reconfiguration
-      jsonPath: .status.conditions[?(@.type=='UpdateActionsCompleted')].reason
+      jsonPath: .status.conditions[?(@.type=='Reconfigured')].reason
       name: Reconfiguration Status
       type: string
     - description: Path of the first item
@@ -113,21 +113,6 @@ spec:
                   type: object
                 type: array
                 x-kubernetes-list-type: atomic
-              updateActions:
-                description: |-
-                  updateActions are optional: it is a list of action to perform after materializing files
-                  They will be performed sequentially, in same order as in spec
-                  `Reconfigure` will call reconfigure endpoint and wait until slurmd restarts on every node
-                  See https://slurm.schedmd.com/rest_api.html#slurmV0044GetReconfigure
-                  See https://slurm.schedmd.com/rest_api.html#slurmV0044GetNodes
-                items:
-                  description: UpdateAction is a single action that can be performed
-                    after materializing files
-                  enum:
-                  - Reconfigure
-                  type: string
-                type: array
-                x-kubernetes-list-type: atomic
             required:
             - configMap
             type: object
@@ -135,11 +120,8 @@ spec:
             description: status defines the observed state of JailedConfig
             properties:
               appliedHash:
-                description: |-
-                  AppliedHash fingerprints the payload last written to the jail and, when the config asks for
-                  them, whose update actions completed. It is what lets a reconciliation tell a real config
-                  change from a re-run over identical content, so an unchanged config does not reconfigure the
-                  cluster again.
+                description: AppliedHash fingerprints the payload last written to
+                  the jail.
                 type: string
               conditions:
                 description: Current state of jailed config
@@ -201,6 +183,48 @@ spec:
                 x-kubernetes-list-map-keys:
                 - type
                 x-kubernetes-list-type: map
+              pendingReconfigure:
+                description: PendingReconfigure is set while a deferred reconfigure
+                  waits for the quiet window.
+                properties:
+                  deferredKey:
+                    description: DeferredKey is the deferred reconfigure key the wait
+                      is for.
+                    type: string
+                  lastChange:
+                    description: LastChange is when the deferred key last changed.
+                    format: date-time
+                    type: string
+                  since:
+                    description: Since is when the reconfigure first became due.
+                    format: date-time
+                    type: string
+                required:
+                - deferredKey
+                - lastChange
+                - since
+                type: object
+              reconfigured:
+                description: |-
+                  Reconfigured holds the reconfigure keys Slurm last re-read the files with. A reconfigure is
+                  owed while the keys on the ConfigMap differ from these. While a reconfigure runs, it holds only
+                  the time the reconfigure started: an attempt that is cut short then still owes one.
+                properties:
+                  deferredKey:
+                    description: |-
+                      DeferredKey is the deferred reconfigure key the ConfigMap carried when Slurm last re-read
+                      the files.
+                    type: string
+                  immediateKey:
+                    description: |-
+                      ImmediateKey is the immediate reconfigure key the ConfigMap carried when Slurm last re-read
+                      the files.
+                    type: string
+                  time:
+                    description: Time is when that reconfigure finished.
+                    format: date-time
+                    type: string
+                type: object
             type: object
         required:
         - spec

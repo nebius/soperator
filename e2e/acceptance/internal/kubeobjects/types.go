@@ -282,10 +282,23 @@ type JailedConfig struct {
 }
 
 type JailedConfigSpec struct {
+	// UpdateActions exists before Soperator 5.1.0 only.
 	UpdateActions []string `json:"updateActions"`
 }
 
+// JailedConfigReconfigured holds the reconfigure keys Slurm last re-read the files with.
+type JailedConfigReconfigured struct {
+	ImmediateKey string `json:"immediateKey"`
+	DeferredKey  string `json:"deferredKey"`
+}
+
+// ConfigMap is the part of a ConfigMap the scenarios read besides its data.
+type ConfigMap struct {
+	Metadata ObjectMeta `json:"metadata"`
+}
+
 type JailedConfigStatus struct {
-	AppliedHash string             `json:"appliedHash"`
-	Conditions  []metav1.Condition `json:"conditions"`
+	AppliedHash  string                    `json:"appliedHash"`
+	Reconfigured *JailedConfigReconfigured `json:"reconfigured"`
+	Conditions   []metav1.Condition        `json:"conditions"`
 }

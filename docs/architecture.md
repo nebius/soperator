@@ -193,9 +193,12 @@ The `namespaceConfig` setting in the `slurm-cluster` Helm chart maps to `SlurmCl
 | `enabled: true`, `configMapRef.name` set | Use `namespace.yaml` from the referenced ConfigMap |
 | `enabled: false` | Omit `NamespaceType` and stop managing `namespace.yaml`, regardless of `configMapRef` |
 
-`enabled` defaults to `true`. Each enabled mode uses a dedicated JailedConfig to materialize the selected
-ConfigMap's `namespace.yaml` key at `/etc/slurm/namespace.yaml`. A custom ConfigMap must be in the same Kubernetes
-namespace as the SlurmCluster. For example:
+`enabled` defaults to `true`. Each enabled mode uses a dedicated JailedConfig to materialize `namespace.yaml` at
+`/etc/slurm/namespace.yaml`. A referenced ConfigMap is not placed directly: the operator copies its `namespace.yaml`
+key into the Slurm configs ConfigMap whenever it changes. If the referenced ConfigMap or its key is missing, the last
+copy stays in place, a `NamespaceConfigMissing` warning event is recorded on the SlurmCluster, and the rest of the
+cluster keeps being reconciled. A custom ConfigMap must be in the same
+Kubernetes namespace as the SlurmCluster. For example:
 
 ```yaml
 namespaceConfig:

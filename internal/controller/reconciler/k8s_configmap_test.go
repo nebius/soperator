@@ -7,6 +7,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -142,4 +143,37 @@ func TestConfigMapReconciler_patch(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Annotations are applied in the same patch as the data, so a reconfigure key is never stored
+// without the content it was computed for. Annotations set by others are kept.
+func TestConfigMapReconciler_patch_Annotations(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = corev1.AddToScheme(scheme)
+
+	existing := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "test-configmap", Namespace: "test-namespace",
+			Annotations: map[string]string{"owned-by-someone-else": "kept", "key": "old"},
+		},
+		Data: map[string]string{"file": "old"},
+	}
+	desired := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "test-configmap", Namespace: "test-namespace",
+			Annotations: map[string]string{"key": "new"},
+		},
+		Data: map[string]string{"file": "new"},
+	}
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(existing).Build()
+	r := &ConfigMapReconciler{Reconciler: &Reconciler{Client: fakeClient, Scheme: scheme}}
+
+	patch, err := r.patch(existing, desired)
+	assert.NoError(t, err)
+	assert.NoError(t, fakeClient.Patch(t.Context(), existing, patch))
+
+	stored := &corev1.ConfigMap{}
+	assert.NoError(t, fakeClient.Get(t.Context(), client.ObjectKeyFromObject(existing), stored))
+	assert.Equal(t, map[string]string{"file": "new"}, stored.Data)
+	assert.Equal(t, map[string]string{"owned-by-someone-else": "kept", "key": "new"}, stored.Annotations)
 }
