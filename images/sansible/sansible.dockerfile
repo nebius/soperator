@@ -1,7 +1,8 @@
 # syntax=docker.io/docker/dockerfile-upstream:1.20.0
 
-# https://github.com/nebius/ml-containers/pull/138
-FROM cr.nebius.cloud/ml-containers/ansible_roles:noble-20261208082057 AS sansible
+ARG ANSIBLE_ROLES_BASE_IMAGE
+
+FROM ${ANSIBLE_ROLES_BASE_IMAGE} AS sansible
 
 # Install common packages
 RUN apt update && \
