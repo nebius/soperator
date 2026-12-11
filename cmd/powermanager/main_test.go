@@ -199,6 +199,11 @@ func TestParseNodeList(t *testing.T) {
 			input:   "invalid",
 			wantErr: true,
 		},
+		{
+			name:    "reversed range is an error, not an empty result",
+			input:   "worker-[5-0]",
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {
