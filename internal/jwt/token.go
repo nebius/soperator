@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -97,9 +98,7 @@ func (t *Token) WithAnnotations(annotations map[string]string) *Token {
 	}
 
 	t.meta.annotations = make(map[string]string, len(annotations))
-	for k, v := range annotations {
-		t.meta.annotations[k] = v
-	}
+	maps.Copy(t.meta.annotations, annotations)
 
 	return t
 }
