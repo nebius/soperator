@@ -718,7 +718,9 @@ jobs:
               registries=("$REGISTRY")
               if [[ "$UNSTABLE" == false ]]; then registries+=("$GHCR"); fi
               for registry in "${registries[@]}"; do
-                docker buildx imagetools create --tag "$registry/$image:$ALIAS" "$registry/$image:$TAG"
+                alias_ref="$registry/$image:$ALIAS"
+                docker buildx imagetools create --tag "$alias_ref" "$registry/$image:$TAG"
+                echo "- Pushed alias \`$alias_ref\`" >> "$GITHUB_STEP_SUMMARY"
                 docker buildx imagetools inspect --raw "$registry/$image:$TAG" > "$RUNNER_TEMP/explicit.json"
                 docker buildx imagetools inspect --raw "$registry/$image:$ALIAS" > "$RUNNER_TEMP/alias.json"
                 cmp "$RUNNER_TEMP/explicit.json" "$RUNNER_TEMP/alias.json"

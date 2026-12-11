@@ -483,6 +483,8 @@ run: manifests generate fmt vet ## Run a controller from your host with native t
 	IS_PROMETHEUS_CRD_INSTALLED=true IS_MARIADB_CRD_INSTALLED=true ENABLE_WEBHOOKS=false go run cmd/main.go \
 	 -log-level=debug -leader-elect=true -operator-namespace=soperator-system
 
+summarize_pushed_image = if [[ -n "$${GITHUB_STEP_SUMMARY:-}" ]]; then printf -- '- Pushed `%s`\n' "$(1)" >> "$$GITHUB_STEP_SUMMARY"; fi
+
 .PHONY: docker-build-and-push
 docker-build-and-push: ## Build and push docker images
 ifndef IMAGE_NAME
@@ -531,10 +533,11 @@ endif
 	else \
 		CACHE_REF="$(IMAGE_REPO)/$(IMAGE_NAME):$(VERSION_BASE)-slurm$(SLURM_VERSION)-cache-$(ARCH)"; \
 	fi; \
+	image_ref="$(IMAGE_REPO)/$(IMAGE_NAME):$(IMAGE_VERSION)-$(ARCH)"; \
 	docker buildx build \
 		--platform $(PLATFORM) \
 		--target $(IMAGE_NAME) \
-		-t "$(IMAGE_REPO)/$(IMAGE_NAME):$(IMAGE_VERSION)-$(ARCH)" \
+		-t "$$image_ref" \
 		-f images/$(DOCKERFILE) \
 		--build-arg SLURM_VERSION="$(SLURM_VERSION)" \
 		--build-arg SLURM_DEB_VERSION="$(SLURM_DEB_VERSION)" \
@@ -544,7 +547,8 @@ endif
 		--cache-to=type=registry,ref=$${CACHE_REF},mode=max \
 		$(DOCKER_BUILD_ARGS) \
 		"$$@" \
-		.
+		.; \
+	$(call summarize_pushed_image,$$image_ref)
 
 .PHONY: docker-create-manifest
 docker-create-manifest: ## Create and push multi-arch manifest from per-arch tags
@@ -570,6 +574,7 @@ endif
 	done; \
 	echo "Sources:$$IMAGES"; \
 	docker buildx imagetools create -t "$$NEBIUS_MANIFEST" $$IMAGES; \
+	$(call summarize_pushed_image,$$NEBIUS_MANIFEST); \
 	if [ -n "$${REGISTRY_WARMING_FILE:-}" ]; then \
 	  printf '%s\n' "$$NEBIUS_MANIFEST" >> "$$REGISTRY_WARMING_FILE" || echo "::warning::Cannot record image for warming"; \
 	else \
@@ -585,6 +590,7 @@ endif
 	    GITHUB_MANIFEST="$$GITHUB_REPO:$(IMAGE_VERSION)"; \
 	    echo "Creating GitHub manifest: $$GITHUB_MANIFEST"; \
 	    docker buildx imagetools create -t "$$GITHUB_MANIFEST" $$IMAGES; \
+	    $(call summarize_pushed_image,$$GITHUB_MANIFEST); \
 	    docker buildx imagetools inspect "$$GITHUB_MANIFEST"; \
 	  fi; \
 	fi
