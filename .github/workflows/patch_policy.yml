@@ -120,6 +120,12 @@ jobs:
           BASELINE: ${{ steps.baseline.outputs.tag }}
         run: python3 .github/scripts/check_patch_crds.py "$BASELINE"
 
+      - name: Check component versions
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        # The first parent of the PR merge commit is the base merged into it.
+        run: python3 .github/scripts/check_patch_component_versions.py 'HEAD^1'
+
       - name: Check Helm and Flux release compatibility
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         shell: bash
