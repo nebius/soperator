@@ -101,10 +101,18 @@ def read_components(ref):
     return parse_components(document, location)
 
 
+def slurm_release_line(version):
+    return ".".join(version.split(".", 2)[:2])
+
+
 def compare(before, after):
     errors = []
+    old_slurm_lines = {slurm_release_line(version) for version in before.slurm}
+    new_slurm_lines = {slurm_release_line(version) for version in after.slurm}
+    for line in sorted(old_slurm_lines - new_slurm_lines):
+        errors.append(f"Supported Slurm release line {line} was removed")
+
     for name, old_versions, new_versions in (
-        ("Slurm", before.slurm, after.slurm),
         ("Ubuntu", before.ubuntu, after.ubuntu),
         ("CUDA", before.cuda, after.cuda),
         ("Pyxis", before.pyxis, after.pyxis),
@@ -116,8 +124,10 @@ def compare(before, after):
         ("Slurm", before.slurm_builds, after.slurm_builds),
         ("jail", before.jail_builds, after.jail_builds),
     ):
-        for variant in sorted(old_builds - new_builds):
-            errors.append(f"Existing {name} build variant was removed: {', '.join(variant)}")
+        new_variants = {(slurm_release_line(slurm), *components) for slurm, *components in new_builds}
+        for slurm, *components in sorted(old_builds):
+            if (slurm_release_line(slurm), *components) not in new_variants:
+                errors.append(f"Existing {name} build variant was removed: {', '.join([slurm, *components])}")
     return errors
 
 

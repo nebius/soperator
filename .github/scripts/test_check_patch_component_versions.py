@@ -33,11 +33,10 @@ class ComponentVersionsTest(unittest.TestCase):
     def differences(self):
         return compare(parse_components(self.base, "base"), parse_components(self.candidate, "candidate"))
 
-    def add_slurm(self, version):
-        self.candidate["versions"]["slurm"].insert(0, version)
+    def replace_slurm(self, version):
+        self.candidate["versions"]["slurm"][0] = version
         for build in self.candidate["baseImages"].values():
-            variants = build["variants"]
-            variants.append({**variants[0], "slurm": version})
+            build["variants"][0]["slurm"] = version
 
     def add_new_defaults(self, slurm):
         versions = self.candidate["versions"]
@@ -58,7 +57,7 @@ class ComponentVersionsTest(unittest.TestCase):
 
         self.assertEqual(self.differences(), [])
 
-    def test_rejects_removal_of_existing_versions(self):
+    def test_rejects_removal_of_existing_non_slurm_versions(self):
         self.add_new_defaults("26.05.7-nebius-1")
         versions = self.candidate["versions"]
         for component in ("slurm", "ubuntu", "cuda"):
@@ -69,7 +68,6 @@ class ComponentVersionsTest(unittest.TestCase):
             build["variants"] = [variant for variant in build["variants"] if variant["ubuntu"] == "26.04"]
 
         self.assertCountEqual(self.differences(), [
-            "Supported Slurm 26.05.6-nebius-1 was removed",
             "Supported Ubuntu 24.04 was removed",
             "Supported CUDA 13.0.3 was removed",
             "Supported Pyxis 0.24.0 was removed",
@@ -77,10 +75,23 @@ class ComponentVersionsTest(unittest.TestCase):
             "Existing jail build variant was removed: 26.05.6-nebius-1, 24.04, 13.0.3",
         ])
 
-    def test_rejects_replacing_builds_with_a_different_slurm_patch_while_keeping_old_versions(self):
-        self.add_slurm("26.05.7-nebius-1")
-        for build in self.candidate["baseImages"].values():
-            del build["variants"][0]
+    def test_allows_replacing_slurm_with_a_patch_in_the_same_line(self):
+        self.replace_slurm("26.05.7-nebius-1")
+
+        self.assertEqual(self.differences(), [])
+
+    def test_rejects_replacing_an_existing_slurm_release_line(self):
+        self.replace_slurm("26.11.0-nebius-1")
+
+        self.assertCountEqual(self.differences(), [
+            "Supported Slurm release line 26.05 was removed",
+            "Existing Slurm build variant was removed: 26.05.6-nebius-1, 24.04",
+            "Existing jail build variant was removed: 26.05.6-nebius-1, 24.04, 13.0.3",
+        ])
+
+    def test_rejects_dropping_builds_for_a_slurm_line_that_is_still_declared(self):
+        self.replace_slurm("26.11.0-nebius-1")
+        self.candidate["versions"]["slurm"].append("26.05.6-nebius-1")
 
         self.assertCountEqual(self.differences(), [
             "Existing Slurm build variant was removed: 26.05.6-nebius-1, 24.04",
@@ -106,7 +117,7 @@ class ComponentVersionsTest(unittest.TestCase):
 
     @patch("check_patch_component_versions.read_components")
     def test_compares_pull_request_base_and_merge_commit(self, read):
-        self.add_slurm("26.05.7-nebius-1")
+        self.replace_slurm("26.05.7-nebius-1")
         read.side_effect = [parse_components(self.base, "base"), parse_components(self.candidate, "candidate")]
 
         with redirect_stdout(StringIO()):
