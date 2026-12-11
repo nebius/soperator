@@ -86,13 +86,13 @@ func NewPassiveChecks(info *framework.ClusterInfo, runtime framework.Runtime, sl
 }
 
 func (s *PassiveChecks) RegisterSteps(sc *godog.ScenarioContext) {
-	sc.Step(`^a worker is selected$`, s.aWorkerIsSelected)
+	sc.Step(`^a worker is selected$`, s.withWorkerReservation(s.aWorkerIsSelected))
 	sc.Step(`^a CPU-only Slurm job runs on the selected worker$`, s.aCPUOnlySlurmJobRunsOnTheSelectedWorker)
 	sc.Step(`^the CPU job Prolog check runner output is fresh and healthy$`, s.theCPUJobPrologCheckRunnerOutputIsFreshAndHealthy)
 	sc.Step(`^the CPU job Epilog check runner output is fresh and healthy$`, s.theCPUJobEpilogCheckRunnerOutputIsFreshAndHealthy)
 	sc.Step(`^GPU-only passive checks are not executed for the CPU job$`, s.gpuOnlyPassiveChecksAreNotExecutedForTheCPUJob)
 	sc.Step(`^the drop_page_cache passive check completed in Epilog$`, s.theDropPageCachePassiveCheckCompletedInEpilog)
-	sc.Step(`^an idle worker is selected$`, s.anIdleWorkerIsSelected)
+	sc.Step(`^an idle worker is selected$`, s.withWorkerReservation(s.anIdleWorkerIsSelected))
 	sc.Step(`^a whole-node Slurm job runs on the selected worker$`, s.aWholeNodeSlurmJobRunsOnTheSelectedWorker)
 	sc.Step(`^the drop_page_cache passive check completed in the whole-node job Epilog$`, s.theDropPageCachePassiveCheckCompletedInTheWholeNodeJobEpilog)
 	sc.Step(`^the drop_page_cache passive check is not executed in the CPU job Epilog$`, s.theDropPageCachePassiveCheckIsNotExecutedInTheCPUJobEpilog)
@@ -105,14 +105,14 @@ func (s *PassiveChecks) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the nvidia_libraries check passed in the CPU job Prolog$`, s.theNVIDIALibrariesCheckPassedInTheCPUJobProlog)
 	sc.Step(`^the selected worker no longer has alloc_mem_used reason$`, s.theSelectedWorkerNoLongerHasAllocMemUsedReason)
 	sc.Step(`^the selected worker is usable after alloc_mem_used$`, s.theSelectedWorkerIsUsableAfterAllocMemUsed)
-	sc.Step(`^a GPU worker is selected$`, s.aGPUWorkerIsSelected)
+	sc.Step(`^a GPU worker is selected$`, s.withWorkerReservation(s.aGPUWorkerIsSelected))
 	sc.Step(`^a small GPU Slurm job runs on the selected GPU worker$`, s.aSmallGPUSlurmJobRunsOnTheSelectedGPUWorker)
 	sc.Step(`^the GPU job health-check Prolog report is fresh and passing$`, s.theGPUJobHealthCheckPrologReportIsFreshAndPassing)
 	sc.Step(`^the GPU job health-check Epilog report is fresh and passing$`, s.theGPUJobHealthCheckEpilogReportIsFreshAndPassing)
 	sc.Step(`^HealthCheckProgram runs on the selected GPU worker$`, s.healthCheckProgramRunsOnTheSelectedGPUWorker)
 	sc.Step(`^the GPU HealthCheckProgram report is fresh and passing$`, s.theGPUHealthCheckProgramReportIsFreshAndPassing)
 	sc.Step(`^raw GPU health-check command outputs are present$`, s.rawGPUHealthCheckCommandOutputsArePresent)
-	sc.Step(`^two idle GPU workers are selected$`, s.twoIdleGPUWorkersAreSelected)
+	sc.Step(`^two idle GPU workers are selected$`, s.withWorkerReservation(s.twoIdleGPUWorkersAreSelected))
 	sc.Step(`^a Slurm job using every GPU on both workers runs$`, s.aSlurmJobUsingEveryGPUOnBothWorkersRuns)
 	sc.Step(`^each worker's Prolog GPU health-check report for the job is fresh and passing$`, s.eachWorkersPrologGPUHealthCheckReportForTheJobIsFreshAndPassing)
 	sc.Step(`^each worker's Epilog GPU health-check report for the job is fresh and passing$`, s.eachWorkersEpilogGPUHealthCheckReportForTheJobIsFreshAndPassing)
@@ -124,7 +124,7 @@ func (s *PassiveChecks) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the selected GPU worker no longer has the nvidia_libraries reason$`, s.theSelectedGPUWorkerNoLongerHasTheNVIDIALibrariesReason)
 	sc.Step(`^the selected GPU worker is usable after nvidia_libraries$`, s.theSelectedGPUWorkerIsUsableAfterNVIDIALibraries)
 	sc.Step(`^the periodic HealthCheckProgram has just completed on the selected GPU worker$`, s.thePeriodicHealthCheckProgramHasJustCompletedOnTheSelectedGPUWorker)
-	sc.Step(`^the powered-up GPU workers are selected for periodic health checks$`, s.thePoweredUpGPUWorkersAreSelectedForPeriodicHealthChecks)
+	sc.Step(`^the powered-up GPU workers are selected for periodic health checks$`, s.withWorkerReservation(s.thePoweredUpGPUWorkersAreSelectedForPeriodicHealthChecks))
 	sc.Step(`^a new periodic GPU health check completes on every selected GPU worker$`, s.aNewPeriodicGPUHealthCheckCompletesOnEverySelectedGPUWorker)
 	sc.Step(`^every new periodic GPU health-check report is passing$`, s.everyNewPeriodicGPUHealthCheckReportIsPassing)
 	sc.Step(`^every new periodic GPU health-check report has metadata matching its worker$`, s.everyNewPeriodicGPUHealthCheckReportHasMetadataMatchingItsWorker)
@@ -140,21 +140,21 @@ func (s *PassiveChecks) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the selected GPU worker is usable after alloc_gpus_busy$`, s.theSelectedGPUWorkerIsUsableAfterAllocGPUsBusy)
 }
 
+// Manual HealthCheckProgram runs must own their workers too, so they cannot
+// satisfy another scenario's periodic assertions, even in standalone runs.
+func (s *PassiveChecks) withWorkerReservation(selectWorkers func(context.Context) error) func(context.Context) (context.Context, error) {
+	return func(ctx context.Context) (context.Context, error) {
+		if !framework.HasWorkerReservation(ctx) {
+			ctx = framework.WithWorkerReservation(ctx, framework.NewReservationManager(), "passive checks")
+		}
+		return ctx, selectWorkers(ctx)
+	}
+}
+
 func (s *PassiveChecks) CleanupAndReset(ctx context.Context) {
 	s.cleanupAndResetNVIDIALibraryFault(ctx)
-	if !s.multiNodeGPUJob.IsZero() {
-		// A job that failed or timed out may still hold both workers.
-		if err := s.slurm.CancelJob(ctx, s.multiNodeGPUJob.ID, passiveGPUJobTimeout); err != nil {
-			s.runtime.Logf("cleanup: cancel multi-node GPU job %s: %v", s.multiNodeGPUJob.ID, err)
-		}
-	}
-	if !s.wholeNodeJob.IsZero() {
-		// A job that never started would later take a whole worker away from another scenario.
-		if err := s.slurm.CancelJob(ctx, s.wholeNodeJob.ID, passiveCPUJobTimeout); err != nil {
-			framework.RecordWorkerCleanupError(ctx, err)
-			s.runtime.Logf("cleanup: cancel whole-node job %s: %v", s.wholeNodeJob.ID, err)
-		}
-	}
+	cancelUnreservedJob(ctx, s.runtime, s.slurm, s.multiNodeGPUJob.ID, passiveGPUJobTimeout)
+	cancelUnreservedJob(ctx, s.runtime, s.slurm, s.wholeNodeJob.ID, passiveCPUJobTimeout)
 	s.cleanupAndResetAllocMem(ctx)
 	s.cleanupAndResetAllocGPU(ctx)
 	s.cleanupAndResetTmpfs(ctx)
@@ -366,7 +366,7 @@ func (s *PassiveChecks) anAllMemorySlurmJobIsSubmittedToTheSelectedWorker(ctx co
 		Nodes:        1,
 		Nodelist:     []string{s.worker.Name},
 		TasksPerNode: 1,
-		ExtraFlags:   []string{"--mem=0", "--no-requeue"},
+		Args:         []string{"--mem=0", "--no-requeue"},
 		Wrap:         "true",
 	})
 	if err != nil {
@@ -639,7 +639,7 @@ func (s *PassiveChecks) aFullNodeGPUSlurmJobIsSubmittedToTheSelectedGPUWorker(ct
 		Nodelist:     []string{s.gpuWorker.Name},
 		GPUsPerNode:  s.gpuCount,
 		TasksPerNode: 1,
-		ExtraFlags:   []string{"--no-requeue"},
+		Args:         []string{"--no-requeue"},
 		Wrap:         "true",
 	})
 	if err != nil {
@@ -709,7 +709,7 @@ func (s *PassiveChecks) cleanupAndResetAllocMem(ctx context.Context) {
 			}
 		}
 		if err := s.removeMemoryPressure(ctx); err != nil {
-			s.runtime.Logf("cleanup: remove alloc_mem_used memory pressure: %v", err)
+			reportCleanupErrorf(ctx, s.runtime, "remove alloc_mem_used memory pressure: %w", err)
 		}
 		if s.worker.Name != "" {
 			if err := runManualHCProgram(ctx, s.runtime, s.worker); err != nil {
@@ -732,7 +732,7 @@ func (s *PassiveChecks) cleanupAndResetAllocGPU(ctx context.Context) {
 			}
 		}
 		if err := s.stopUnmanagedGPUWorkload(ctx); err != nil {
-			s.runtime.Logf("cleanup: stop unmanaged GPU workload: %v", err)
+			reportCleanupErrorf(ctx, s.runtime, "stop unmanaged GPU workload: %w", err)
 		}
 		if s.gpuWorker.Name != "" {
 			if err := runManualHCProgram(ctx, s.runtime, s.gpuWorker); err != nil {

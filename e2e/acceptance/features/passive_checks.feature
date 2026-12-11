@@ -95,8 +95,7 @@ Feature: Passive checks
       | libcuda.so.1      | a truncated file | file too short |
       | libnvidia-ml.so.1 | a corrupt file   | not loadable   |
 
-  # Sequential: Asserts periodic GPU health on every GPU worker selected outside shared ownership.
-  @gpu @soperator_version_>=5.0.0 @sequential
+  @gpu @soperator_version_>=5.0.0
   Scenario: Periodic HealthCheckProgram passes GPU health checks on all GPU workers
     Given the powered-up GPU workers are selected for periodic health checks
     When a new periodic GPU health check completes on every selected GPU worker
