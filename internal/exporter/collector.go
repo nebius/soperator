@@ -113,6 +113,8 @@ func newMetricsCollector(
 		"state_is_powering_down",
 		"state_is_powering_up",
 		"state_is_power_up",
+		"state_is_reboot_requested",
+		"state_is_reboot_issued",
 		"is_unavailable",
 		"reservation_name",
 		"address",
@@ -652,7 +654,9 @@ func (c *MetricsCollector) slurmNodeMetrics(
 				boolToLabelValue(node.IsPoweringDownState()),  // New flag: use empty string instead of "false"
 				boolToLabelValue(node.IsPoweringUpState()),    // New flag: use empty string instead of "false"
 				boolToLabelValue(node.IsPowerUpState()),       // New flag: use empty string instead of "false"
-				boolToLabelValue(isNodeUnavailable(node)),     // New flag: use empty string instead of "false"
+				boolToLabelValue(node.IsRebootRequestedState()),
+				boolToLabelValue(node.IsRebootIssuedState()),
+				boolToLabelValue(isNodeUnavailable(node)), // New flag: use empty string instead of "false"
 				trimReservationName(node.Reservation),
 				node.Address,
 				reason,

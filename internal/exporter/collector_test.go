@@ -213,7 +213,7 @@ func TestMetricsCollector_Describe(t *testing.T) {
 	}
 
 	// Base metrics
-	assert.Contains(t, found, `Desc{fqName: "slurm_node_info", help: "Slurm node info", unit: "", constLabels: {}, variableLabels: {node_name,instance_id,nodeset_name,state_base,state_is_drain,state_is_maintenance,state_is_reserved,state_is_completing,state_is_fail,state_is_planned,state_is_not_responding,state_is_invalid,state_is_cloud,state_is_power_down,state_is_power_drain,state_is_powered_down,state_is_powering_down,state_is_powering_up,state_is_power_up,is_unavailable,reservation_name,address,reason,comment}}`)
+	assert.Contains(t, found, `Desc{fqName: "slurm_node_info", help: "Slurm node info", unit: "", constLabels: {}, variableLabels: {node_name,instance_id,nodeset_name,state_base,state_is_drain,state_is_maintenance,state_is_reserved,state_is_completing,state_is_fail,state_is_planned,state_is_not_responding,state_is_invalid,state_is_cloud,state_is_power_down,state_is_power_drain,state_is_powered_down,state_is_powering_down,state_is_powering_up,state_is_power_up,state_is_reboot_requested,state_is_reboot_issued,is_unavailable,reservation_name,address,reason,comment}}`)
 	assert.Contains(t, found, `Desc{fqName: "slurm_node_cpus_total", help: "Total CPUs on the node", unit: "", constLabels: {}, variableLabels: {node_name}}`)
 	assert.Contains(t, found, `Desc{fqName: "slurm_node_cpus_allocated", help: "CPUs allocated on the node", unit: "", constLabels: {}, variableLabels: {node_name}}`)
 	assert.Contains(t, found, `Desc{fqName: "slurm_node_cpus_idle", help: "Idle CPUs on the node", unit: "", constLabels: {}, variableLabels: {node_name}}`)
@@ -461,6 +461,74 @@ func TestMetricsCollector_Collect_Success(t *testing.T) {
 
 		mockClient.AssertExpectations(t)
 	})
+}
+
+func TestMetricsCollector_NodeRebootFlags(t *testing.T) {
+	cases := []struct {
+		name         string
+		rebootStates []api.V0044NodeState
+		requested    string
+		issued       string
+	}{
+		{
+			name:         "reboot requested",
+			rebootStates: []api.V0044NodeState{api.V0044NodeStateREBOOTREQUESTED},
+			requested:    "true",
+		},
+		{
+			name:         "reboot issued",
+			rebootStates: []api.V0044NodeState{api.V0044NodeStateREBOOTISSUED},
+			issued:       "true",
+		},
+		{
+			name:         "both reboot flags",
+			rebootStates: []api.V0044NodeState{api.V0044NodeStateREBOOTREQUESTED, api.V0044NodeStateREBOOTISSUED},
+			requested:    "true",
+			issued:       "true",
+		},
+		{name: "reboot flags cleared"},
+	}
+
+	mockClient := &fake.MockClient{}
+	collector := newTestMetricsCollector(mockClient)
+	registry := prometheus.NewRegistry()
+	require.NoError(t, registry.Register(collector))
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			node := testNode("worker-0")
+			node.States[api.V0044NodeStateDRAIN] = struct{}{}
+			for _, state := range tc.rebootStates {
+				node.States[state] = struct{}{}
+			}
+			mockClient.EXPECT().ListNodes(mock.Anything).Return([]slurmapi.Node{node}, nil).Once()
+			require.NoError(t, collector.refreshNodes(t.Context(), nextNodesSequence(collector)))
+
+			families, err := registry.Gather()
+			require.NoError(t, err)
+			var nodeMetrics []*dto.Metric
+			for _, family := range families {
+				if family.GetName() == "slurm_node_info" {
+					nodeMetrics = family.GetMetric()
+					break
+				}
+			}
+			require.Len(t, nodeMetrics, 1)
+			metric := nodeMetrics[0]
+			assert.Equal(t, 1.0, metric.GetGauge().GetValue())
+			labels := make(map[string]string, len(metric.GetLabel()))
+			for _, label := range metric.GetLabel() {
+				labels[label.GetName()] = label.GetValue()
+			}
+			assert.Subset(t, labels, map[string]string{
+				"node_name":                 node.Name,
+				"state_base":                "IDLE",
+				"state_is_drain":            "true",
+				"state_is_reboot_requested": tc.requested,
+				"state_is_reboot_issued":    tc.issued,
+			})
+		})
+	}
 }
 
 func TestMetricsCollector_NodeFails(t *testing.T) {
