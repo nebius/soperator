@@ -12,22 +12,8 @@ import (
 const multiNodeGPUWorkerCount = 2
 
 func (s *PassiveChecks) twoIdleGPUWorkersAreSelected(ctx context.Context) error {
-	snapshot, err := s.selector.Snapshot(ctx)
-	if err != nil {
-		return fmt.Errorf("inspect workers for a multi-node GPU job: %w", err)
-	}
 	// One NodeSet keeps the GPU count, and so "every GPU", the same on both workers.
-	var workers []framework.WorkerInfo
-	if framework.HasWorkerReservation(ctx) {
-		var nodeSet string
-		if nodeSet, err = gpuNodeSetWithReplicas(snapshot, multiNodeGPUWorkerCount); err == nil {
-			workers, err = s.selector.Acquire(ctx, framework.WorkerRequirements{
-				Kind: "GPU", Count: multiNodeGPUWorkerCount, NodeSet: nodeSet, Idle: true,
-			})
-		}
-	} else {
-		workers, err = pickIdleGPUWorkers(snapshot, multiNodeGPUWorkerCount, true)
-	}
+	workers, err := selectIdleGPUWorkers(ctx, s.selector, multiNodeGPUWorkerCount, true)
 	if err != nil {
 		return framework.SkipIfInsufficientWorkers(s.runtime, err)
 	}
