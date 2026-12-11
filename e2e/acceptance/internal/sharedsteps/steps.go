@@ -31,7 +31,7 @@ func RegisterAll(sc *godog.ScenarioContext, info *framework.ClusterInfo, runtime
 		NewLoginUserIsolation(info, runtime, kubectl),
 		NewMemoryIsolation(info, runtime, slurm, kubectl, selector),
 		NewTailscale(info, runtime, kubectl),
-		NewObservability(kubectl),
+		NewObservability(kubectl, runtime),
 		NewInternalSSH(runtime, selector),
 		NewSSSD(info, runtime, slurm, kubectl, selector),
 		NewPAMSlurmAdopt(info, runtime, slurm, kubectl, selector),

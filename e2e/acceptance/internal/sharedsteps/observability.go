@@ -14,14 +14,17 @@ const observabilityNamespace = "monitoring-system"
 
 type Observability struct {
 	kubectl *framework.KubectlClient
+	runtime framework.Runtime
 }
 
-func NewObservability(kubectl *framework.KubectlClient) *Observability {
-	return &Observability{kubectl: kubectl}
+func NewObservability(kubectl *framework.KubectlClient, runtime framework.Runtime) *Observability {
+	return &Observability{kubectl: kubectl, runtime: runtime}
 }
 
 func (s *Observability) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the kube-state-metrics VMServiceScrape carries the soperator scrape endpoints$`, s.checkKubeStateMetricsScrape)
+	sc.Step(`^VMStack successfully scrapes the expected metrics endpoints$`, s.checkVMStackScraping)
+	sc.Step(`^VMStack successfully sends metrics to each configured remote write destination$`, s.checkVMStackRemoteWrite)
 }
 
 func (s *Observability) CleanupAndReset(ctx context.Context) {}
