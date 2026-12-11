@@ -51,7 +51,7 @@ RELEASE_NOTES_FILE		= release-notes/$(VERSION_BASE).md
 IMAGE_REPO				= $(NEBIUS_REPO)
 
 # For version sync test
-VALUES_VERSION		= $(shell $(YQ) '.images.slurmctld' helm/slurm-cluster/values.yaml | awk -F':' '{print $$2}' | awk -F'-' '{print $$1}')
+VALUES_VERSION		= $(shell $(YQ) '.tag' helm/slurm-cluster/image-release.yaml | awk -F'-' '{print $$1}')
 NFS_CHART_VERSION	= $(shell $(YQ) '.version' helm/nfs-server/Chart.yaml)
 NFS_IMAGE_TAG		= $(shell $(YQ) '.image.tag' helm/nfs-server/values.yaml)
 
@@ -218,7 +218,11 @@ get-operator-tag-version:
 get-image-version:
 	@echo '$(IMAGE_VERSION)'
 
-jail_base_image = ((strenv(CUDA_VERSION) | select(length > 0)) // .defaults.cudaByUbuntu[strenv(UBUNTU_VERSION)]) as $$cuda \
+# cudaByUbuntu accepts a version or an ordered list whose first entry is the default.
+cuda_versions = [.] | flatten(1)
+default_cuda = $(cuda_versions) | .[0]
+
+jail_base_image = ((strenv(CUDA_VERSION) | select(length > 0)) // (.defaults.cudaByUbuntu[strenv(UBUNTU_VERSION)] | $(default_cuda))) as $$cuda \
 	| select($$cuda | tag == "!!str" and length > 0) // error("missing default CUDA for Ubuntu \(strenv(UBUNTU_VERSION))") \
 	| .baseImages.slurmTrainingDiag \
 	| select(.repository | tag == "!!str" and length > 0) // error("missing jail base repository") \
@@ -260,8 +264,11 @@ get-pyxis-version: yq
 	@$(read_pyxis_version)
 
 validate_chart_defaults = . as $$r | (.versions.ubuntu | select(any_c(. == $$r.defaults.ubuntu)) // error("unsupported default Ubuntu: \($$r.defaults.ubuntu)")) \
-	| $$r.versions.ubuntu[] as $$os | $$r.defaults.cudaByUbuntu[$$os] as $$cuda \
-	| ($$r.versions.cuda | select(any_c(. == $$cuda)) // error("unsupported default CUDA \($$cuda) for Ubuntu \($$os)")) \
+	| $$r.versions.ubuntu[] as $$os | $$r.defaults.cudaByUbuntu[$$os] | $(cuda_versions) \
+	| select(length > 0 and length == (unique | length) and all_c(tag == "!!str" and length > 0)) \
+	  // error("expected a CUDA version or a non-empty list of distinct versions for Ubuntu \($$os)") \
+	| .[] as $$cuda \
+	| ($$r.versions.cuda | select(any_c(. == $$cuda)) // error("unsupported CUDA \($$cuda) for Ubuntu \($$os)")) \
 	| [$$r.baseImages.slurmTrainingDiag.variants[] | select(.slurm == $$r.versions.slurm[0] and .ubuntu == $$os and .cuda == $$cuda)] \
 	| select(length == 1) // error("expected one jail variant for Slurm \($$r.versions.slurm[0]), Ubuntu \($$os), CUDA \($$cuda)")
 
@@ -361,16 +368,12 @@ sync-version: validate-release ## Sync versions from file
 	@$(YQ) -i ".annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" = \"$(SLURM_VERSION)\" | .annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" style=\"double\"" "$(CHART_FLUXCD_PATH)/Chart.yaml"
 	@# endregion helm chart Slurm version annotation
 #
+	@for chart in slurm-cluster nodesets soperator-activechecks; do \
+		cp hack/helm/_image-variant.tpl "helm/$$chart/templates/_image-variant.tpl" && \
+		$(YQ) '{"defaultUbuntu": .defaults.ubuntu, "cudaByUbuntu": (.defaults.cudaByUbuntu | .[] |= ($(default_cuda))), "variants": [.baseImages.slurmTrainingDiag.variants[] | select(.slurm == "$(SLURM_VERSION)") | {"ubuntu": .ubuntu, "cuda": .cuda}], "pyxis": .versions.libs.pyxis[0], "registry": "$(IMAGE_REPO)", "tag": "$(IMAGE_VERSION)"}' release.yaml > "helm/$$chart/image-release.yaml" || exit 1; \
+	done
 	@# region helm/slurm-cluster/values.yaml
 	@echo 'Syncing helm/slurm-cluster/values.yaml'
-	@$(YQ) -i '.cudaVersion = "$(DEFAULT_CUDA_VERSION)" | .cudaVersion style=""' helm/slurm-cluster/values.yaml
-	@$(SED_COMMAND) 's/\(\$$cudaVersion := default "\)[^"]*\(" .Values.cudaVersion\)/\1$(DEFAULT_CUDA_VERSION)\2/' helm/slurm-cluster/templates/slurm-cluster-cr.yaml
-	@$(YQ) -i ".images.slurmctld = \"$(IMAGE_REPO)/controller_slurmctld:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.slurmrestd = \"$(IMAGE_REPO)/slurmrestd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.slurmdbd = \"$(IMAGE_REPO)/controller_slurmdbd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.slurmd = \"$(IMAGE_REPO)/worker_slurmd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.sshd = \"$(IMAGE_REPO)/login_sshd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.munge = \"$(IMAGE_REPO)/munge:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.populateJailRepository = \"$(IMAGE_REPO)/populate_jail\"" "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.populateJailTag = \"$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.soperatorExporter = \"$(IMAGE_REPO)/soperator-exporter:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
@@ -381,22 +384,12 @@ sync-version: validate-release ## Sync versions from file
 	@# region helm/nodesets/values.yaml
 	@echo 'Syncing helm/nodesets/values.yaml'
 	@$(YQ) -i ".images.munge.repository = \"$(IMAGE_REPO)/munge\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".images.munge.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
 	@$(YQ) -i ".images.slurmd.repository = \"$(IMAGE_REPO)/worker_slurmd\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".images.slurmd.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].slurmd.image.repository = \"$(IMAGE_REPO)/worker_slurmd\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].slurmd.image.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].munge.image.repository = \"$(IMAGE_REPO)/munge\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].munge.image.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
 	@# endregion helm/nodesets/values.yaml
 
 	@# region helm/soperator-activechecks/values.yaml
+	@$(YQ) -i '.ncclTestsVersions = load("release.yaml").versions.libs.ncclTestsByCuda' helm/soperator-activechecks/values.yaml
 	@echo 'Syncing helm/soperator-activechecks/values.yaml'
-	@$(YQ) -i '.cudaVersion = "$(DEFAULT_CUDA_VERSION)" | .cudaVersion style="" | .ncclTestsVersions = load("release.yaml").versions.libs.ncclTestsByCuda' helm/soperator-activechecks/values.yaml
-	@$(YQ) -i ".images.munge = \"$(IMAGE_REPO)/munge:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
-	@$(YQ) -i ".images.k8sJob = \"$(IMAGE_REPO)/k8s_check_job:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
-	@$(YQ) -i ".images.sansible = \"$(IMAGE_REPO)/sansible:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
-	@$(YQ) -i ".images.slurmJob = \"$(IMAGE_REPO)/slurm_check_job:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
 	@# endregion helm/soperator-activechecks/values.yaml
 
 	@# region helm/nodeconfigurator/values.yaml
@@ -490,6 +483,8 @@ run: manifests generate fmt vet ## Run a controller from your host with native t
 	IS_PROMETHEUS_CRD_INSTALLED=true IS_MARIADB_CRD_INSTALLED=true ENABLE_WEBHOOKS=false go run cmd/main.go \
 	 -log-level=debug -leader-elect=true -operator-namespace=soperator-system
 
+summarize_pushed_image = if [[ -n "$${GITHUB_STEP_SUMMARY:-}" ]]; then printf -- '- Pushed `%s`\n' "$(1)" >> "$$GITHUB_STEP_SUMMARY"; fi
+
 .PHONY: docker-build-and-push
 docker-build-and-push: ## Build and push docker images
 ifndef IMAGE_NAME
@@ -538,10 +533,11 @@ endif
 	else \
 		CACHE_REF="$(IMAGE_REPO)/$(IMAGE_NAME):$(VERSION_BASE)-slurm$(SLURM_VERSION)-cache-$(ARCH)"; \
 	fi; \
+	image_ref="$(IMAGE_REPO)/$(IMAGE_NAME):$(IMAGE_VERSION)-$(ARCH)"; \
 	docker buildx build \
 		--platform $(PLATFORM) \
 		--target $(IMAGE_NAME) \
-		-t "$(IMAGE_REPO)/$(IMAGE_NAME):$(IMAGE_VERSION)-$(ARCH)" \
+		-t "$$image_ref" \
 		-f images/$(DOCKERFILE) \
 		--build-arg SLURM_VERSION="$(SLURM_VERSION)" \
 		--build-arg SLURM_DEB_VERSION="$(SLURM_DEB_VERSION)" \
@@ -551,7 +547,8 @@ endif
 		--cache-to=type=registry,ref=$${CACHE_REF},mode=max \
 		$(DOCKER_BUILD_ARGS) \
 		"$$@" \
-		.
+		.; \
+	$(call summarize_pushed_image,$$image_ref)
 
 .PHONY: docker-create-manifest
 docker-create-manifest: ## Create and push multi-arch manifest from per-arch tags
@@ -577,6 +574,7 @@ endif
 	done; \
 	echo "Sources:$$IMAGES"; \
 	docker buildx imagetools create -t "$$NEBIUS_MANIFEST" $$IMAGES; \
+	$(call summarize_pushed_image,$$NEBIUS_MANIFEST); \
 	if [ -n "$${REGISTRY_WARMING_FILE:-}" ]; then \
 	  printf '%s\n' "$$NEBIUS_MANIFEST" >> "$$REGISTRY_WARMING_FILE" || echo "::warning::Cannot record image for warming"; \
 	else \
@@ -592,6 +590,7 @@ endif
 	    GITHUB_MANIFEST="$$GITHUB_REPO:$(IMAGE_VERSION)"; \
 	    echo "Creating GitHub manifest: $$GITHUB_MANIFEST"; \
 	    docker buildx imagetools create -t "$$GITHUB_MANIFEST" $$IMAGES; \
+	    $(call summarize_pushed_image,$$GITHUB_MANIFEST); \
 	    docker buildx imagetools inspect "$$GITHUB_MANIFEST"; \
 	  fi; \
 	fi
@@ -711,7 +710,7 @@ release_fields = { \
     "VERSION_BASE": .versions.soperator, \
     "NFS_VERSION_BASE": .versions.nfsServer, \
     "SLURM_VERSION": .versions.slurm[0], \
-    "DEFAULT_CUDA_VERSION": (.defaults as $$d | $$d.cudaByUbuntu[$$d.ubuntu] // error("missing default CUDA for Ubuntu \($$d.ubuntu)")), \
+    "DEFAULT_CUDA_VERSION": (.defaults as $$d | ($$d.cudaByUbuntu[$$d.ubuntu] | $(default_cuda)) // error("missing default CUDA for Ubuntu \($$d.ubuntu)")), \
     "DEFAULT_UBUNTU_VERSION": .defaults.ubuntu, \
     "DEFAULT_PYXIS_VERSION": .versions.libs.pyxis[0], \
     "GITHUB_REPO": .registries.stable.github, \

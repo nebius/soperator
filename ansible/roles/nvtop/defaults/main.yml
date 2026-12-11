@@ -2,4 +2,4 @@
 
 nvtop_version_by_ubuntu_release:
   noble: 3.3.2-1+noble
-  resolute: 3.3.2-1+resolute
+  resolute: 3.4.0-1+resolute

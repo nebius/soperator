@@ -715,10 +715,16 @@ jobs:
             image=${target%%=*}
             make docker-create-manifest IMAGE_NAME="$image" IMAGE_VERSION="$TAG" UNSTABLE="$UNSTABLE"
             if [[ -n "$ALIAS" ]]; then
-              docker buildx imagetools create --tag "$REGISTRY/$image:$ALIAS" "$REGISTRY/$image:$TAG"
-              if [[ "$UNSTABLE" == false ]]; then
-                docker buildx imagetools create --tag "$GHCR/$image:$ALIAS" "$GHCR/$image:$TAG"
-              fi
+              registries=("$REGISTRY")
+              if [[ "$UNSTABLE" == false ]]; then registries+=("$GHCR"); fi
+              for registry in "${registries[@]}"; do
+                alias_ref="$registry/$image:$ALIAS"
+                docker buildx imagetools create --tag "$alias_ref" "$registry/$image:$TAG"
+                echo "- Pushed alias \`$alias_ref\`" >> "$GITHUB_STEP_SUMMARY"
+                docker buildx imagetools inspect --raw "$registry/$image:$TAG" > "$RUNNER_TEMP/explicit.json"
+                docker buildx imagetools inspect --raw "$registry/$image:$ALIAS" > "$RUNNER_TEMP/alias.json"
+                cmp "$RUNNER_TEMP/explicit.json" "$RUNNER_TEMP/alias.json"
+              done
             fi
           done
 
@@ -781,32 +787,56 @@ jobs:
         # language=bash
         run: make helmtest
 
-      - name: Verify rendered SlurmCluster and ActiveChecks images
+      - name: Verify rendered images for each Ubuntu and CUDA pair
         env:
           IMAGE_REGISTRY: ${{ needs.pre-build.outputs.image_registry }}
         # language=bash
         run: |
-          for chart in slurm-cluster soperator-activechecks; do
-            helm template transition "helm/$chart" --set clusterName=transition,slurmClusterRefName=transition |
-              bin/yq -N -r '.. | select(tag == "!!map" and has("image")) | .image' |
-              sort -u > "$RUNNER_TEMP/$chart.images"
+          charts=(slurm-cluster soperator-activechecks)
+          selections=(default)
           
-            inspected=0
-            while IFS= read -r image; do
-              case "$image" in
-                "$IMAGE_REGISTRY"/*)
-                  echo "Checking $chart image $image"
-                  docker buildx imagetools inspect "$image" >/dev/null
-                  inspected=$((inspected + 1)) ;;
-                cr.nebius.cloud/soperator-proxy-docker-io/prom/node-exporter:*|cr.nebius.cloud/soperator-proxy-docker-io/alpine/k8s:*)
-                  ;; # External images in the default renders.
-                *) echo "::error::$chart rendered unexpected image '$image'"; exit 1 ;;
-              esac
-            done < "$RUNNER_TEMP/$chart.images"
-            if (( inspected == 0 )); then
-              echo "::error::$chart rendered no images from $IMAGE_REGISTRY"
-              exit 1
-            fi
+          if [[ -f helm/nodesets/image-release.yaml ]]; then
+            charts+=(nodesets)
+            bin/yq -o=json helm/nodesets/image-release.yaml | jq -r '
+              . as $release | .variants[] |
+              if .cuda != $release.cudaByUbuntu[.ubuntu] then "ubuntuVersion=\(.ubuntu),cudaVersion=\(.cuda)"
+              elif .ubuntu != $release.defaultUbuntu then "ubuntuVersion=\(.ubuntu)"
+              else empty end' > "$RUNNER_TEMP/image-variants"
+            while IFS= read -r selection; do
+              selections+=("$selection")
+            done < "$RUNNER_TEMP/image-variants"
+          fi
+          
+          echo "Workflow $GITHUB_WORKFLOW_SHA, source $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          
+          for selection in "${selections[@]}"; do
+            args=()
+            if [[ "$selection" != default ]]; then args+=(--set-string "$selection"); fi
+            for chart in "${charts[@]}"; do
+              helm template transition "helm/$chart" --set clusterName=transition,slurmClusterRefName=transition "${args[@]}" |
+                bin/yq -N -r '.. | select(tag == "!!map" and has("image")) | .image |
+                  (select(tag == "!!str"), (select(tag == "!!map") | .repository + ":" + .tag))' |
+                sort -u > "$RUNNER_TEMP/$chart.images"
+          
+              inspected=0
+              while IFS= read -r image; do
+                case "$image" in
+                  "$IMAGE_REGISTRY"/*)
+                    echo "Checking $chart image $image for $selection"
+                    digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+                    echo "- \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+                    inspected=$((inspected + 1)) ;;
+                  cr.nebius.cloud/soperator-proxy-docker-io/prom/node-exporter:*|cr.nebius.cloud/soperator-proxy-docker-io/alpine/k8s:*|cr.nebius.cloud/soperator-proxy-docker-io/library/busybox@sha256:*)
+                    ;;
+                  *) echo "::error::$chart rendered unexpected image '$image'"; exit 1 ;;
+                esac
+              done < "$RUNNER_TEMP/$chart.images"
+              
+              if (( inspected == 0 )); then
+                echo "::error::$chart rendered no images from $IMAGE_REGISTRY"
+                exit 1
+              fi
+            done
           done
 
       - name: Push Helm charts

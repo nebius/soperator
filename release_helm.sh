@@ -52,11 +52,15 @@ chart() {
 
   echo "Pushing helm-${CHART_TARGET} to Container registry - ${OCI_REPO}"
   helm push "${RELEASE_PATH}/helm-${CHART_TARGET}" "${OCI_REPO}"
+  local chart_ref="${OCI_REPO#oci://}/helm-${CHART_NAME}:${CHART_VERSION//+/_}"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    echo "- Pushed chart \`oci://${chart_ref}\`" >> "$GITHUB_STEP_SUMMARY"
+  fi
   if [[ -n "${REGISTRY_WARMING_FILE:-}" ]]; then
-    printf '%s\n' "${OCI_REPO#oci://}/helm-${CHART_NAME}:${CHART_VERSION//+/_}" >> "$REGISTRY_WARMING_FILE" \
+    printf '%s\n' "$chart_ref" >> "$REGISTRY_WARMING_FILE" \
       || echo "::warning::Cannot record chart for warming"
   else
-    .github/actions/warm-registry/warm_registry.sh "${OCI_REPO#oci://}/helm-${CHART_NAME}:${CHART_VERSION//+/_}" \
+    .github/actions/warm-registry/warm_registry.sh "$chart_ref" \
       || echo "::warning::Registry warming failed"
   fi
 
