@@ -20,6 +20,7 @@ linters:
     - grouper # Group related constant/variable/import/type declarations.
     - inamedparam # Reports interfaces with unnamed method parameters.
     - interfacebloat # Detect interface declarations with too many methods.
+    - modernize # Suggest simplifications that use modern Go language and library features (the go fix analyzers).
     - nakedret # Find naked returns in functions larger than specified size.
     - nilerr # Find code returning nil when err is not nil.
     - nilnil # Detect redundant nil checks and nil returns.
@@ -42,6 +43,35 @@ linters:
           deny:
             - pkg: "github.com/pkg/errors"
               desc: "Use fmt.Errorf() with %w verb instead of pkg/errors for error wrapping"
+    modernize:
+      # Analyzers are adopted one by one: only slicescontains is on.
+      # To adopt another one, remove it from this list and fix what it reports.
+      disable:
+        - any
+        - atomictypes
+        - embedlit
+        - errorsastype
+        - forvar
+        - importcomment
+        - mapsloop
+        - minmax
+        - newexpr
+        - omitzero
+        - plusbuild
+        - rangeint
+        - reflecttypeassert
+        - reflecttypefor
+        - slicesbackward
+        - slicesclip
+        - slicessort
+        - stditerators
+        - stringscut
+        - stringscutprefix
+        - stringsseq
+        - stringsbuilder
+        - testingcontext
+        - unsafefuncs
+        - waitgroupgo
 
   disable:
     - dupl # Detect duplicate code.
