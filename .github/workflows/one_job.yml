@@ -785,28 +785,31 @@ jobs:
         # language=bash
         run: make helmtest
 
-      - name: Verify rendered images for each Ubuntu release
+      - name: Verify rendered images for each Ubuntu and CUDA pair
         env:
           IMAGE_REGISTRY: ${{ needs.pre-build.outputs.image_registry }}
         # language=bash
         run: |
           charts=(slurm-cluster soperator-activechecks)
-          releases=(default)
+          selections=(default)
           
           if [[ -f helm/nodesets/image-release.yaml ]]; then
             charts+=(nodesets)
-            bin/yq -er '.versions.ubuntu[]' release.yaml > "$RUNNER_TEMP/ubuntu-versions"
-            default_ubuntu=$(bin/yq -er '.defaults.ubuntu' release.yaml)
-            while IFS= read -r ubuntu; do
-              if [[ "$ubuntu" != "$default_ubuntu" ]]; then releases+=("$ubuntu"); fi
-            done < "$RUNNER_TEMP/ubuntu-versions"
+            bin/yq -o=json helm/nodesets/image-release.yaml | jq -r '
+              . as $release | .variants[] |
+              if .cuda != $release.cudaByUbuntu[.ubuntu] then "ubuntuVersion=\(.ubuntu),cudaVersion=\(.cuda)"
+              elif .ubuntu != $release.defaultUbuntu then "ubuntuVersion=\(.ubuntu)"
+              else empty end' > "$RUNNER_TEMP/image-variants"
+            while IFS= read -r selection; do
+              selections+=("$selection")
+            done < "$RUNNER_TEMP/image-variants"
           fi
           
           echo "Workflow $GITHUB_WORKFLOW_SHA, source $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           
-          for ubuntu in "${releases[@]}"; do
+          for selection in "${selections[@]}"; do
             args=()
-            if [[ "$ubuntu" != default ]]; then args+=(--set-string "ubuntuVersion=$ubuntu"); fi
+            if [[ "$selection" != default ]]; then args+=(--set-string "$selection"); fi
             for chart in "${charts[@]}"; do
               helm template transition "helm/$chart" --set clusterName=transition,slurmClusterRefName=transition "${args[@]}" |
                 bin/yq -N -r '.. | select(tag == "!!map" and has("image")) | .image |
@@ -817,7 +820,7 @@ jobs:
               while IFS= read -r image; do
                 case "$image" in
                   "$IMAGE_REGISTRY"/*)
-                    echo "Checking $chart image $image for Ubuntu $ubuntu"
+                    echo "Checking $chart image $image for $selection"
                     digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
                     echo "- \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
                     inspected=$((inspected + 1)) ;;

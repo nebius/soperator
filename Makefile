@@ -218,7 +218,11 @@ get-operator-tag-version:
 get-image-version:
 	@echo '$(IMAGE_VERSION)'
 
-jail_base_image = ((strenv(CUDA_VERSION) | select(length > 0)) // .defaults.cudaByUbuntu[strenv(UBUNTU_VERSION)]) as $$cuda \
+# cudaByUbuntu accepts a version or an ordered list whose first entry is the default.
+cuda_versions = [.] | flatten(1)
+default_cuda = $(cuda_versions) | .[0]
+
+jail_base_image = ((strenv(CUDA_VERSION) | select(length > 0)) // (.defaults.cudaByUbuntu[strenv(UBUNTU_VERSION)] | $(default_cuda))) as $$cuda \
 	| select($$cuda | tag == "!!str" and length > 0) // error("missing default CUDA for Ubuntu \(strenv(UBUNTU_VERSION))") \
 	| .baseImages.slurmTrainingDiag \
 	| select(.repository | tag == "!!str" and length > 0) // error("missing jail base repository") \
@@ -260,8 +264,11 @@ get-pyxis-version: yq
 	@$(read_pyxis_version)
 
 validate_chart_defaults = . as $$r | (.versions.ubuntu | select(any_c(. == $$r.defaults.ubuntu)) // error("unsupported default Ubuntu: \($$r.defaults.ubuntu)")) \
-	| $$r.versions.ubuntu[] as $$os | $$r.defaults.cudaByUbuntu[$$os] as $$cuda \
-	| ($$r.versions.cuda | select(any_c(. == $$cuda)) // error("unsupported default CUDA \($$cuda) for Ubuntu \($$os)")) \
+	| $$r.versions.ubuntu[] as $$os | $$r.defaults.cudaByUbuntu[$$os] | $(cuda_versions) \
+	| select(length > 0 and length == (unique | length) and all_c(tag == "!!str" and length > 0)) \
+	  // error("expected a CUDA version or a non-empty list of distinct versions for Ubuntu \($$os)") \
+	| .[] as $$cuda \
+	| ($$r.versions.cuda | select(any_c(. == $$cuda)) // error("unsupported CUDA \($$cuda) for Ubuntu \($$os)")) \
 	| [$$r.baseImages.slurmTrainingDiag.variants[] | select(.slurm == $$r.versions.slurm[0] and .ubuntu == $$os and .cuda == $$cuda)] \
 	| select(length == 1) // error("expected one jail variant for Slurm \($$r.versions.slurm[0]), Ubuntu \($$os), CUDA \($$cuda)")
 
@@ -363,7 +370,7 @@ sync-version: validate-release ## Sync versions from file
 #
 	@for chart in slurm-cluster nodesets soperator-activechecks; do \
 		cp hack/helm/_image-variant.tpl "helm/$$chart/templates/_image-variant.tpl" && \
-		$(YQ) '{"defaultUbuntu": .defaults.ubuntu, "cudaByUbuntu": .defaults.cudaByUbuntu, "variants": [.baseImages.slurmTrainingDiag.variants[] | select(.slurm == "$(SLURM_VERSION)") | {"ubuntu": .ubuntu, "cuda": .cuda}], "pyxis": .versions.libs.pyxis[0], "registry": "$(IMAGE_REPO)", "tag": "$(IMAGE_VERSION)"}' release.yaml > "helm/$$chart/image-release.yaml" || exit 1; \
+		$(YQ) '{"defaultUbuntu": .defaults.ubuntu, "cudaByUbuntu": (.defaults.cudaByUbuntu | .[] |= ($(default_cuda))), "variants": [.baseImages.slurmTrainingDiag.variants[] | select(.slurm == "$(SLURM_VERSION)") | {"ubuntu": .ubuntu, "cuda": .cuda}], "pyxis": .versions.libs.pyxis[0], "registry": "$(IMAGE_REPO)", "tag": "$(IMAGE_VERSION)"}' release.yaml > "helm/$$chart/image-release.yaml" || exit 1; \
 	done
 	@# region helm/slurm-cluster/values.yaml
 	@echo 'Syncing helm/slurm-cluster/values.yaml'
@@ -697,7 +704,7 @@ release_fields = { \
     "VERSION_BASE": .versions.soperator, \
     "NFS_VERSION_BASE": .versions.nfsServer, \
     "SLURM_VERSION": .versions.slurm[0], \
-    "DEFAULT_CUDA_VERSION": (.defaults as $$d | $$d.cudaByUbuntu[$$d.ubuntu] // error("missing default CUDA for Ubuntu \($$d.ubuntu)")), \
+    "DEFAULT_CUDA_VERSION": (.defaults as $$d | ($$d.cudaByUbuntu[$$d.ubuntu] | $(default_cuda)) // error("missing default CUDA for Ubuntu \($$d.ubuntu)")), \
     "DEFAULT_UBUNTU_VERSION": .defaults.ubuntu, \
     "DEFAULT_PYXIS_VERSION": .versions.libs.pyxis[0], \
     "GITHUB_REPO": .registries.stable.github, \
