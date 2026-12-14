@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Mirror a reviewed fork pull request to a branch of the main repository so CI runs with secrets.
+
+Only git is required. With an authenticated gh the mirror pull request is created
+automatically; without it the script prints a link that opens the prefilled form.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BRANCH_PREFIX = "fork-pr/"
+# Local refs outside refs/heads, so fetched fork commits never show up as branches.
+REVIEW_REFS = "refs/fork-pr-review"
+CI_PATH_PREFIX = ".github/"
+FULL_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+class MirrorError(Exception):
+    pass
+
+
+def run_gh(args):
+    result = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise MirrorError(f"gh {' '.join(args[:2])}: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def gh_available():
+    if not shutil.which("gh"):
+        return False
+    return subprocess.run(["gh", "auth", "status"], capture_output=True).returncode == 0
+
+
+def gh_api(path):
+    return json.loads(run_gh(["api", path]))
+
+
+def http_api(path):
+    request = urllib.request.Request(
+        f"https://api.github.com/{path}",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "fork-pr-mirror"},
+    )
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response)
+    except urllib.error.URLError as error:
+        raise MirrorError(f"query GitHub {path}: {error}") from error
+
+
+def mirror_branch(number):
+    return f"{BRANCH_PREFIX}{number}"
+
+
+def mirror_body(number):
+    return (
+        f"CI mirror of #{number}.\n\n"
+        "This pull request exists only to run CI with repository secrets for a pull request "
+        f"from a fork. Do not review or merge it. All discussion stays in #{number}."
+    )
+
+
+class Mirror:
+    """Operations on one repository; `api` and `gh` are injected so tests can replace them."""
+
+    def __init__(self, repo, remote, api, gh=None, cwd=None, out=print):
+        self.repo = repo
+        self.remote = remote
+        self.api = api
+        self.gh = gh
+        self.cwd = cwd
+        self.out = out
+
+    def git(self, *args, check=True):
+        result = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True)
+        if check and result.returncode != 0:
+            raise MirrorError(f"git {' '.join(args)}: {result.stderr.strip()}")
+        return result.stdout.strip()
+
+    def pull_request(self, number):
+        pr = self.api(f"repos/{self.repo}/pulls/{number}")
+        head_repo = (pr["head"].get("repo") or {}).get("full_name")
+        if head_repo == pr["base"]["repo"]["full_name"]:
+            raise MirrorError(f"PR #{number} is not from a fork, CI already runs for it")
+        return pr
+
+    def remote_branch_sha(self, number):
+        line = self.git("ls-remote", self.remote, f"refs/heads/{mirror_branch(number)}")
+        return line.split()[0] if line else ""
+
+    def fetch_refs(self, number, base, mirrored_sha):
+        """Fetch the PR head, its base branch and the current mirror branch into local review refs."""
+        refs = f"{REVIEW_REFS}/{number}"
+        refspecs = [
+            f"+refs/pull/{number}/head:{refs}/head",
+            f"+refs/heads/{base}:{refs}/base",
+        ]
+        if mirrored_sha:
+            refspecs.append(f"+refs/heads/{mirror_branch(number)}:{refs}/mirror")
+        self.git("fetch", "--no-tags", "--quiet", self.remote, *refspecs)
+        return self.git("rev-parse", f"{refs}/head")
+
+    def show(self, number):
+        pr = self.pull_request(number)
+        base = pr["base"]["ref"]
+        mirrored = self.remote_branch_sha(number)
+        head = self.fetch_refs(number, base, mirrored)
+        merge_base = self.git("merge-base", f"{REVIEW_REFS}/{number}/base", head)
+        files = self.git("diff", "--name-only", merge_base, head).splitlines()
+
+        self.out(f"PR #{number} ({pr['state']}), base {base}")
+        self.out(f"head:       {head}")
+        self.out(f"merge base: {merge_base}")
+        if not mirrored:
+            self.out(f"mirror:     {mirror_branch(number)} is not pushed yet")
+        elif mirrored == head:
+            self.out(f"mirror:     {mirror_branch(number)} is up to date")
+        else:
+            self.out(f"mirror:     {mirror_branch(number)} at {mirrored}")
+        self.out("")
+        self.out(f"Changed files ({len(files)}), '!' marks CI definitions:")
+        for path in files:
+            self.out(f"{'!' if path.startswith(CI_PATH_PREFIX) else ' '} {path}")
+        self.out("")
+        self.out(f"Full diff:  git diff {merge_base} {head}")
+        if mirrored and mirrored != head:
+            is_ancestor = subprocess.run(
+                ["git", "merge-base", "--is-ancestor", mirrored, head], cwd=self.cwd, capture_output=True,
+            ).returncode == 0
+            if is_ancestor:
+                self.out(f"New since the mirrored commit: git diff {mirrored} {head}")
+            else:
+                self.out("The mirrored commit is not an ancestor of the head (rebase or force push): "
+                         "review the full diff again.")
+
+    def mirror(self, number, reviewed, dry_run=False):
+        pr = self.pull_request(number)
+        if pr["state"] != "open":
+            raise MirrorError(f"PR #{number} is {pr['state']}")
+        base = pr["base"]["ref"]
+        branch = mirror_branch(number)
+        mirrored = self.remote_branch_sha(number)
+        head = self.fetch_refs(number, base, mirrored)
+
+        # Compared as text on purpose: a ref name or an abbreviation could resolve to a commit nobody reviewed.
+        reviewed = reviewed.lower()
+        if not FULL_SHA.fullmatch(reviewed):
+            raise MirrorError(f"--sha takes the full 40-character commit SHA that show printed, got {reviewed}")
+        if reviewed != head:
+            raise MirrorError(
+                f"PR #{number} head is {head}, not the reviewed {reviewed}: "
+                "review the new commits and run again"
+            )
+
+        if mirrored == head:
+            self.out(f"{branch} is already at {head}")
+        elif dry_run:
+            self.out(f"Would push {head} to {branch}")
+        else:
+            # The lease pins the value read above, so a concurrent push by another maintainer is not overwritten.
+            self.git("push", "--quiet", f"--force-with-lease=refs/heads/{branch}:{mirrored}",
+                     self.remote, f"{head}:refs/heads/{branch}")
+            self.out(f"Pushed {head} to {branch}")
+
+        owner = self.repo.split("/")[0]
+        head_filter = urllib.parse.quote(f"{owner}:{branch}", safe="")
+        existing = self.api(f"repos/{self.repo}/pulls?state=open&head={head_filter}")
+        if existing:
+            self.out(f"Mirror PR: {existing[0]['html_url']}")
+            return
+
+        title = f"CI mirror of #{number}"
+        body = mirror_body(number)
+        labels = [label["name"] for label in pr.get("labels", [])]
+        if dry_run:
+            self.out(f"Would open a draft mirror PR into {base} with labels: {', '.join(labels) or 'none'}")
+            return
+        if self.gh:
+            command = ["pr", "create", "--repo", self.repo, "--draft", "--base", base,
+                       "--head", branch, "--title", title, "--body", body]
+            for label in labels:
+                command.extend(["--label", label])
+            self.out(f"Mirror PR: {self.gh(command)}")
+            return
+
+        query = dict(quick_pull="1", title=title, body=body)
+        if labels:
+            query["labels"] = ",".join(labels)
+        link = (f"https://github.com/{self.repo}/compare/{base}...{branch}?"
+                + urllib.parse.urlencode(query, quote_via=urllib.parse.quote))
+        self.out("Open this link and choose 'Create draft pull request' in the button menu:")
+        self.out(link)
+
+    def cleanup(self, numbers, force=False, dry_run=False):
+        pattern = re.compile(rf"refs/heads/{re.escape(BRANCH_PREFIX)}(\d+)$")
+        listing = self.git("ls-remote", self.remote, f"refs/heads/{BRANCH_PREFIX}*")
+        pushed = sorted(int(match.group(1)) for line in listing.splitlines()
+                        if (match := pattern.search(line)))
+        missing = sorted(set(numbers) - set(pushed))
+        if missing:
+            raise MirrorError(f"no mirror branch for PR {', '.join(f'#{n}' for n in missing)}")
+        targets = numbers or pushed
+        if not targets:
+            self.out("No mirror branches")
+        for number in targets:
+            branch = mirror_branch(number)
+            state = self.api(f"repos/{self.repo}/pulls/{number}")["state"]
+            if state == "open" and not force:
+                self.out(f"{branch}: kept, PR #{number} is still open")
+                continue
+            if dry_run:
+                self.out(f"{branch}: would delete, PR #{number} is {state}")
+                continue
+            # Deleting the head branch makes GitHub close the mirror pull request.
+            self.git("push", "--quiet", self.remote, "--delete", branch)
+            for ref in self.git("for-each-ref", "--format=%(refname)", f"{REVIEW_REFS}/{number}").splitlines():
+                self.git("update-ref", "-d", ref)
+            self.out(f"{branch}: deleted, PR #{number} is {state}")
+
+
+def repo_from_remote(url):
+    match = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$", url)
+    if not match:
+        raise MirrorError(f"parse a GitHub repository from remote URL {url}, pass --repo")
+    return f"{match.group(1)}/{match.group(2)}"
+
+
+def parse_args(argv):
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--remote", default="origin", help="git remote of the main repository (default: origin)")
+    common.add_argument("--repo", help="owner/name of the main repository (default: taken from the remote URL)")
+    common.add_argument("--no-gh", action="store_true", help="do not use gh even when it is installed")
+
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    show = commands.add_parser("show", parents=[common],
+                               help="fetch a fork PR and print what has to be reviewed")
+    show.add_argument("number", type=int)
+
+    mirror = commands.add_parser("mirror", parents=[common],
+                                 help="push the reviewed commit to fork-pr/<N> and open the mirror PR")
+    mirror.add_argument("number", type=int)
+    mirror.add_argument("--sha", required=True, help="the commit that was reviewed")
+    mirror.add_argument("--dry-run", action="store_true")
+
+    cleanup = commands.add_parser("cleanup", parents=[common],
+                                  help="delete mirror branches of merged or closed PRs")
+    cleanup.add_argument("numbers", type=int, nargs="*", help="PR numbers (default: every mirror branch)")
+    cleanup.add_argument("--force", action="store_true", help="delete even when the PR is still open")
+    cleanup.add_argument("--dry-run", action="store_true")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    try:
+        use_gh = not args.no_gh and gh_available()
+        tool = Mirror(repo="", remote=args.remote, api=gh_api if use_gh else http_api,
+                      gh=run_gh if use_gh else None)
+        tool.repo = args.repo or repo_from_remote(tool.git("remote", "get-url", args.remote))
+        if args.command == "show":
+            tool.show(args.number)
+        elif args.command == "mirror":
+            tool.mirror(args.number, args.sha, dry_run=args.dry_run)
+        elif args.command == "cleanup":
+            tool.cleanup(args.numbers, force=args.force, dry_run=args.dry_run)
+        else:
+            raise AssertionError(f"unhandled command {args.command}")
+    except MirrorError as error:
+        sys.exit(f"error: {error}")
+
+
+if __name__ == "__main__":
+    main()
