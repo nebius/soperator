@@ -6,8 +6,12 @@ Feature: Observability stack
   # Sequential: Worker replacement and power changes alter the cluster-wide set of scrape targets.
   @soperator_version_>=5.0.0 @sequential
   Scenario: VMStack collects metrics from its configured targets
-    Then VMStack successfully scrapes the expected metrics endpoints
+    Given VMStack is enabled
+    Then every selected Prometheus monitor has a corresponding VictoriaMetrics scrape configuration
+    And each VMAgent replica reports exactly the expected targets with fresh successful scrapes and samples where expected
 
   @soperator_version_>=5.0.0
   Scenario: VMStack delivers metrics to each remote write destination
-    Then VMStack successfully sends metrics to each configured remote write destination
+    Given VMStack is enabled
+    And at least one remote write destination is configured
+    Then each VMAgent replica successfully sends new metrics to every configured destination

@@ -103,13 +103,9 @@ func (snapshot remoteWriteSnapshot) progressSince(baseline remoteWriteSnapshot) 
 	return false, waiting
 }
 
-func (s *Observability) checkVMStackRemoteWrite(ctx context.Context) error {
-	agent, err := s.vmStackAgent(ctx)
-	if err != nil {
-		return err
-	}
+func (s *Observability) requireRemoteWriteDestinations() error {
 	var destinations []string
-	for i, write := range agent.Spec.RemoteWrite {
+	for i, write := range s.agent.Spec.RemoteWrite {
 		dest, err := url.Parse(write.URL)
 		if err != nil || dest.Hostname() == "" || (dest.Scheme != "http" && dest.Scheme != "https") {
 			return fmt.Errorf("VMAgent has an invalid remote write URL at position %d", i+1)
@@ -119,7 +115,12 @@ func (s *Observability) checkVMStackRemoteWrite(ctx context.Context) error {
 	if len(destinations) == 0 {
 		return errors.New("VMAgent has no configured remote write destinations")
 	}
+	s.destinations = destinations
+	return nil
+}
 
+func (s *Observability) checkVMStackRemoteWrite(ctx context.Context) error {
+	agent, destinations := s.agent, s.destinations
 	baselines := make(map[types.UID]remoteWriteSnapshot)
 	return s.runtime.WaitFor(ctx, "successful sends to all vmagent remote write destinations", vmStackWait, vmStackPoll, func(ctx context.Context) (bool, error) {
 		pods, err := s.readyVMAgentPods(ctx, agent)

@@ -15,6 +15,10 @@ const observabilityNamespace = "monitoring-system"
 type Observability struct {
 	kubectl *framework.KubectlClient
 	runtime framework.Runtime
+
+	agent        vmAgent
+	pools        scrapePools
+	destinations []string
 }
 
 func NewObservability(kubectl *framework.KubectlClient, runtime framework.Runtime) *Observability {
@@ -23,11 +27,27 @@ func NewObservability(kubectl *framework.KubectlClient, runtime framework.Runtim
 
 func (s *Observability) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the kube-state-metrics VMServiceScrape carries the soperator scrape endpoints$`, s.checkKubeStateMetricsScrape)
-	sc.Step(`^VMStack successfully scrapes the expected metrics endpoints$`, s.checkVMStackScraping)
-	sc.Step(`^VMStack successfully sends metrics to each configured remote write destination$`, s.checkVMStackRemoteWrite)
+	sc.Given(`^VMStack is enabled$`, s.requireVMStackEnabled)
+	sc.Given(`^at least one remote write destination is configured$`, s.requireRemoteWriteDestinations)
+	sc.Then(`^every selected Prometheus monitor has a corresponding VictoriaMetrics scrape configuration$`, s.checkVMStackScrapeMonitors)
+	sc.Then(`^each VMAgent replica reports exactly the expected targets with fresh successful scrapes and samples where expected$`, s.checkVMStackScraping)
+	sc.Then(`^each VMAgent replica successfully sends new metrics to every configured destination$`, s.checkVMStackRemoteWrite)
 }
 
-func (s *Observability) CleanupAndReset(ctx context.Context) {}
+func (s *Observability) requireVMStackEnabled(ctx context.Context) error {
+	agent, err := s.vmStackAgent(ctx)
+	if err != nil {
+		return err
+	}
+	s.agent = agent
+	return nil
+}
+
+func (s *Observability) CleanupAndReset(context.Context) {
+	s.agent = vmAgent{}
+	s.pools = nil
+	s.destinations = nil
+}
 
 // The soperator-fluxcd chart passes the kube-state-metrics scrape config to the
 // victoria-metrics-k8s-stack chart under the `vmScrape` values key. Keys the
