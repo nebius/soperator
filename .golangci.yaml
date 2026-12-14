@@ -44,7 +44,7 @@ linters:
             - pkg: "github.com/pkg/errors"
               desc: "Use fmt.Errorf() with %w verb instead of pkg/errors for error wrapping"
     modernize:
-      # Analyzers are adopted one by one: only slicescontains is on.
+      # Analyzers are adopted one by one: the ones listed here are still off.
       # To adopt another one, remove it from this list and fix what it reports.
       disable:
         - any
@@ -53,7 +53,6 @@ linters:
         - errorsastype
         - forvar
         - importcomment
-        - mapsloop
         - minmax
         - newexpr
         - omitzero
