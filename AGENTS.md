@@ -8,9 +8,9 @@ in this project.
 - Use `$e2e-scenario-development` before designing, adding, or materially changing an E2E acceptance scenario.
 - Use `$release-notes` as the last step of every change, and plan this step when you plan the change. The skill decides whether the change needs release notes and which file to update.
 
-## Patch releases
+## Patch compatibility
 
-When working on a release branch, follow the [patch release checks and review guidance](docs/release-flow.md#patch-releases).
+When a change targets a `soperator-release-*` branch, follow the [patch compatibility rules](docs/patch-compatibility.md).
 
 ## Architecture
 
