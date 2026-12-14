@@ -15,3 +15,10 @@ Feature: Observability stack
     Given VMStack is enabled
     And at least one remote write destination is configured
     Then each VMAgent replica successfully sends new metrics to every configured destination
+
+  @soperator_version_>=5.0.0
+  Scenario: Grafana displays metrics from the local VMSingle
+    Given VMStack provides Grafana and a local VMSingle with Soperator dashboards
+    Then Grafana is ready
+    And Grafana has loaded the published Soperator dashboards
+    And the Soperator Version panel returns the cluster version from VMSingle

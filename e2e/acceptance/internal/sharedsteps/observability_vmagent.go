@@ -54,46 +54,60 @@ type vmStackFlags struct {
 			Enabled *bool `json:"enabled" yaml:"enabled"`
 		} `json:"vmStack" yaml:"vmStack"`
 	} `json:"observability" yaml:"observability"`
+	Soperator struct {
+		Enabled              *bool `json:"enabled" yaml:"enabled"`
+		MonitoringDashboards struct {
+			Enabled *bool `json:"enabled" yaml:"enabled"`
+		} `json:"monitoringDashboards" yaml:"monitoringDashboards"`
+	} `json:"soperator" yaml:"soperator"`
 }
 
-func (s *Observability) vmStackDisabled(ctx context.Context, parent vmChartRelease) (bool, error) {
-	var values vmStackFlags
-	for _, ref := range parent.Spec.ValuesFrom {
-		// A referenced Secret or targetPath may change the result. Skipping
-		// requires explicit evidence that observability was disabled.
+func (s *Observability) readObservabilityFlags(ctx context.Context, release vmChartRelease, values any) (bool, error) {
+	for _, ref := range release.Spec.ValuesFrom {
+		// Only skip when the effective flags can be determined from readable values.
 		if ref.Kind != "ConfigMap" || ref.TargetPath != "" {
 			return false, nil
 		}
-		args := []string{"get", "configmap", ref.Name, "-n", parent.Metadata.Namespace, "-o", "json"}
+		args := []string{"get", "configmap", ref.Name, "-n", release.Metadata.Namespace, "-o", "json"}
 		if ref.Optional {
 			args = append(args, "--ignore-not-found")
 		}
 		raw, err := s.runtime.Kubectl().Run(ctx, args...)
 		if err != nil {
-			return false, fmt.Errorf("read VMStack profile ConfigMap %s: %w", ref.Name, err)
+			return false, fmt.Errorf("read observability values ConfigMap %s: %w", ref.Name, err)
 		}
 		if strings.TrimSpace(raw) == "" && ref.Optional {
 			continue
 		}
 		var cm corev1.ConfigMap
 		if err := json.Unmarshal([]byte(raw), &cm); err != nil {
-			return false, fmt.Errorf("decode VMStack profile ConfigMap %s: %w", ref.Name, err)
+			return false, fmt.Errorf("decode observability values ConfigMap %s: %w", ref.Name, err)
 		}
 		key := ref.ValuesKey
 		if key == "" {
 			key = "values.yaml"
 		}
-		if err := yaml.Unmarshal([]byte(cm.Data[key]), &values); err != nil {
-			return false, fmt.Errorf("decode VMStack flags in ConfigMap %s", ref.Name)
+		if err := yaml.Unmarshal([]byte(cm.Data[key]), values); err != nil {
+			return false, fmt.Errorf("decode observability flags in ConfigMap %s", ref.Name)
 		}
 	}
-	if len(parent.Spec.Values) != 0 {
-		if err := json.Unmarshal(parent.Spec.Values, &values); err != nil {
-			return false, fmt.Errorf("decode VMStack flags in HelmRelease %s", parent.Metadata.Name)
+	if len(release.Spec.Values) != 0 {
+		if err := json.Unmarshal(release.Spec.Values, values); err != nil {
+			return false, fmt.Errorf("decode observability flags in HelmRelease %s", release.Metadata.Name)
 		}
 	}
-	flags := values.Observability
-	return flags.Enabled != nil && !*flags.Enabled || flags.VMStack.Enabled != nil && !*flags.VMStack.Enabled, nil
+	return true, nil
+}
+
+func explicitlyDisabled(enabled *bool) bool {
+	return enabled != nil && !*enabled
+}
+
+func (r vmChartRelease) targetNamespace() string {
+	if r.Spec.TargetNamespace != "" {
+		return r.Spec.TargetNamespace
+	}
+	return r.Metadata.Namespace
 }
 
 type vmAgent struct {
@@ -117,41 +131,64 @@ type vmAgent struct {
 	} `json:"spec"`
 }
 
-func (s *Observability) vmStackAgent(ctx context.Context) (vmAgent, error) {
+func (s *Observability) listObservabilityHelmReleases(ctx context.Context) ([]vmChartRelease, error) {
 	var releases observationList[vmChartRelease]
 	if err := s.kubectl.GetJSON(ctx, &releases, "get", "helmreleases", "-n", clusterCreationHelmNamespace, "-o", "json"); err != nil {
-		return vmAgent{}, fmt.Errorf("list HelmReleases for VMStack: %w", err)
+		return nil, fmt.Errorf("list HelmReleases for observability: %w", err)
 	}
-	var stack, parent *vmChartRelease
-	for _, release := range releases.Items {
-		switch release.Spec.Chart.Spec.Chart {
-		case vmStackChart:
-			if stack != nil {
-				return vmAgent{}, fmt.Errorf("identify VMStack HelmRelease: found both %s and %s", stack.Metadata.Name, release.Metadata.Name)
-			}
-			stack = &release
-		case "helm-soperator-fluxcd":
-			parent = &release
-		}
-	}
-	if stack == nil {
-		if parent != nil {
-			disabled, err := s.vmStackDisabled(ctx, *parent)
-			if err != nil {
-				return vmAgent{}, err
-			}
-			if disabled {
-				s.runtime.Logf("VMStack is disabled by the observability profile")
-				return vmAgent{}, godog.ErrSkip
-			}
-		}
-		return vmAgent{}, fmt.Errorf("find the %s HelmRelease in %s", vmStackChart, clusterCreationHelmNamespace)
-	}
+	return releases.Items, nil
+}
 
-	namespace := stack.Spec.TargetNamespace
-	if namespace == "" {
-		namespace = stack.Metadata.Namespace
+func findObservabilityHelmRelease(releases []vmChartRelease, chart string) (*vmChartRelease, error) {
+	var match *vmChartRelease
+	for _, release := range releases {
+		if release.Spec.Chart.Spec.Chart != chart {
+			continue
+		}
+		if match != nil {
+			return nil, fmt.Errorf("identify %s HelmRelease: found both %s and %s", chart, match.Metadata.Name, release.Metadata.Name)
+		}
+		match = &release
 	}
+	return match, nil
+}
+
+func (s *Observability) observabilityProfile(ctx context.Context, releases []vmChartRelease) (vmStackFlags, bool, error) {
+	var flags vmStackFlags
+	parent, err := findObservabilityHelmRelease(releases, "helm-soperator-fluxcd")
+	if err != nil || parent == nil {
+		return flags, false, err
+	}
+	known, err := s.readObservabilityFlags(ctx, *parent, &flags)
+	return flags, known, err
+}
+
+func (s *Observability) vmStackRelease(ctx context.Context, releases []vmChartRelease) (*vmChartRelease, error) {
+	stack, err := findObservabilityHelmRelease(releases, vmStackChart)
+	if err != nil || stack != nil {
+		return stack, err
+	}
+	flags, known, err := s.observabilityProfile(ctx, releases)
+	if err != nil {
+		return nil, err
+	}
+	if known && (explicitlyDisabled(flags.Observability.Enabled) || explicitlyDisabled(flags.Observability.VMStack.Enabled)) {
+		s.runtime.Logf("VMStack is disabled by the observability profile")
+		return nil, godog.ErrSkip
+	}
+	return nil, fmt.Errorf("find the %s HelmRelease in %s", vmStackChart, clusterCreationHelmNamespace)
+}
+
+func (s *Observability) vmStackAgent(ctx context.Context) (vmAgent, error) {
+	releases, err := s.listObservabilityHelmReleases(ctx)
+	if err != nil {
+		return vmAgent{}, err
+	}
+	stack, err := s.vmStackRelease(ctx, releases)
+	if err != nil {
+		return vmAgent{}, err
+	}
+	namespace := stack.targetNamespace()
 	var agents observationList[vmAgent]
 	if err := s.kubectl.GetJSON(ctx, &agents, "get", "vmagents.operator.victoriametrics.com", "-n", namespace, "-o", "json"); err != nil {
 		return vmAgent{}, fmt.Errorf("list VMStack agents in %s: %w", namespace, err)
