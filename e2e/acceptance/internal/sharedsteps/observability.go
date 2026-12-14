@@ -13,16 +13,18 @@ import (
 const observabilityNamespace = "monitoring-system"
 
 type Observability struct {
-	kubectl *framework.KubectlClient
-	runtime framework.Runtime
+	kubectl     *framework.KubectlClient
+	runtime     framework.Runtime
+	clusterName string
 
 	agent        vmAgent
 	pools        scrapePools
 	destinations []string
+	grafana      grafanaDeployment
 }
 
-func NewObservability(kubectl *framework.KubectlClient, runtime framework.Runtime) *Observability {
-	return &Observability{kubectl: kubectl, runtime: runtime}
+func NewObservability(kubectl *framework.KubectlClient, runtime framework.Runtime, clusterName string) *Observability {
+	return &Observability{kubectl: kubectl, runtime: runtime, clusterName: clusterName}
 }
 
 func (s *Observability) RegisterSteps(sc *godog.ScenarioContext) {
@@ -32,6 +34,10 @@ func (s *Observability) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Then(`^every selected Prometheus monitor has a corresponding VictoriaMetrics scrape configuration$`, s.checkVMStackScrapeMonitors)
 	sc.Then(`^each VMAgent replica reports exactly the expected targets with fresh successful scrapes and samples where expected$`, s.checkVMStackScraping)
 	sc.Then(`^each VMAgent replica successfully sends new metrics to every configured destination$`, s.checkVMStackRemoteWrite)
+	sc.Given(`^VMStack provides Grafana and a local VMSingle with Soperator dashboards$`, s.requireGrafanaDeployment)
+	sc.Then(`^Grafana is ready$`, s.checkGrafanaReady)
+	sc.Then(`^Grafana has loaded the published Soperator dashboards$`, s.checkGrafanaDashboards)
+	sc.Then(`^the Soperator Version panel returns the cluster version from VMSingle$`, s.checkGrafanaPanel)
 }
 
 func (s *Observability) requireVMStackEnabled(ctx context.Context) error {
@@ -47,6 +53,7 @@ func (s *Observability) CleanupAndReset(context.Context) {
 	s.agent = vmAgent{}
 	s.pools = nil
 	s.destinations = nil
+	s.grafana = grafanaDeployment{}
 }
 
 // The soperator-fluxcd chart passes the kube-state-metrics scrape config to the
