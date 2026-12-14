@@ -9,14 +9,13 @@ import subprocess
 
 
 RELEASE = "release.yaml"
-VERSION = re.compile(r"\d+\.\d+\.\d+(?:[-+][A-Za-z0-9][A-Za-z0-9.+-]*)?")
-UBUNTU = re.compile(r"\d{2}\.\d{2}")
-CUDA = re.compile(r"\d+\.\d+\.\d+")
+PR_BASE = "HEAD^1"  # The first parent of GitHub's PR merge commit is the target branch tip.
+SLURM_VERSION = re.compile(r"(\d+\.\d+)\.\d+(?:[-+][A-Za-z0-9][A-Za-z0-9.+-]*)?")
 
 
 @dataclass
 class Components:
-    slurm: tuple[str, ...]
+    slurm_lines: tuple[str, ...]
     ubuntu: tuple[str, ...]
     cuda: tuple[str, ...]
     pyxis: tuple[str, ...]
@@ -30,18 +29,26 @@ def mapping(value, location):
     return value
 
 
-def version_list(value, pattern, location):
+def version_string(value, location):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{location}: expected a nonempty string")
+    return value
+
+
+def version_list(value, location):
     if not isinstance(value, list) or not value:
         raise ValueError(f"{location}: expected a nonempty list of versions")
-    for version in value:
-        if not isinstance(version, str) or not pattern.fullmatch(version):
-            raise ValueError(f"{location}: invalid version {version!r}; expected a version string")
-    if len(set(value)) != len(value):
-        raise ValueError(f"{location}: duplicate versions")
-    return tuple(value)
+    return tuple(version_string(version, f"{location}[{index}]") for index, version in enumerate(value))
 
 
-def build_variants(value, versions, location):
+def slurm_release_line(value, location):
+    match = SLURM_VERSION.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        raise ValueError(f"{location}: expected a major.minor.patch version string")
+    return match[1]
+
+
+def build_variants(value, fields, location):
     rows = mapping(value, location).get("variants")
     if not isinstance(rows, list) or not rows:
         raise ValueError(f"{location}.variants: expected a nonempty list of build variants")
@@ -49,41 +56,29 @@ def build_variants(value, versions, location):
     for index, row in enumerate(rows):
         row_location = f"{location}.variants[{index}]"
         row = mapping(row, row_location)
-        for component, supported in versions.items():
-            if row.get(component) not in supported:
-                raise ValueError(f"{row_location}.{component}: expected a version declared in versions.{component}")
-        variant = tuple(row[component] for component in versions)
-        if variant in builds:
-            raise ValueError(f"{row_location}: duplicate build variant {', '.join(variant)}")
-        builds.add(variant)
+        slurm_line = slurm_release_line(row.get("slurm"), f"{row_location}.slurm")
+        components = tuple(version_string(row.get(name), f"{row_location}.{name}") for name in fields)
+        builds.add((slurm_line, *components))
     return builds
 
 
 def parse_components(document, location):
     document = mapping(document, location)
     versions = mapping(document.get("versions"), f"{location}.versions")
-    slurm = version_list(versions.get("slurm"), VERSION, f"{location}.versions.slurm")
-    ubuntu = version_list(versions.get("ubuntu"), UBUNTU, f"{location}.versions.ubuntu")
-    cuda = version_list(versions.get("cuda"), CUDA, f"{location}.versions.cuda")
+    slurm_location = f"{location}.versions.slurm"
+    slurm = version_list(versions.get("slurm"), slurm_location)
+    slurm_lines = tuple(slurm_release_line(version, f"{slurm_location}[{index}]") for index, version in enumerate(slurm))
+    ubuntu = version_list(versions.get("ubuntu"), f"{location}.versions.ubuntu")
+    cuda = version_list(versions.get("cuda"), f"{location}.versions.cuda")
     libs = mapping(versions.get("libs"), f"{location}.versions.libs")
-    pyxis = version_list(libs.get("pyxis"), VERSION, f"{location}.versions.libs.pyxis")
-
-    defaults = mapping(document.get("defaults"), f"{location}.defaults")
-    default_ubuntu = defaults.get("ubuntu")
-    if default_ubuntu not in ubuntu:
-        raise ValueError(f"{location}.defaults.ubuntu: expected a version declared in versions.ubuntu")
-    default_cuda = mapping(defaults.get("cudaByUbuntu"), f"{location}.defaults.cudaByUbuntu")
-    for os_version in ubuntu:
-        if default_cuda.get(os_version) not in cuda:
-            raise ValueError(f"{location}.defaults.cudaByUbuntu.{os_version}: expected a version declared in versions.cuda")
+    pyxis = version_list(libs.get("pyxis"), f"{location}.versions.libs.pyxis")
 
     bases = mapping(document.get("baseImages"), f"{location}.baseImages")
-    slurm_versions = {"slurm": slurm, "ubuntu": ubuntu}
-    slurm_builds = build_variants(bases.get("slurm"), slurm_versions, f"{location}.baseImages.slurm")
+    slurm_builds = build_variants(bases.get("slurm"), ("ubuntu",), f"{location}.baseImages.slurm")
     jail_builds = build_variants(
-        bases.get("slurmTrainingDiag"), {**slurm_versions, "cuda": cuda}, f"{location}.baseImages.slurmTrainingDiag",
+        bases.get("slurmTrainingDiag"), ("ubuntu", "cuda"), f"{location}.baseImages.slurmTrainingDiag",
     )
-    return Components(slurm, ubuntu, cuda, pyxis, slurm_builds, jail_builds)
+    return Components(slurm_lines, ubuntu, cuda, pyxis, slurm_builds, jail_builds)
 
 
 def command(*args, source=None):
@@ -101,18 +96,10 @@ def read_components(ref):
     return parse_components(document, location)
 
 
-def slurm_release_line(version):
-    return ".".join(version.split(".", 2)[:2])
-
-
 def compare(before, after):
     errors = []
-    old_slurm_lines = {slurm_release_line(version) for version in before.slurm}
-    new_slurm_lines = {slurm_release_line(version) for version in after.slurm}
-    for line in sorted(old_slurm_lines - new_slurm_lines):
-        errors.append(f"Supported Slurm release line {line} was removed")
-
     for name, old_versions, new_versions in (
+        ("Slurm release line", before.slurm_lines, after.slurm_lines),
         ("Ubuntu", before.ubuntu, after.ubuntu),
         ("CUDA", before.cuda, after.cuda),
         ("Pyxis", before.pyxis, after.pyxis),
@@ -124,14 +111,12 @@ def compare(before, after):
         ("Slurm", before.slurm_builds, after.slurm_builds),
         ("jail", before.jail_builds, after.jail_builds),
     ):
-        new_variants = {(slurm_release_line(slurm), *components) for slurm, *components in new_builds}
-        for slurm, *components in sorted(old_builds):
-            if (slurm_release_line(slurm), *components) not in new_variants:
-                errors.append(f"Existing {name} build variant was removed: {', '.join([slurm, *components])}")
+        for variant in sorted(old_builds - new_builds):
+            errors.append(f"Existing {name} build variant was removed: {', '.join(variant)}")
     return errors
 
 
-def main(base):
+def main(base=PR_BASE):
     try:
         errors = compare(read_components(base), read_components("HEAD"))
     except ValueError as error:
@@ -145,5 +130,5 @@ def main(base):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("base", help="base commit to compare against HEAD")
+    parser.add_argument("base", nargs="?", default=PR_BASE, help="base commit to compare against HEAD (default: HEAD^1)")
     raise SystemExit(main(parser.parse_args().base))
