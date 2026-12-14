@@ -12,7 +12,7 @@ import (
 	"github.com/nebius/soperator/e2e/acceptance/framework"
 )
 
-func TestRestartedWorkerFinalObservation(t *testing.T) {
+func TestRestartedWorkerReadinessBudget(t *testing.T) {
 	const readyPod = `{"metadata":{"name":"worker-0","uid":"replacement"},"status":{"phase":"Running",` +
 		`"conditions":[{"type":"Ready","status":"True"}],` +
 		`"initContainerStatuses":[{"name":"worker-init","restartCount":4}]}}`
@@ -25,11 +25,11 @@ func TestRestartedWorkerFinalObservation(t *testing.T) {
 				runtime := &healthCheckReplacementRuntime{}
 				runtime.kubectl = framework.NewArgsScope(func(ctx context.Context, _ ...string) (string, error) {
 					reads++
-					if reads == 1 || reads >= 3 && name == "fresh registration" {
-						return readyPod, nil
+					if reads > 1 && name == "query times out" {
+						<-ctx.Done()
+						return "", ctx.Err()
 					}
-					<-ctx.Done()
-					return "", ctx.Err()
+					return readyPod, nil
 				})
 				runtime.controller = framework.NewCommandScope(func(_ context.Context, _ string) (string, error) {
 					if time.Since(started) >= 4*time.Minute+55*time.Second {

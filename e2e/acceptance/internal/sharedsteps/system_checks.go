@@ -28,7 +28,6 @@ const (
 	systemKubeletWorkerReadyTimeout  = 10 * time.Minute
 	systemKubeletSlurmRecoverTimeout = 5 * time.Minute
 	systemWorkerRestartTimeout       = 5 * time.Minute
-	systemWorkerRestartObservation   = 10 * time.Second
 	libslurmProbeStartTimeout        = 10 * time.Second
 	libslurmProbeStopTimeout         = 5 * time.Second
 )
@@ -480,9 +479,6 @@ func (s *SystemChecks) waitForRestartedWorker(ctx context.Context, watchProbe bo
 
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// Cancel any in-flight recovery poll before the final observation window.
-	pollCtx, stopPolling := context.WithTimeout(waitCtx, timeout-systemWorkerRestartObservation)
-	defer stopPolling()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
@@ -498,11 +494,7 @@ func (s *SystemChecks) waitForRestartedWorker(ctx context.Context, watchProbe bo
 				return err
 			}
 		}
-		checkCtx := pollCtx
-		if pollCtx.Err() != nil {
-			checkCtx = waitCtx
-		}
-		pod, found, err := s.kubectl.PodIfPresent(checkCtx, framework.SoperatorNamespace, s.workerPod.Name)
+		pod, found, err := s.kubectl.PodIfPresent(waitCtx, framework.SoperatorNamespace, s.workerPod.Name)
 		switch {
 		case err != nil:
 			lastErr = err
@@ -511,7 +503,7 @@ func (s *SystemChecks) waitForRestartedWorker(ctx context.Context, watchProbe bo
 		default:
 			lastPod, lastFound = pod, true
 			if string(pod.UID) != s.restartedWorkerPodUID && pod.Status.Phase == corev1.PodRunning && kubeobjects.PodReady(pod) {
-				node, err := s.slurm.NodeInfoOnce(checkCtx, s.worker.Name)
+				node, err := s.slurm.NodeInfoOnce(waitCtx, s.worker.Name)
 				if err != nil {
 					lastErr = err
 				} else {
@@ -524,7 +516,7 @@ func (s *SystemChecks) waitForRestartedWorker(ctx context.Context, watchProbe bo
 		}
 
 		select {
-		case <-checkCtx.Done():
+		case <-waitCtx.Done():
 		case <-ticker.C:
 		}
 	}
