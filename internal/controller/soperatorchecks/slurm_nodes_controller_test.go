@@ -83,6 +83,48 @@ func Test_SlurmNodesController_findDegradedNodes(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name:        "happy-path/found-node-drained-for-nvlgroup-maintenance",
+			k8sNodeName: "k8s-node",
+			slurmClusterName: types.NamespacedName{
+				Namespace: "namespace",
+				Name:      "name",
+			},
+			listNodesOut: []slurmapi.Node{
+				{
+					Name:        "node",
+					ClusterName: "slurm-cluster",
+					InstanceID:  "k8s-node",
+					States: map[api.V0044NodeState]struct{}{
+						api.V0044NodeStateDRAIN: {},
+					},
+					Reason: ptr.To(slurmapi.NodeReason{
+						Reason:    maintenanceDrainReason(consts.SlurmNodeMaintenanceKindNVLGroup),
+						ChangedAt: time.Date(2024, time.March, 1, 1, 1, 1, 1, time.UTC),
+					}),
+				},
+			},
+			want: map[types.NamespacedName][]slurmapi.Node{
+				{
+					Namespace: "namespace",
+					Name:      "name",
+				}: {
+					{
+						Name:        "node",
+						ClusterName: "slurm-cluster",
+						InstanceID:  "k8s-node",
+						States: map[api.V0044NodeState]struct{}{
+							api.V0044NodeStateDRAIN: {},
+						},
+						Reason: ptr.To(slurmapi.NodeReason{
+							Reason:         consts.SlurmNodeReasonNodeReplacement,
+							OriginalReason: maintenanceDrainReason(consts.SlurmNodeMaintenanceKindNVLGroup),
+							ChangedAt:      time.Date(2024, time.March, 1, 1, 1, 1, 1, time.UTC),
+						}),
+					},
+				},
+			},
+		},
+		{
 			name:        "unhappy-path/slurmapi-error",
 			k8sNodeName: "k8s-node",
 			slurmClusterName: types.NamespacedName{
@@ -440,16 +482,27 @@ func TestSlurmNodesController_processMaintenance(t *testing.T) {
 			controller := &SlurmNodesController{MaintenanceConditionTypes: DefaultMaintenanceConditionTypes()}
 			k8sNode := &corev1.Node{Status: corev1.NodeStatus{Conditions: tt.conditions}}
 
-			var drained, undrained bool
+			var (
+				drained, undrained   bool
+				maintenanceCondition corev1.NodeCondition
+			)
 			err := controller.processMaintenance(
 				context.Background(),
 				k8sNode,
-				func() error { drained = true; return nil },
+				func(condition corev1.NodeCondition) error {
+					drained = true
+					maintenanceCondition = condition
+					return nil
+				},
 				func() error { undrained = true; return nil },
 			)
 			require.NoError(t, err)
 			require.Equal(t, tt.expectDrain, drained, "drainFn called")
 			require.Equal(t, !tt.expectDrain, undrained, "undrainFn called")
+			if tt.expectDrain {
+				require.Equal(t, corev1.ConditionTrue, maintenanceCondition.Status)
+				require.True(t, controller.MaintenanceConditionTypes.Contains(maintenanceCondition.Type))
+			}
 		})
 	}
 }
@@ -797,6 +850,123 @@ func hasHardwareIssuesSuspected(t *testing.T, ctx context.Context, k8sClient ctr
 		}
 	}
 	return false
+}
+
+func TestSlurmNodesController_processK8SNodesMaintenance_drainReason(t *testing.T) {
+	tests := []struct {
+		name       string
+		conditions []corev1.NodeCondition
+		wantReason string
+	}{
+		{
+			name: "instance maintenance",
+			conditions: []corev1.NodeCondition{{
+				Type:    consts.ComputeMaintenanceConditionType,
+				Status:  corev1.ConditionTrue,
+				Message: `{"reason":"HW_GPU_XID_62","unplanned":true}`,
+			}},
+			wantReason: "[compute_maintenance] node replacement process: instance maintenance",
+		},
+		{
+			name: "nvlgroup maintenance with the legacy condition next to it",
+			conditions: []corev1.NodeCondition{
+				{
+					Type:    consts.DeprecatedMaintenanceConditionType,
+					Status:  corev1.ConditionTrue,
+					Message: "Node scheduled for planned maintenance",
+				},
+				{
+					Type:    consts.ComputeMaintenanceConditionType,
+					Status:  corev1.ConditionTrue,
+					Message: `{"reason":"PLANNED_UPDATE","nvlInstanceGroupID":"group"}`,
+				},
+			},
+			wantReason: "[compute_maintenance] node replacement process: nvlgroup maintenance",
+		},
+		{
+			name: "legacy condition only",
+			conditions: []corev1.NodeCondition{{
+				Type:    consts.DeprecatedMaintenanceConditionType,
+				Status:  corev1.ConditionTrue,
+				Message: "Node scheduled for planned maintenance",
+			}},
+			wantReason: "[compute_maintenance] node replacement process: instance maintenance",
+		},
+		{
+			name: "undecodable message",
+			conditions: []corev1.NodeCondition{{
+				Type:    consts.ComputeMaintenanceConditionType,
+				Status:  corev1.ConditionTrue,
+				Message: "not json",
+			}},
+			wantReason: consts.SlurmNodeReasonNodeReplacement,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			scheme := runtime.NewScheme()
+			require.NoError(t, corev1.AddToScheme(scheme))
+			slurmClusterName := types.NamespacedName{Namespace: "test-ns", Name: "test-cluster"}
+
+			k8sClient := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(
+					&corev1.Node{
+						ObjectMeta: metav1.ObjectMeta{Name: "instance"},
+						Status:     corev1.NodeStatus{Conditions: tt.conditions},
+					},
+					&corev1.Pod{
+						ObjectMeta: metav1.ObjectMeta{
+							Namespace: slurmClusterName.Namespace,
+							Name:      "worker-0",
+							Labels: map[string]string{
+								consts.LabelWorkerKey:   consts.LabelWorkerValue,
+								consts.LabelInstanceKey: slurmClusterName.Name,
+							},
+						},
+						Spec: corev1.PodSpec{NodeName: "instance"},
+					},
+				).
+				WithIndex(&corev1.Pod{}, "spec.nodeName", func(obj ctrlclient.Object) []string {
+					return []string{obj.(*corev1.Pod).Spec.NodeName}
+				}).
+				Build()
+
+			apiClient := slurmapifake.NewMockClient(t)
+			apiClient.On(
+				"SlurmV0044PostNodeWithResponse",
+				ctx,
+				"worker-0",
+				mock.MatchedBy(func(body api.SlurmV0044PostNodeJSONRequestBody) bool {
+					return body.Reason != nil && *body.Reason == tt.wantReason
+				}),
+			).Return(&api.SlurmV0044PostNodeResponse{
+				JSON200: &api.V0044OpenapiResp{Errors: &[]api.V0044OpenapiError{}},
+			}, nil).Once()
+			apiClient.On("GetNode", ctx, "worker-0").Return(slurmapi.Node{
+				Name:   "worker-0",
+				States: map[api.V0044NodeState]struct{}{api.V0044NodeStateIDLE: {}, api.V0044NodeStateDRAIN: {}},
+			}, nil).Once()
+
+			slurmAPIClients := slurmapi.NewClientSet(ctx)
+			slurmAPIClients.AddClient(slurmClusterName, apiClient)
+
+			controller := NewSlurmNodesController(
+				k8sClient,
+				scheme,
+				record.NewFakeRecorder(10),
+				slurmAPIClients,
+				time.Minute,
+				true,
+				fake.NewClientBuilder().WithScheme(scheme).Build(),
+				nil,
+			)
+
+			require.NoError(t, controller.processK8SNodesMaintenance(ctx))
+		})
+	}
 }
 
 func TestSlurmNodesController_processK8SNodesMaintenance_readsNodesFromCache(t *testing.T) {
