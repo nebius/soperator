@@ -425,11 +425,7 @@ func scrapeTargetAddress(raw string) (string, error) {
 	return u.Scheme + "://" + net.JoinHostPort(u.Hostname(), port) + u.Path, nil
 }
 
-func (s *Observability) checkVMStackScraping(ctx context.Context) error {
-	agent, err := s.vmStackAgent(ctx)
-	if err != nil {
-		return err
-	}
+func (s *Observability) checkVMStackScrapeMonitors(ctx context.Context) error {
 	var monitors observationList[scrapeResource]
 	if err := s.kubectl.GetJSON(ctx, &monitors, "get",
 		"vmservicescrapes.operator.victoriametrics.com,vmpodscrapes.operator.victoriametrics.com,vmnodescrapes.operator.victoriametrics.com",
@@ -440,13 +436,19 @@ func (s *Observability) checkVMStackScraping(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := s.requireScrapeMonitors(ctx, agent, monitors.Items, inventory.namespaces); err != nil {
+	if err := s.requireScrapeMonitors(ctx, s.agent, monitors.Items, inventory.namespaces); err != nil {
 		return err
 	}
-	pools, err := inventory.expectedScrapePools(agent, monitors.Items)
+	pools, err := inventory.expectedScrapePools(s.agent, monitors.Items)
 	if err != nil {
 		return err
 	}
+	s.pools = pools
+	return nil
+}
+
+func (s *Observability) checkVMStackScraping(ctx context.Context) error {
+	agent, pools := s.agent, s.pools
 	started := time.Now()
 	timeout := vmStackWait
 	for _, pool := range pools {
