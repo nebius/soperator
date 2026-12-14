@@ -9,6 +9,70 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUbuntuCPUProfile(t *testing.T) {
+	cpu := Profile{
+		Labels: []string{"auto-cpu"}, NebiusProjectID: "kcs",
+		NodeSets: []NodeSetDef{{Name: "worker-cpu", Platform: "cpu-d3", Preset: "8vcpu-32gb", Size: 2}},
+	}
+	for _, tc := range []struct {
+		name                       string
+		enabled, main, wantProfile bool
+	}{
+		{name: "before activation", main: true},
+		{name: "release branch", enabled: true},
+		{name: "main after activation", enabled: true, main: true, wantProfile: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profiles := map[string]Profile{"KCS_CPU": cpu}
+			if tc.enabled {
+				variant := cpu
+				variant.Labels = []string{"auto-cpu-ubuntu-26-04"}
+				variant.AllowedBranches = []string{"main"}
+				variant.UbuntuVersion = "26.04"
+				profiles["KCS_CPU_UBUNTU_26_04"] = variant
+			}
+			rawConfig, err := json.Marshal(E2EConfig{Profiles: profiles})
+			require.NoError(t, err)
+			t.Setenv("E2E_CONFIG", string(rawConfig))
+			ref := "refs/heads/soperator-release-5.0"
+			if tc.main {
+				ref = "refs/heads/main"
+			}
+			t.Setenv("GITHUB_REF", ref)
+			cfg, err := LoadE2EConfig()
+			require.NoError(t, err)
+			base := cfg.Profiles["KCS_CPU"]
+			require.Equal(t, []string{"KCS_CPU"}, cfg.Candidates("auto-cpu"))
+			vars, err := overrideTestValues(map[string]any{}, Config{SoperatorVersion: "5.1.0", Profile: base})
+			require.NoError(t, err)
+			assert.NotContains(t, vars, "ubuntu_version")
+
+			profile, ok := cfg.Profiles["KCS_CPU_UBUNTU_26_04"]
+			require.Equal(t, tc.enabled, ok)
+			if !tc.wantProfile {
+				assert.Empty(t, cfg.Candidates("auto-cpu-ubuntu-26-04"))
+				return
+			}
+			assert.Equal(t, []string{"KCS_CPU_UBUNTU_26_04"}, cfg.Candidates("auto-cpu-ubuntu-26-04"))
+			assert.Equal(t, base.NebiusProjectID, profile.NebiusProjectID)
+			assert.Equal(t, base.NodeSets, profile.NodeSets)
+			raw, err := profile.YAML()
+			require.NoError(t, err)
+			selected, err := ParseProfile(raw)
+			require.NoError(t, err)
+			vars, err = overrideTestValues(map[string]any{}, Config{SoperatorVersion: "5.1.0", Profile: selected})
+			require.NoError(t, err)
+			assert.Equal(t, "26.04", vars["ubuntu_version"])
+		})
+	}
+}
+
+func TestUbuntu2604RejectsMixedWorkers(t *testing.T) {
+	p := mixedGPUProfile()
+	p.UbuntuVersion = "26.04"
+	require.ErrorContains(t, p.Validate(), "requires CPU-only nodesets")
+}
+
 func TestOverrideTestValuesMixedProfile(t *testing.T) {
 	p := mixedGPUProfile()
 	vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.0.0", Profile: p})

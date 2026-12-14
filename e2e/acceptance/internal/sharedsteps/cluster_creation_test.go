@@ -1,8 +1,11 @@
 package sharedsteps
 
 import (
+	"context"
+	"errors"
 	"testing"
 
+	"github.com/cucumber/godog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -84,4 +87,37 @@ func TestValidateSlurmNodeHealthOutputRejectsMissingState(t *testing.T) {
 	err := validateSlurmNodeHealthOutput("NodeName=worker-0 CPUs=16")
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "State is missing")
+}
+
+func TestJailUbuntuRelease(t *testing.T) {
+	t.Setenv("E2E_EXPECTED_UBUNTU_VERSION", "")
+	require.ErrorIs(t, NewClusterCreation(nil, nil, nil, nil).profileSpecifiesUbuntu(), godog.ErrSkip)
+
+	t.Setenv("E2E_EXPECTED_UBUNTU_VERSION", "26.04")
+	for _, tc := range []struct {
+		name, output string
+		readErr      error
+		wantError    string
+	}{
+		{name: "Ubuntu 26.04", output: "ID=ubuntu\nVERSION_ID=\"26.04\"\n"},
+		{name: "Ubuntu fallback", output: "ID=ubuntu\nVERSION_ID=24.04", wantError: `VERSION_ID="24.04"`},
+		{name: "another distribution", output: "ID=debian\nVERSION_ID=26.04", wantError: `ID="debian"`},
+		{name: "missing release", output: "ID=ubuntu", wantError: `VERSION_ID=""`},
+		{name: "unreadable file", readErr: errors.New("file missing"), wantError: "file missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := workerSmokeTestRuntime{jail: framework.NewCommandScope(func(_ context.Context, cmd string) (string, error) {
+				require.Equal(t, "cat /etc/os-release", cmd)
+				return tc.output, tc.readErr
+			})}
+			steps := NewClusterCreation(nil, runtime, nil, nil)
+			require.NoError(t, steps.profileSpecifiesUbuntu())
+			err := steps.checkJailUbuntu(t.Context())
+			if tc.wantError == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantError)
+			}
+		})
+	}
 }

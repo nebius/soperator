@@ -68,6 +68,7 @@ func NormalizeLabel(label string) string {
 // JSON tags are required by sigs.k8s.io/yaml.
 type Profile struct {
 	AllowedBranches  []string         `json:"allowed_branches,omitempty"`
+	UbuntuVersion    string           `json:"ubuntu_version,omitempty"`
 	NebiusProjectID  string           `json:"nebius_project_id"`
 	NebiusRegion     string           `json:"nebius_region"`
 	NebiusTenantID   string           `json:"nebius_tenant_id"`
@@ -139,6 +140,9 @@ func (p *Profile) Validate() error {
 		}
 		if ns.Platform == "" {
 			return fmt.Errorf("nodeset[%d] %q: platform is required", i, ns.Name)
+		}
+		if p.UbuntuVersion == "26.04" && !strings.HasPrefix(ns.Platform, "cpu-") {
+			return fmt.Errorf("Ubuntu 26.04 requires CPU-only nodesets, %q uses %q", ns.Name, ns.Platform)
 		}
 		if ns.Preset == "" {
 			return fmt.Errorf("nodeset[%d] %q: preset is required", i, ns.Name)
