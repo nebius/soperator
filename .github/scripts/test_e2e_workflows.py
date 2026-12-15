@@ -95,6 +95,8 @@ exec /usr/bin/git "$@"
         selectors = "e2e/acceptance/features/active_checks.feature:3; features/observability.feature,features/internal_ssh.feature:3"
         script = shell_step("e2e_test.yml", "Acceptance Tests")
         self.assertIn('--run-heavy', script)
+        workflow = (WORKFLOWS / "e2e_test.yml").read_text()
+        concurrency = re.search(r"^  SCENARIO_CONCURRENCY: (.+)$", workflow, re.MULTILINE)[1]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "bin").mkdir()
@@ -104,13 +106,17 @@ exec /usr/bin/git "$@"
             binary.chmod(0o755)
             env = dict(self.env, SCENARIOS=selectors, RUN_HEAVY="true", RUN_UNSTABLE_TESTS="false",
                        SLURM_CLUSTER_NAME="soperator", SOPERATOR_VERSION="5.0.0", E2E_ARTIFACTS_DIR=directory)
-            result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=root, env=env, capture_output=True, text=True)
-            self.assertEqual(0, result.returncode, result.stderr)
-            args = json.loads(self.dispatch.read_text())
-            self.assertIn("--run-heavy", args)
-            self.assertNotIn("--run-unstable", args)
-            selected = [args[i + 1] for i, arg in enumerate(args) if arg == "--scenario"]
-            self.assertEqual(["e2e/acceptance/features/active_checks.feature:3", "features/observability.feature", "features/internal_ssh.feature:3"], selected)
+            for requested in ("", "1", "8"):
+                with self.subTest(concurrency=requested):
+                    env["SCENARIO_CONCURRENCY"] = expression(concurrency, inputs=SimpleNamespace(scenario_concurrency=requested))
+                    result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=root, env=env, capture_output=True, text=True)
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    args = json.loads(self.dispatch.read_text())
+                    self.assertIn("--run-heavy", args)
+                    self.assertNotIn("--run-unstable", args)
+                    self.assertEqual(requested or "8", args[args.index("--concurrency") + 1])
+                    selected = [args[i + 1] for i, arg in enumerate(args) if arg == "--scenario"]
+                    self.assertEqual(["e2e/acceptance/features/active_checks.feature:3", "features/observability.feature", "features/internal_ssh.feature:3"], selected)
 
 
 class WorkflowSelectionTest(unittest.TestCase):

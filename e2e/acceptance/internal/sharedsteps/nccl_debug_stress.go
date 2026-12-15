@@ -49,7 +49,6 @@ func (s *NCCLDebugStress) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^all (\d+) container starts succeed$`, s.checkContainerStarts)
 	sc.Step(`^every container's log marker is readable outside the container$`, s.checkLogMarkers)
 	sc.Step(`^the background jobs report no failed steps$`, s.checkNativeJobs)
-	// The shared suite has not enabled native reservations for every scenario yet.
 	sc.After(func(ctx context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
 		if ctx.Value(ncclDebugStressScopeKey{}) != nil {
 			s.CleanupAndReset(context.WithoutCancel(ctx))

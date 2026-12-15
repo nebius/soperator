@@ -46,6 +46,7 @@ def context(**overrides):
         "RESOLVED_PROFILE": "KCS_B200",
         "RUN_UNSTABLE_TESTS": "false",
         "RUN_HEAVY": "true",
+        "SCENARIO_CONCURRENCY": "8",
         "RESOLVE_RESULT": "success",
         "E2E_RESULT": "success",
         "ACCEPTANCE_OUTCOME": "success",
@@ -214,9 +215,10 @@ class E2EPRCommentTest(unittest.TestCase):
         self.assertNotIn("Waiting up to one hour", result)
 
     def test_running_comment_shows_resolved_profile_and_build(self):
-        result = render_running(context(BUILD_RUN_ID="42", BUILD_SHA="abc123", BUILD_URL="https://github.com/build/42"))
+        result = render_running(context(BUILD_RUN_ID="42", BUILD_SHA="abc123", BUILD_URL="https://github.com/build/42", SCENARIO_CONCURRENCY="1"))
         self.assertIn("E2E running", result)
         self.assertIn("Resolved profile: `KCS_B200`", result)
+        self.assertIn("Scenario concurrency: `1`", result)
         self.assertIn("[build 42](https://github.com/build/42)", result)
         self.assertNotIn("Waiting up to one hour", result)
 
@@ -234,6 +236,7 @@ class E2EPRCommentTest(unittest.TestCase):
     def test_waiting_comment_links_to_the_pinned_build(self):
         result = render_waiting(context(), {"id": 42, "head_sha": "abc123", "html_url": "https://github.com/build/42"})
         self.assertIn("E2E waiting for build", result)
+        self.assertIn("Scenario concurrency: `8`", result)
         self.assertIn("[build 42](https://github.com/build/42)", result)
         self.assertIn("`abc123`", result)
 
@@ -265,6 +268,7 @@ class E2EPRCommentTest(unittest.TestCase):
             result,
         )
         self.assertIn("- Heavy tests: `true`", result)
+        self.assertIn("- Scenario concurrency: `8`", result)
         self.assertIn(
             "[Workflow run](https://github.com/nebius/soperator/actions/runs/12345)",
             result,
@@ -329,6 +333,7 @@ class E2EPRCommentTest(unittest.TestCase):
         )
 
         self.assertIn("### ✅ E2E passed", result)
+        self.assertIn("Scenario concurrency: `8`", result)
         self.assertNotIn("Terraform Destroy", result)
 
     def test_missing_acceptance_report_is_explicit(self):
