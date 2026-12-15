@@ -22,10 +22,19 @@ type NodeSetDef struct {
 	LocalNVMe        *LocalNVMeDef `json:"local_nvme,omitempty"`
 }
 
+// PartitionDef adds a partition referencing worker NodeSets in the profile.
+type PartitionDef struct {
+	Name     string   `json:"name"`
+	NodeSets []string `json:"nodesets"`
+}
+
 // LocalNVMeDef configures local NVMe storage for a worker nodeset.
 type LocalNVMeDef struct {
-	Enabled        bool   `json:"enabled"`
-	MountPath      string `json:"mount_path,omitempty"`
+	Enabled                 bool    `json:"enabled"`
+	MountPath               string  `json:"mount_path,omitempty"`
+	DeviceCount             int     `json:"device_count,omitempty"`
+	DeviceCapacityGigabytes float64 `json:"device_capacity_gigabytes,omitempty"`
+	// FilesystemType is retained for shared release-4.1 profiles; main uses MK8s-managed ext4.
 	FilesystemType string `json:"filesystem_type,omitempty"`
 }
 
@@ -62,6 +71,7 @@ type Profile struct {
 	CapacityStrategy CapacityStrategy `json:"capacity_strategy"`
 	Labels           []string         `json:"labels"`
 	NodeSets         []NodeSetDef     `json:"nodesets"`
+	Partitions       []PartitionDef   `json:"partitions,omitempty"`
 }
 
 // HasLabel reports whether the profile carries the given label.
@@ -119,14 +129,49 @@ func (p *Profile) Validate() error {
 			if nvme.Enabled && nvme.MountPath != "" && !localNVMEMountPathRe.MatchString(nvme.MountPath) {
 				return fmt.Errorf("nodeset[%d] %q: local_nvme.mount_path must be an absolute path containing only letters, digits, '/', '.', '_', and '-'", i, ns.Name)
 			}
-			if nvme.FilesystemType != "" && nvme.FilesystemType != "ext4" && nvme.FilesystemType != "xfs" {
-				return fmt.Errorf("nodeset[%d] %q: local_nvme.filesystem_type must be ext4 or xfs", i, ns.Name)
+			if nvme.FilesystemType != "" && nvme.FilesystemType != "ext4" {
+				return fmt.Errorf("nodeset[%d] %q: local_nvme.filesystem_type must be ext4 for MK8s-managed NVMe storage", i, ns.Name)
+			}
+			if nvme.Enabled && nvme.DeviceCount <= 0 {
+				return fmt.Errorf("nodeset[%d] %q: local_nvme.device_count must be positive when enabled", i, ns.Name)
+			}
+			if nvme.Enabled && nvme.DeviceCapacityGigabytes <= 0 {
+				return fmt.Errorf("nodeset[%d] %q: local_nvme.device_capacity_gigabytes must be positive when enabled", i, ns.Name)
 			}
 		}
 		if _, ok := seen[ns.Name]; ok {
 			return fmt.Errorf("nodeset[%d]: duplicate name %q", i, ns.Name)
 		}
 		seen[ns.Name] = struct{}{}
+	}
+	partitionNames := make(map[string]struct{}, len(p.Partitions))
+	for i, partition := range p.Partitions {
+		if partition.Name == "" {
+			return fmt.Errorf("partition[%d]: name is required", i)
+		}
+		if strings.EqualFold(partition.Name, "main") || strings.EqualFold(partition.Name, "hidden") {
+			return fmt.Errorf("partition[%d]: name %q is reserved", i, partition.Name)
+		}
+		if _, ok := partitionNames[partition.Name]; ok {
+			return fmt.Errorf("partition[%d]: duplicate name %q", i, partition.Name)
+		}
+		if _, ok := seen[partition.Name]; ok {
+			return fmt.Errorf("partition[%d]: name %q conflicts with a worker partition", i, partition.Name)
+		}
+		partitionNames[partition.Name] = struct{}{}
+		if len(partition.NodeSets) == 0 {
+			return fmt.Errorf("partition[%d] %q: nodesets must not be empty", i, partition.Name)
+		}
+		refs := make(map[string]struct{}, len(partition.NodeSets))
+		for _, name := range partition.NodeSets {
+			if _, ok := seen[name]; !ok {
+				return fmt.Errorf("partition[%d] %q: unknown nodeset %q", i, partition.Name, name)
+			}
+			if _, ok := refs[name]; ok {
+				return fmt.Errorf("partition[%d] %q: duplicate nodeset %q", i, partition.Name, name)
+			}
+			refs[name] = struct{}{}
+		}
 	}
 
 	return nil
@@ -165,12 +210,14 @@ func LoadProfile() (Profile, error) {
 	return ParseProfile(raw)
 }
 
-// SchedulerSettings caps how many e2e runs the scheduler workflow starts.
+// SchedulerSettings controls which release branches run e2e and caps concurrent runs.
 // That workflow is plain bash and reads these with yq — go code doesn't use it.
 // They are declared anyway so that a malformed value fails config load.
 type SchedulerSettings struct {
-	RunsPerTick int `json:"runs_per_tick"`
-	MaxInFlight int `json:"max_in_flight"`
+	// Main is always scheduled; an empty list schedules no release branches.
+	E2EReleaseBranches []string `json:"e2e_release_branches"`
+	RunsPerTick        int      `json:"runs_per_tick"`
+	MaxInFlight        int      `json:"max_in_flight"`
 }
 
 // SelectorSettings drives how long SelectProfile waits for a candidate to become free.
@@ -322,6 +369,7 @@ type Config struct {
 	O11yAccessToken    string `split_words:"true" required:"true"`                // O11Y_ACCESS_TOKEN
 	O11ySecretName     string `split_words:"true" default:"o11y-writer-sa-token"` // O11Y_SECRET_NAME
 	O11yNamespace      string `split_words:"true" default:"logs-system"`          // O11Y_NAMESPACE
+	SlurmClusterName   string `split_words:"true" default:"soperator"`            // SLURM_CLUSTER_NAME
 
 	Profile      Profile `ignored:"true"`
 	SSHPublicKey string  `ignored:"true"`

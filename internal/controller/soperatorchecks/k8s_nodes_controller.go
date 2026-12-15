@@ -34,9 +34,9 @@ type K8SNodesController struct {
 	NotReadyTimeout time.Duration
 	// DeleteNotReadyNodes indicates whether NotReady nodes should be deleted after the NotReady timeout is reached.
 	// If false, they will be marked as NotReady but not deleted.
-	DeleteNotReadyNodes      bool
-	MaintenanceConditionType corev1.NodeConditionType
-	nodeLabelMatcher         *check.NodeLabelMatcher
+	DeleteNotReadyNodes       bool
+	MaintenanceConditionTypes MaintenanceConditionTypes
+	nodeLabelMatcher          *check.NodeLabelMatcher
 }
 
 func NewK8SNodesController(
@@ -45,14 +45,10 @@ func NewK8SNodesController(
 	recorder record.EventRecorder,
 	notReadyTimeout time.Duration,
 	deleteNotReadyNodes bool,
-	maintenanceConditionType corev1.NodeConditionType,
+	maintenanceConditionTypes MaintenanceConditionTypes,
 	maintenanceIgnoreNodeLabels string,
 ) *K8SNodesController {
 	r := reconciler.NewReconciler(client, scheme, recorder)
-
-	if maintenanceConditionType == "" {
-		maintenanceConditionType = consts.DefaultMaintenanceConditionType
-	}
 
 	nodeLabelMatcher, err := check.NewNodeLabelMatcher(maintenanceIgnoreNodeLabels)
 	if err != nil {
@@ -61,11 +57,11 @@ func NewK8SNodesController(
 	}
 
 	return &K8SNodesController{
-		Reconciler:               r,
-		NotReadyTimeout:          notReadyTimeout,
-		DeleteNotReadyNodes:      deleteNotReadyNodes,
-		MaintenanceConditionType: maintenanceConditionType,
-		nodeLabelMatcher:         nodeLabelMatcher,
+		Reconciler:                r,
+		NotReadyTimeout:           notReadyTimeout,
+		DeleteNotReadyNodes:       deleteNotReadyNodes,
+		MaintenanceConditionTypes: maintenanceConditionTypesOrDefault(maintenanceConditionTypes),
+		nodeLabelMatcher:          nodeLabelMatcher,
 	}
 }
 
@@ -86,16 +82,14 @@ func (r *K8SNodesController) SetupWithManager(mgr ctrl.Manager,
 					condMap := make(map[corev1.NodeConditionType]corev1.NodeCondition)
 
 					for _, condition := range conditions {
-						switch condition.Type {
-						case consts.SlurmNodeDrain, consts.SlurmNodeReboot, r.MaintenanceConditionType, consts.HardwareIssuesSuspected,
-							consts.SoperatorChecksK8SNodeDegraded, consts.SoperatorChecksK8SNodeMaintenance, corev1.NodeReady:
-							condition := condition
-
-							// Ignore LastHeartbeatTime
-							condition.LastHeartbeatTime = v1.Time{}
-
-							condMap[condition.Type] = condition
+						if !r.watchesCondition(condition.Type) {
+							continue
 						}
+
+						// Ignore LastHeartbeatTime
+						condition.LastHeartbeatTime = v1.Time{}
+
+						condMap[condition.Type] = condition
 					}
 
 					return condMap
@@ -117,7 +111,17 @@ func (r *K8SNodesController) SetupWithManager(mgr ctrl.Manager,
 			},
 		})).
 		WithOptions(controllerconfig.ControllerOptions(maxConcurrency, cacheSyncTimeout)).
-		Complete(r)
+		Complete(controllerconfig.NamedReconciler(K8SNodesControllerName, r))
+}
+
+func (c *K8SNodesController) watchesCondition(conditionType corev1.NodeConditionType) bool {
+	switch conditionType {
+	case consts.SlurmNodeDrain, consts.SlurmNodeReboot, consts.HardwareIssuesSuspected,
+		consts.SoperatorChecksK8SNodeDegraded, consts.SoperatorChecksK8SNodeMaintenance, corev1.NodeReady:
+		return true
+	default:
+		return c.MaintenanceConditionTypes.Contains(conditionType)
+	}
 }
 
 func (c *K8SNodesController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -214,6 +218,12 @@ func (c *K8SNodesController) processDrainCondition(ctx context.Context, k8sNode 
 		return nil
 	}
 	if maintenanceCondition.Status != corev1.ConditionTrue {
+		if check.IsConditionTrue(hardwareIssuesCondition) {
+			// Deleting the node here would make the platform skip Compute SetUnhealthy,
+			// so the host would never be reported and the replacement could land on it again.
+			logger.Info("hardware issues suspected, keeping node drained until the platform replaces it")
+			return nil
+		}
 		logger.Info("setting SlurmNodeDrain: false")
 		return setK8SNodeCondition(ctx, c.Client, k8sNode.Name, newNodeCondition(
 			consts.SlurmNodeDrain,

@@ -11,8 +11,4 @@ Focus on what and why; avoid deep implementation detail. -->
 List manual steps and environments. If no tests done, explain why.
 This section is very important on the release testing phase.-->
 
-## Release Notes
-<!-- ❗ Required: 1–2 sentences, user-facing.
-State the benefit and call out risks (breaking changes, migrations, flags). Example:
-Feature: Added X to improve Y for Z users.
-Breaking: Renamed config flag `old.flag` -> `new.flag`. -->
+- [ ] Release notes are updated in `release-notes/`, or the `no-release-notes` label is set

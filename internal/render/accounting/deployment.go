@@ -8,7 +8,6 @@ import (
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/check"
 	"nebius.ai/slurm-operator/internal/consts"
-	"nebius.ai/slurm-operator/internal/naming"
 	"nebius.ai/slurm-operator/internal/render/common"
 	"nebius.ai/slurm-operator/internal/values"
 )
@@ -17,6 +16,7 @@ func RenderDeployment(
 	namespace,
 	clusterName string,
 	accounting *values.SlurmAccounting,
+	controller *values.SlurmController,
 	nodeFilter []slurmv1.K8sNodeFilter,
 	volumeSources []slurmv1.VolumeSource,
 ) (deployment *appsv1.Deployment, err error) {
@@ -26,6 +26,7 @@ func RenderDeployment(
 	podTemplate, err := BasePodTemplateSpec(
 		clusterName,
 		accounting,
+		controller,
 		nodeFilter,
 		volumeSources,
 		matchLabels,
@@ -42,7 +43,7 @@ func RenderDeployment(
 
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      naming.BuildDeploymentName(consts.ComponentTypeAccounting),
+			Name:      accounting.Deployment.Name,
 			Namespace: namespace,
 			Labels:    labels,
 		},

@@ -68,10 +68,22 @@ echo "Update linker cache"
 ldconfig
 
 echo "Complement jail rootfs"
-/opt/bin/slurm/complement_jail.sh -j /mnt/jail -u /mnt/jail.upper -w
+/opt/bin/slurm/complement_jail.py -j /mnt/jail -u /mnt/jail.upper -w
 
 echo "Create privilege separation directory /var/run/sshd"
 mkdir -p /var/run/sshd
+
+source_sshd_config_dir="/mnt/ssh-configs"
+effective_sshd_config_dir=$(mktemp -d /run/soperator-ssh-configs.XXXXXX)
+/opt/bin/slurm/prepare_sshd_pam_jail_config.sh \
+    "${source_sshd_config_dir}" \
+    "${effective_sshd_config_dir}"
+
+# A custom Supervisor configuration can retain the legacy SSHD command during
+# upgrades. Keep its configured path pointed at the startup snapshot prepared
+# for the PAM jail.
+mount --bind "${effective_sshd_config_dir}" "${source_sshd_config_dir}"
+/usr/sbin/sshd -t -f "${source_sshd_config_dir}/sshd_config"
 
 # TODO: Since 1.29 kubernetes supports native sidecar containers. We can remove it in feature releases
 echo "Waiting until munge is started"

@@ -4,6 +4,11 @@ ARG SLURM_BASE_IMAGE
 
 FROM ${SLURM_BASE_IMAGE} AS controller_slurmdbd
 
+COPY ansible/sssd.yml /opt/ansible/sssd.yml
+COPY ansible/roles/sssd /opt/ansible/roles/sssd
+RUN cd /opt/ansible && \
+    ansible-playbook -i inventory/ -c local sssd.yml
+
 # Expose the port used for accessing slurmdbd
 EXPOSE 6819
 

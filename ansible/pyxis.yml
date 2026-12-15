@@ -1,0 +1,11 @@
+---
+
+- name: Install Pyxis SPANK plugin
+  hosts:
+    - all
+    - localhost
+  become: true
+  roles:
+    - pyxis
+  tags:
+    - pyxis
