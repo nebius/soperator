@@ -232,7 +232,7 @@ func TestPartitionSmokeJobsShareCompleteAcquisition(t *testing.T) {
 	require.NoError(t, framework.FinishWorkerReservation(ctx, runtime))
 }
 
-func TestRequiredWorkloadCleanupFailureRetainsReservation(t *testing.T) {
+func TestRequiredWorkloadCleanupFailureReleasesReservation(t *testing.T) {
 	runtime, selector := newWorkloadRuntime(t)
 	ctx := framework.WithWorkerReservation(t.Context(), framework.NewReservationManager(), t.Name())
 	_, err := selector.PickGPUWorkers(ctx, 1)
@@ -250,7 +250,7 @@ func TestRequiredWorkloadCleanupFailureRetainsReservation(t *testing.T) {
 		workers: []framework.WorkerInfo{{Name: "worker-0"}}, containerNamePrefix: "owned-"}
 	s.CleanupAndReset(ctx)
 	require.ErrorContains(t, framework.FinishWorkerReservation(ctx, runtime), "Docker daemon unavailable")
-	assert.False(t, runtime.deleted)
+	assert.True(t, runtime.deleted)
 }
 
 func TestDockerCleanupAfterLostSubmissionResponse(t *testing.T) {

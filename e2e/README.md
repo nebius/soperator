@@ -474,8 +474,9 @@ steps create a native scope when their suite has none, and borrow an existing
 scope when provided. Ownership covers restoration and fresh worker registration;
 execution remains at concurrency 1. VM stop/start uses the framework's finite
 lease limits (8h by default) instead of a separate one-hour reservation. Unknown
-or still-pending Compute operations retain the lease when recovery cannot be
-proved. VM stop/start does not delete reservations by name prefix.
+or still-pending Compute operations fail cleanup without preventing lease release
+once submissions and jobs settle and ownership is verified.
+VM stop/start does not delete reservations by name prefix.
 
 External callers can manage scopes directly. Share a `ReservationManager` across
 scenarios targeting the same cluster to reuse discovery reads:
@@ -559,13 +560,17 @@ scenario as skipped; TeamCity reports them as failures too.
 
 The runner also treats errors returned by registrar `After` hooks as unsafe
 restoration failures. Return an `After` error only when required cleanup or
-recovery failed; log best-effort diagnostic errors instead. With reservations
-enabled, these errors retain the lease until expiry.
+recovery failed; log best-effort diagnostic errors instead. These errors fail
+the suite even when finalization releases the reservation.
 
 Use `RequireReservedHost` before a host-wide disruption to check ownership of
 sibling workers. Report unsafe restoration with `RecordWorkerCleanupError`.
-When cleanup cannot prove recovery, it returns an error and retains the native
-lease until its finite expiry; diagnostics identify the reservation and workers.
+Restoration and recovery failures remain test failures, but do not prevent
+reservation release after submissions and jobs settle and ownership is verified.
+Waiting scenarios can reuse released workers when they pass the normal health
+checks, including after later recovery. Leftover scenario state may cause further
+test failures. Unsettled submissions or jobs, unverified ownership, and deletion
+errors still prevent release; diagnostics identify the reservation and workers.
 
 Set profile limits with `RunnerConfig.ReservationOptions` or
 `WithReservationOptions` before creating a scope:

@@ -90,7 +90,7 @@ func TestVMStopStartRejectsUnownedHostSiblingBeforeComputeRequest(t *testing.T) 
 	require.NoError(t, framework.FinishWorkerReservation(ctx, r))
 }
 
-func TestVMStopStartCancellationReconcilesOrRetainsLease(t *testing.T) {
+func TestVMStopStartCancellationReleasesLeaseAndReportsCleanupFailure(t *testing.T) {
 	for _, mode := range []string{"known operation", "lost operation ID", "known start operation", "lost start operation ID", "pending stop", "failed restart", "stale registration", "failed drain restoration"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -166,16 +166,14 @@ func TestVMStopStartCancellationReconcilesOrRetainsLease(t *testing.T) {
 				err := framework.FinishWorkerReservation(ctx, r)
 				if mode == "known operation" || mode == "known start operation" {
 					require.NoError(t, err)
-					assert.True(t, r.deleted)
 				} else {
 					require.Error(t, err)
-					assert.False(t, r.deleted, "unsafe cleanup must retain native ownership")
-					assert.NotEmpty(t, r.lease)
 					if mode == "failed drain restoration" {
 						assert.ErrorContains(t, err, "restore drain refused")
 					}
 				}
-				assert.Empty(t, s.workers, "reset scenario state even when ownership is retained")
+				assert.True(t, r.deleted)
+				assert.Empty(t, s.workers)
 			})
 		})
 	}
@@ -349,11 +347,10 @@ func TestVMStopStartFailedStopDistinguishesUnchangedAndDisruptedWorkers(t *testi
 				err := framework.FinishWorkerReservation(ctx, r)
 				if tc.stopped != "" && !tc.fresh {
 					require.ErrorContains(t, err, "fresh slurmd registration")
-					assert.False(t, r.deleted)
 				} else {
 					require.NoError(t, err)
-					assert.True(t, r.deleted, "healthy workers must be released after a rejected stop")
 				}
+				assert.True(t, r.deleted)
 				if tc.stopped == "" {
 					assert.Empty(t, starts)
 				} else {
