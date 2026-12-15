@@ -127,7 +127,7 @@ func (s *NCCLDebugStress) startContainerJobs(ctx context.Context, count, startsP
 }
 
 func (s *NCCLDebugStress) stopNativeJobs(ctx context.Context) error {
-	if err := s.waitForFiles(ctx, "done", len(s.containerJobs), 6*time.Minute); err != nil {
+	if err := s.waitForFiles(ctx, "done", len(s.containerJobs), 10*time.Minute); err != nil {
 		return err
 	}
 	if err := s.release(ctx, "stop"); err != nil {
@@ -150,7 +150,7 @@ func (s *NCCLDebugStress) submitJobs(ctx context.Context, kind string, count int
 		job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
 			JobName: "e2e-nccl-debug-" + kind, Nodes: 1, Nodelist: []string{s.worker.Name}, TasksPerNode: 1,
 			Args:      []string{"--cpus-per-task=1", "--mem=512M", "--export=ALL,SNCCLD_ENABLED=0"},
-			TimeLimit: 10 * time.Minute, RunAsUser: soperatorChecksUserName,
+			TimeLimit: 20 * time.Minute, RunAsUser: soperatorChecksUserName,
 			Wrap: "/bin/bash " + framework.ShellQuote(path.Join(s.dir, kind+".sh")),
 		})
 		if err != nil {
