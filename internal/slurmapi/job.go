@@ -367,7 +367,7 @@ func expandNodeRange(nodePattern string) ([]string, error) {
 
 	var nodes []string
 
-	for _, part := range strings.Split(rangeSpec, ",") {
+	for part := range strings.SplitSeq(rangeSpec, ",") {
 		part = strings.TrimSpace(part)
 		if strings.Contains(part, "-") {
 			rangeParts := strings.Split(part, "-")

@@ -689,7 +689,7 @@ func generateCGroupConfig(cluster *values.SlurmCluster) renderutils.ConfigFile {
 
 	var customLines []string
 	customKeys := map[string]struct{}{}
-	for _, rawLine := range strings.Split(strings.TrimRight(*cluster.CustomCgroupConfig, "\n"), "\n") {
+	for rawLine := range strings.SplitSeq(strings.TrimRight(*cluster.CustomCgroupConfig, "\n"), "\n") {
 		line := strings.TrimSpace(rawLine)
 		if line == "" {
 			continue

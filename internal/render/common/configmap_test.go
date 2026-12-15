@@ -348,7 +348,7 @@ func TestRenderSlurmSchedulingConfig(t *testing.T) {
 			result := RenderConfigMapSlurmConfigs(cluster)
 			base := result.Data[consts.ConfigMapKeySlurmBaseConfig]
 			properties := make(map[string]string)
-			for _, line := range strings.Split(base, "\n") {
+			for line := range strings.SplitSeq(base, "\n") {
 				key, value, ok := strings.Cut(line, "=")
 				if ok {
 					properties[key] = value
@@ -576,7 +576,7 @@ func TestRenderConfigMapSlurmConfigs_FileNamesAndWarnings(t *testing.T) {
 		SlurmConfigEntrypointWarning(),
 		result.Data[consts.ConfigMapKeySlurmK8sExtraConfig],
 	} {
-		for _, line := range strings.Split(warning, "\n") {
+		for line := range strings.SplitSeq(warning, "\n") {
 			if strings.HasPrefix(line, "#") {
 				assert.LessOrEqual(t, len(line), 80)
 			}

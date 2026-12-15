@@ -16,9 +16,9 @@ type TrackableResources struct {
 func ParseTrackableResources(input string) (*TrackableResources, error) {
 	spec := &TrackableResources{}
 
-	pairs := strings.Split(input, ",")
+	pairs := strings.SplitSeq(input, ",")
 
-	for _, pair := range pairs {
+	for pair := range pairs {
 		parts := strings.SplitN(pair, "=", 2)
 		if len(parts) != 2 {
 			continue

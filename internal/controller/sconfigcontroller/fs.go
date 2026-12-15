@@ -49,8 +49,8 @@ func (pfs *PrefixFs) checkPath(innerPath string) error {
 	}
 
 	acc := pfs.Prefix
-	segments := strings.Split(innerPath, string(filepath.Separator))
-	for _, segment := range segments {
+	segments := strings.SplitSeq(innerPath, string(filepath.Separator))
+	for segment := range segments {
 		if segment == "." || segment == ".." {
 			return fmt.Errorf("path traversal is not supported")
 		}
