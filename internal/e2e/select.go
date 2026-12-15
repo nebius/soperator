@@ -76,7 +76,7 @@ func activeRunIDs(ctx context.Context, repo string) ([]int64, error) {
 
 	current := CurrentRunID()
 	var ids []int64
-	for _, line := range strings.Fields(string(out)) {
+	for line := range strings.FieldsSeq(string(out)) {
 		id, err := strconv.ParseInt(line, 10, 64)
 		if err != nil {
 			return nil, fmt.Errorf("parse run id %q: %w", line, err)

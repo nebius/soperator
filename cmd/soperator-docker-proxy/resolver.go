@@ -94,7 +94,7 @@ func (resolver workerCgroupResolver) Resolve(credentials peerCredentials) (cgrou
 
 func unifiedCgroupPath(contents string) (string, error) {
 	var result string
-	for _, line := range strings.Split(contents, "\n") {
+	for line := range strings.SplitSeq(contents, "\n") {
 		if !strings.HasPrefix(line, "0::") {
 			continue
 		}

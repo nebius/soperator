@@ -25,8 +25,8 @@ func NewNodeLabelMatcher(maintenanceIgnoreNodeLabels string) (*NodeLabelMatcher,
 		return matcher, nil
 	}
 
-	pairs := strings.Split(maintenanceIgnoreNodeLabels, ",")
-	for _, pair := range pairs {
+	pairs := strings.SplitSeq(maintenanceIgnoreNodeLabels, ",")
+	for pair := range pairs {
 		pair = strings.TrimSpace(pair)
 		if pair == "" {
 			continue
