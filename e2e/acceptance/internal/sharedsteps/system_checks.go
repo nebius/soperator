@@ -233,13 +233,7 @@ func (s *SystemChecks) theSelectedWorkerIsUsableAfterPodEphemeralStorage(ctx con
 	if s.worker.Name == "" {
 		return fmt.Errorf("worker is not selected")
 	}
-	if err := s.slurm.WaitForNodeUsable(ctx, s.worker.Name, systemEphemeralRecoverTimeout); err != nil {
-		return err
-	}
-	s.worker = framework.WorkerInfo{}
-	s.workerPodInfo = framework.WorkerPodInfo{}
-	s.workerPod = corev1.Pod{}
-	return nil
+	return s.slurm.WaitForNodeUsable(ctx, s.worker.Name, systemEphemeralRecoverTimeout)
 }
 
 func (s *SystemChecks) kubeletIsStoppedOnTheSelectedWorkerKubernetesNode(ctx context.Context) error {
