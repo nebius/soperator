@@ -167,6 +167,10 @@ func resolveProfile(ctx context.Context, cfg e2e.E2EConfig) (name string, profil
 			requested, strings.Join(cfg.Names(), ", "))
 	}
 
+	if !profile.AllowsCurrentRun() {
+		return "", e2e.Profile{}, fmt.Errorf("profile %q requires branches in %v", name, profile.AllowedBranches)
+	}
+
 	log.Printf("Using explicitly requested profile %s", name)
 	return name, profile, nil
 }

@@ -389,3 +389,41 @@ func TestConfigNames(t *testing.T) {
 	s.Profiles["KCS_B200"] = validProfile()
 	assert.Equal(t, []string{"KCS_B200", "MAN_H100"}, s.Names())
 }
+
+func TestAllowedBranchesFiltersNamedAndLabelledProfiles(t *testing.T) {
+	const release = "soperator-release-5.0"
+	t.Setenv("E2E_CONFIG", `{"profiles": {
+        "BASE": {"labels": ["auto-cpu"], "nodesets": [{"name": "worker", "platform": "cpu-d3", "preset": "cpu", "size": 1}]},
+        "LIMITED": {"labels": ["auto-cpu"], "nodesets": [{"name": "worker", "platform": "cpu-d3", "preset": "cpu", "size": 1}], "allowed_branches": ["main", "soperator-release-5.0"]},
+        "DISABLED": {"labels": ["auto-cpu"], "nodesets": [{"name": "worker", "platform": "cpu-d3", "preset": "cpu", "size": 1}], "allowed_branches": []}
+    }}`)
+	for _, tc := range []struct {
+		name, ref, build, terraform, acceptance string
+		eligible                                bool
+	}{
+		{name: "main", ref: "refs/heads/main", eligible: true},
+		{name: "allowed release", ref: "refs/heads/" + release, terraform: release, acceptance: "main", eligible: true},
+		{name: "other branch", ref: "refs/heads/other"},
+		{name: "tag", ref: "refs/tags/main"},
+		{name: "no workflow ref"},
+		{name: "build override", ref: "refs/heads/main", build: "other"},
+		{name: "Terraform override", ref: "refs/heads/main", terraform: "other"},
+		{name: "acceptance override", ref: "refs/heads/main", acceptance: "other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GITHUB_REF", tc.ref)
+			t.Setenv("E2E_BUILD_BRANCH", tc.build)
+			t.Setenv("E2E_TERRAFORM_REF", tc.terraform)
+			t.Setenv("E2E_ACCEPTANCE_REF", tc.acceptance)
+			cfg, err := LoadE2EConfig()
+			require.NoError(t, err)
+			want := []string{"BASE"}
+			if tc.eligible {
+				want = append(want, "LIMITED")
+			}
+			assert.Equal(t, tc.eligible, cfg.Profiles["LIMITED"].AllowsCurrentRun())
+			assert.False(t, cfg.Profiles["DISABLED"].AllowsCurrentRun())
+			assert.Equal(t, want, cfg.Candidates("auto-cpu"))
+		})
+	}
+}

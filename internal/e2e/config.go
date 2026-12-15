@@ -65,6 +65,7 @@ func NormalizeLabel(label string) string {
 // Profile holds infrastructure-specific settings loaded from the PROFILE env var.
 // JSON tags are required by sigs.k8s.io/yaml.
 type Profile struct {
+	AllowedBranches  []string         `json:"allowed_branches,omitempty"`
 	NebiusProjectID  string           `json:"nebius_project_id"`
 	NebiusRegion     string           `json:"nebius_region"`
 	NebiusTenantID   string           `json:"nebius_tenant_id"`
@@ -77,6 +78,24 @@ type Profile struct {
 // HasLabel reports whether the profile carries the given label.
 func (p *Profile) HasLabel(label string) bool {
 	return slices.Contains(p.Labels, label)
+}
+
+// AllowsCurrentRun checks the workflow branch and any overridden source refs.
+func (p Profile) AllowsCurrentRun() bool {
+	if p.AllowedBranches == nil {
+		return true
+	}
+	branch, ok := strings.CutPrefix(os.Getenv("GITHUB_REF"), "refs/heads/")
+	if !ok || branch == "" || !slices.Contains(p.AllowedBranches, branch) {
+		return false
+	}
+	// The shared acceptance suite on main is also used by release branches.
+	build := os.Getenv("E2E_BUILD_BRANCH")
+	terraform := os.Getenv("E2E_TERRAFORM_REF")
+	acceptance := os.Getenv("E2E_ACCEPTANCE_REF")
+	return (build == "" || slices.Contains(p.AllowedBranches, build)) &&
+		(terraform == "" || slices.Contains(p.AllowedBranches, terraform)) &&
+		(acceptance == "" || acceptance == "main" || slices.Contains(p.AllowedBranches, acceptance))
 }
 
 // Validate checks that the profile is well-formed.
@@ -284,6 +303,9 @@ func (c *E2EConfig) Names() []string {
 func (c *E2EConfig) Labels() []string {
 	seen := make(map[string]struct{})
 	for _, profile := range c.Profiles {
+		if !profile.AllowsCurrentRun() {
+			continue
+		}
 		for _, label := range profile.Labels {
 			seen[label] = struct{}{}
 		}
@@ -303,7 +325,7 @@ func (c *E2EConfig) Candidates(label string) []string {
 	var names []string
 	for _, name := range c.Names() {
 		profile := c.Profiles[name]
-		if profile.HasLabel(label) {
+		if profile.HasLabel(label) && profile.AllowsCurrentRun() {
 			names = append(names, name)
 		}
 	}
@@ -322,6 +344,11 @@ func (c *E2EConfig) Validate() error {
 			return fmt.Errorf("profile %q: name must match %s", name, profileNameRe)
 		}
 		p := c.Profiles[name]
+		// Keep other branches' profiles for capacity accounting, even when
+		// their configuration cannot be validated by this branch.
+		if !p.AllowsCurrentRun() {
+			continue
+		}
 		if err := p.Validate(); err != nil {
 			return fmt.Errorf("profile %q: %w", name, err)
 		}
@@ -335,7 +362,7 @@ func (c *E2EConfig) Validate() error {
 	return nil
 }
 
-// LoadE2EConfig reads the E2E_CONFIG env var (the whole e2e config as YAML).
+// LoadE2EConfig reads the E2E_CONFIG env var containing the JSON configuration.
 func LoadE2EConfig() (E2EConfig, error) {
 	raw := os.Getenv("E2E_CONFIG")
 	if raw == "" {
@@ -344,7 +371,7 @@ func LoadE2EConfig() (E2EConfig, error) {
 
 	var c E2EConfig
 	if err := yaml.Unmarshal([]byte(raw), &c); err != nil {
-		return E2EConfig{}, fmt.Errorf("unmarshal e2e config YAML: %w", err)
+		return E2EConfig{}, fmt.Errorf("unmarshal e2e config: %w", err)
 	}
 
 	if err := c.Validate(); err != nil {
