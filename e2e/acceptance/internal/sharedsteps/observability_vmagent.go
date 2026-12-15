@@ -53,6 +53,15 @@ type vmStackFlags struct {
 		VMStack struct {
 			Enabled *bool `json:"enabled" yaml:"enabled"`
 		} `json:"vmStack" yaml:"vmStack"`
+		OpenTelemetry struct {
+			Enabled  *bool                 `json:"enabled"  yaml:"enabled"`
+			JailLogs otelLogCollectorFlags `json:"jailLogs" yaml:"jailLogs"`
+			Logs     struct {
+				Values struct {
+					JailLogs otelLogCollectorFlags `json:"jailLogs" yaml:"jailLogs"`
+				} `json:"values" yaml:"values"`
+			} `json:"logs" yaml:"logs"`
+		} `json:"opentelemetry" yaml:"opentelemetry"`
 	} `json:"observability" yaml:"observability"`
 	Soperator struct {
 		Enabled              *bool `json:"enabled" yaml:"enabled"`
@@ -254,10 +263,14 @@ func (s *Observability) vmAgentGet(ctx context.Context, agent vmAgent, pod corev
 	if agent.Spec.ExtraArgs["tls"] == "true" {
 		name = "https:" + name
 	}
-	endpoint := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/proxy%s%s", pod.Namespace, name, prefix, path)
-	out, err := s.runtime.Kubectl().Run(ctx, "--request-timeout=20s", "get", "--raw", endpoint)
+	out, err := s.observabilityPodGet(ctx, pod.Namespace, name, prefix+path)
 	if err != nil {
 		return "", fmt.Errorf("read vmagent %s on pod %s/%s: %w", path, pod.Namespace, pod.Name, err)
 	}
 	return out, nil
+}
+
+func (s *Observability) observabilityPodGet(ctx context.Context, namespace, podAddress, path string) (string, error) {
+	endpoint := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/proxy%s", namespace, podAddress, path)
+	return s.runtime.Kubectl().Run(ctx, "--request-timeout=20s", "get", "--raw", endpoint)
 }

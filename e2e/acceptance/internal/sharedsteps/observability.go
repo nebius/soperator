@@ -21,6 +21,7 @@ type Observability struct {
 	pools        scrapePools
 	destinations []string
 	grafana      grafanaDeployment
+	otelLogs     vmChartRelease
 }
 
 func NewObservability(kubectl *framework.KubectlClient, runtime framework.Runtime, clusterName string) *Observability {
@@ -38,6 +39,8 @@ func (s *Observability) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Then(`^Grafana is ready$`, s.checkGrafanaReady)
 	sc.Then(`^Grafana has loaded the published Soperator dashboards$`, s.checkGrafanaDashboards)
 	sc.Then(`^the Soperator Version panel returns the cluster version from VMSingle$`, s.checkGrafanaPanel)
+	sc.Given(`^the "(logs|jail-logs|events)" OpenTelemetry collector is enabled$`, s.requireOTelLogCollector)
+	sc.Then(`^the collector accepts new log records and successfully exports to every configured log destination$`, s.checkOTelLogFlow)
 }
 
 func (s *Observability) requireVMStackEnabled(ctx context.Context) error {
@@ -54,6 +57,7 @@ func (s *Observability) CleanupAndReset(context.Context) {
 	s.pools = nil
 	s.destinations = nil
 	s.grafana = grafanaDeployment{}
+	s.otelLogs = vmChartRelease{}
 }
 
 // The soperator-fluxcd chart passes the kube-state-metrics scrape config to the
