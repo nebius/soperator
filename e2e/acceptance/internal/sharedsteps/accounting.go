@@ -99,7 +99,7 @@ func (s *Accounting) RegisterSteps(sc *godog.ScenarioContext) {
 
 func (s *Accounting) CleanupAndReset(ctx context.Context) {
 	if s.privacy != nil {
-		runCleanupPhase(ctx, s.runtime, "restore accounting privacy fixtures", 4*accountingPrivacyRolloutTimeout,
+		runCleanupPhase(ctx, s.runtime, "restore accounting privacy fixtures", 4*accountingPrivacyRolloutTimeout+accountingPrivacyWorkerTimeout,
 			func(cleanupCtx context.Context) error {
 				err := s.restoreAccountingPrivacy(cleanupCtx)
 				if err != nil {

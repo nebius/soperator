@@ -234,12 +234,20 @@ type NodeSetPowerStateSpec struct {
 }
 
 type KruiseStatefulSet struct {
-	Spec KruiseStatefulSetSpec `json:"spec"`
+	Metadata ObjectMeta            `json:"metadata"`
+	Spec     KruiseStatefulSetSpec `json:"spec"`
+	Status   struct {
+		ObservedGeneration int64  `json:"observedGeneration"`
+		UpdateRevision     string `json:"updateRevision"`
+	} `json:"status"`
 }
 
 type KruiseStatefulSetSpec struct {
 	Replicas        *int32            `json:"replicas"`
 	ReserveOrdinals []json.RawMessage `json:"reserveOrdinals"`
+	Template        struct {
+		Metadata ObjectMeta `json:"metadata"`
+	} `json:"template"`
 }
 
 type ActiveCheckList struct {

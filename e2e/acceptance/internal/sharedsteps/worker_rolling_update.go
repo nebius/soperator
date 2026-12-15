@@ -740,16 +740,7 @@ func (s *WorkerRollingUpdate) waitForRollout(ctx context.Context, description st
 }
 
 func (s *WorkerRollingUpdate) rolloutWorkerNames(ctx context.Context, nodeSet kubeobjects.NodeSet) ([]string, error) {
-	var active []int32
-	if isEphemeralNodeSet(nodeSet) {
-		var powerState kubeobjects.NodeSetPowerState
-		if err := s.kubectl.GetJSON(ctx, &powerState, "get", "nodesetpowerstate", nodeSet.Metadata.Name,
-			"-n", nodeSet.Metadata.Namespace, "-o", "json"); err != nil {
-			return nil, fmt.Errorf("read active ordinals for NodeSet %s: %w", nodeSet.Metadata.Name, err)
-		}
-		active = powerState.Spec.ActiveNodes
-	}
-	return rolloutWorkerNames(nodeSet, active)
+	return activeNodeSetWorkerNames(ctx, s.kubectl, nodeSet)
 }
 
 func rolloutWorkerNames(nodeSet kubeobjects.NodeSet, active []int32) ([]string, error) {
