@@ -42,7 +42,7 @@ In GitHub Workflows:
 - Use `shell: bash` for shell steps since it adds pipefail for better error handling.
 - For actions, prefer SHA pinning with version comment, e.g., `user/action@sha256hash # v1.2.3`
 - Do not use booleans for input variables, use strings instead: bools require complicated expressions
-- `one_job.yml` runs on `pull_request_target`, so the definition from main serves PRs into every branch. When changing it, keep its jobs working against the current release branches' checkouts too — their repo layout may differ from main's. The current release branches are listed in `e2e_release_branches` in `.github/branch-config.yaml` on main.
+- `one_job.yml` runs on `pull_request`: CI builds the merge of the PR with its base branch and takes the workflow from that merge, so each branch runs its own copy. A CI change that the release branches need goes into the oldest of them and reaches the others through merge-backs.
 
 In Documentation:
 - Do not overuse *bold*
