@@ -673,6 +673,16 @@ func TestJob_GetNodeList(t *testing.T) {
 			job:      Job{Nodes: "worker-[1,0]"},
 			expected: []string{"worker-1", "worker-0"},
 		},
+		{
+			name:     "suffix after the bracketed set",
+			job:      Job{Nodes: "worker-[0-1]-ib"},
+			expected: []string{"worker-0-ib", "worker-1-ib"},
+		},
+		{
+			name:     "two bracketed sets",
+			job:      Job{Nodes: "rack[1-2]-gpu[0-1]"},
+			expected: []string{"rack1-gpu0", "rack1-gpu1", "rack2-gpu0", "rack2-gpu1"},
+		},
 	}
 
 	for _, tt := range tests {
