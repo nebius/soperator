@@ -1,12 +1,18 @@
 # Patch compatibility
 
-Review the cumulative changes since the latest published release in the same `MAJOR.MINOR` line.
+For a patch, review the cumulative changes since the latest published release in the same `MAJOR.MINOR` line.
 
 ## What CI checks
 
-The Patch policy workflow validates PRs targeting `soperator-release-MAJOR.MINOR` once that line has a published stable
-release. It excludes `4.0` and `4.1`. The `skip-patch-validation` label bypasses the workflow's checks, and removing the
-label triggers validation again. [Patch policy workflow](../.github/workflows/patch_policy.yml)
+The [Patch policy workflow](../.github/workflows/patch_policy.yml) runs on PRs to `main` and
+`soperator-release-MAJOR.MINOR`, excluding `4.0` and `4.1`. The `skip-patch-validation` label bypasses both modes.
+Removing the label triggers validation again.
+
+On `main` and before the first stable release of a new line, all checks compare the PR merge commit with itself.
+This self-validation catches broken inputs, parsers and renderers while allowing breaking changes.
+
+Once the line has a published stable release, CI enforces patch compatibility against the latest stable release on
+that line, except for component versions, which use the PR base.
 
 - The component check compares `release.yaml` with the PR base. It preserves supported Slurm major/minor lines, exact
   Ubuntu, CUDA, and Pyxis versions, and existing Slurm and jail build combinations. It allows same-line Slurm patch

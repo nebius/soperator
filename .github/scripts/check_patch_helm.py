@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare checked-in Helm charts with the last published patch."""
+"""Compare checked-in Helm charts with a Git revision."""
 
 import hashlib
 import json
@@ -360,7 +360,7 @@ def main(baseline):
     with tempfile.TemporaryDirectory(prefix="soperator-patch-helm-") as directory:
         before = Path(directory) / "baseline"
         after = Path(directory) / "candidate"
-        snapshot(f"refs/tags/{baseline}", before)
+        snapshot(baseline, before)
         snapshot("HEAD", after)
         failures, warnings = compare_charts(before, after)
     for warning in warnings:
@@ -374,7 +374,7 @@ def main(baseline):
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("usage: check_patch_helm.py BASELINE_TAG")
+        sys.exit("usage: check_patch_helm.py BASELINE_REF")
     try:
         sys.exit(main(sys.argv[1]))
     except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.CalledProcessError) as error:
