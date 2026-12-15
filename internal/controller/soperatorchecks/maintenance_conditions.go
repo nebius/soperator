@@ -1,6 +1,7 @@
 package soperatorchecks
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -54,17 +55,51 @@ func (t MaintenanceConditionTypes) Contains(conditionType corev1.NodeConditionTy
 	return slices.Contains(t, conditionType)
 }
 
-// scheduledBy returns the first listed condition type that reports maintenance on the node.
+// scheduledBy returns the condition of the first listed type that reports maintenance on the node.
 // Only True counts: the platform resets the compute maintenance condition to Unknown after repairing the node.
-func (t MaintenanceConditionTypes) scheduledBy(node *corev1.Node) (conditionType corev1.NodeConditionType, scheduled bool) {
+func (t MaintenanceConditionTypes) scheduledBy(node *corev1.Node) (condition corev1.NodeCondition, scheduled bool) {
 	for _, candidate := range t {
 		for _, condition := range node.Status.Conditions {
 			if condition.Type == candidate && condition.Status == corev1.ConditionTrue {
-				return candidate, true
+				return condition, true
 			}
 		}
 	}
-	return "", false
+	return corev1.NodeCondition{}, false
+}
+
+// computeMaintenanceMessage is the part of the JSON message of ComputeMaintenanceConditionType that soperator reads.
+// The platform sets nvlInstanceGroupID only for maintenance of a whole NVL instance group.
+type computeMaintenanceMessage struct {
+	NVLInstanceGroupID string `json:"nvlInstanceGroupID,omitempty"`
+}
+
+// maintenanceKind returns the kind of maintenance the condition reports, or an empty string when it is unknown.
+func maintenanceKind(condition corev1.NodeCondition) (string, error) {
+	switch condition.Type {
+	case consts.ComputeMaintenanceConditionType:
+		var message computeMaintenanceMessage
+		if err := json.Unmarshal([]byte(condition.Message), &message); err != nil {
+			return "", fmt.Errorf("decode message of %s condition: %w", condition.Type, err)
+		}
+		if message.NVLInstanceGroupID != "" {
+			return consts.SlurmNodeMaintenanceKindNVLGroup, nil
+		}
+		return consts.SlurmNodeMaintenanceKindInstance, nil
+	case consts.DeprecatedMaintenanceConditionType:
+		// For NVL instance group maintenance the platform sets ComputeMaintenanceConditionType too,
+		// and scheduledBy picks it first.
+		return consts.SlurmNodeMaintenanceKindInstance, nil
+	default:
+		return "", nil
+	}
+}
+
+func maintenanceDrainReason(kind string) string {
+	if kind == "" {
+		return consts.SlurmNodeReasonNodeReplacement
+	}
+	return consts.SlurmNodeReasonNodeReplacement + ": " + kind
 }
 
 func maintenanceConditionTypesOrDefault(conditionTypes MaintenanceConditionTypes) MaintenanceConditionTypes {

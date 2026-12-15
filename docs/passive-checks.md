@@ -98,6 +98,18 @@ Scheduled Compute maintenance is handled separately: there soperator drains the 
 Kubernetes node itself once the drain completes. The platform reports it with the
 `NebiusComputeMaintenanceScheduled` node condition.
 
+The drain reason says which kind of maintenance it is:
+
+- `[compute_maintenance] node replacement process: nvlgroup maintenance` when the maintenance covers a whole
+  NVL instance group, for example a GB300 rack. All Slurm nodes of the group are drained.
+- `[compute_maintenance] node replacement process: instance maintenance` when it covers a single instance.
+- `[compute_maintenance] node replacement process` when the kind is unknown, for example for a custom
+  condition type set with `--maintenance-condition-type`.
+
+`sinfo -R` cuts the reason at 20 characters, so use `scontrol show node` or `sinfo -R -o "%70E %N"` to see the
+kind. Other details of the maintenance, like the event ID and the deadline, are only in the soperatorchecks
+log.
+
 In 5.0, the older `NebiusMaintenanceScheduled` condition is deprecated but still supported: soperator drains
 the node while either condition is `True`. Support for the old condition will be removed in a future minor
 or major release.
