@@ -65,7 +65,12 @@ endif
 ifeq ($(UNSTABLE), true)
     # "r" prefix ensures SHORT_SHA is alphanumeric, not purely numeric.
     # SemVer forbids leading zeros in numeric pre-release identifiers (e.g., "1.0.0-01234" is invalid).
-    SHORT_SHA			= r$(shell git rev-parse --short=8 HEAD)
+    # CI sets BUILD_SHA to the PR head commit, because its checkout is a temporary merge commit.
+    ifneq ($(BUILD_SHA),)
+        SHORT_SHA		= r$(shell printf '%.8s' '$(BUILD_SHA)')
+    else
+        SHORT_SHA		= r$(shell git rev-parse --short=8 HEAD)
+    endif
     VERSION				= $(VERSION_BASE)-$(SHORT_SHA)
     OPERATOR_IMAGE_TAG	= $(VERSION_BASE)-$(SHORT_SHA)
     IMAGE_VERSION		= $(VERSION_BASE)-slurm$(SLURM_VERSION)-$(SHORT_SHA)
