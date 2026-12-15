@@ -36,19 +36,12 @@ func selectIdleGPUWorkers(ctx context.Context, selector *framework.WorkerSelecto
 	if count < 1 {
 		return nil, fmt.Errorf("select idle GPU workers: invalid count %d", count)
 	}
-	if framework.HasWorkerReservation(ctx) && !oneNodeSet {
-		return selector.Acquire(ctx, framework.WorkerRequirements{Kind: "GPU", Count: count, Idle: true})
+	if framework.HasWorkerReservation(ctx) {
+		return selector.Acquire(ctx, framework.WorkerRequirements{Kind: "GPU", Count: count, Idle: true, SameNodeSet: oneNodeSet})
 	}
 	snapshot, err := selector.Snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !framework.HasWorkerReservation(ctx) {
-		return pickIdleGPUWorkers(snapshot, count, oneNodeSet)
-	}
-	nodeSet, err := gpuNodeSetWithReplicas(snapshot, count)
-	if err != nil {
-		return nil, err
-	}
-	return selector.Acquire(ctx, framework.WorkerRequirements{Kind: "GPU", Count: count, NodeSet: nodeSet, Idle: true})
+	return pickIdleGPUWorkers(snapshot, count, oneNodeSet)
 }

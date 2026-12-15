@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cucumber/godog"
-
 	"github.com/nebius/soperator/e2e/acceptance/framework"
 )
 
@@ -57,33 +55,18 @@ type periodicGPUHealthCheck struct {
 }
 
 func (s *PassiveChecks) thePoweredUpGPUWorkersAreSelectedForPeriodicHealthChecks(ctx context.Context) error {
-	snapshot, err := s.selector.Snapshot(ctx)
+	workers, err := s.selector.AcquireAllPoweredUp(ctx, "GPU")
 	if err != nil {
-		return err
+		return framework.SkipIfInsufficientWorkers(s.runtime, err)
 	}
-	if err := snapshot.RequireGPUWorkersUsable(); framework.IsInsufficientWorkers(err) {
-		s.runtime.Logf("passive checks: no GPU workers configured for periodic health checks, skipping scenario")
-		return godog.ErrSkip
-	} else if err != nil {
-		return fmt.Errorf("validate GPU workers for periodic health checks: %w", err)
-	}
-
 	s.periodicGPUChecks = nil
-	for _, worker := range snapshot.GPUWorkers {
-		if !worker.SlurmNode.IsReadyForImmediateWork() {
-			s.runtime.Logf("passive checks: Slurm does not run HealthCheckProgram on GPU worker %s in state %s, not checking it", worker.Name, worker.SlurmNode.State)
-			continue
-		}
+	for _, worker := range workers {
 		notBefore, err := workerClockNow(ctx, s.runtime, worker)
 		if err != nil {
 			return err
 		}
 		baselineRunID := s.periodicGPUHealthCheckBaselineRunID(ctx, worker)
 		s.periodicGPUChecks = append(s.periodicGPUChecks, periodicGPUHealthCheck{worker: worker, notBefore: notBefore, baselineRunID: baselineRunID})
-	}
-	if len(s.periodicGPUChecks) == 0 {
-		s.runtime.Logf("passive checks: all GPU workers are powered down, skipping scenario")
-		return godog.ErrSkip
 	}
 	s.runtime.Logf("passive checks: selected GPU workers for periodic health checks: %v", s.periodicGPUWorkerNames())
 	return nil

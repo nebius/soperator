@@ -22,16 +22,29 @@ type WorkerRequirements struct {
 	Names   []string
 	Docker  bool
 	Idle    bool
+	// SameNodeSet chooses a complete set from any eligible NodeSet on each retry.
+	SameNodeSet bool
 }
 
 // Acquire waits for and reserves a complete allocation in an explicit ownership
 // scope. Snapshot selectors remain read-only and do not establish ownership.
 func (s *WorkerSelector) Acquire(ctx context.Context, needs WorkerRequirements) ([]WorkerInfo, error) {
+	return s.acquire(ctx, needs, false)
+}
+
+// AcquireAllPoweredUp reserves every powered-up worker of kind before health
+// observations. It refreshes the footprint while waiting for busy or leased
+// workers, and fails on unhealthy workers without another reservation owner.
+func (s *WorkerSelector) AcquireAllPoweredUp(ctx context.Context, kind string) ([]WorkerInfo, error) {
+	return s.acquire(ctx, WorkerRequirements{Kind: kind, Idle: true}, true)
+}
+
+func (s *WorkerSelector) acquire(ctx context.Context, needs WorkerRequirements, allPoweredUp bool) ([]WorkerInfo, error) {
 	reservation := workerReservationFromContext(ctx)
 	if reservation == nil {
 		return nil, fmt.Errorf("reserve workers: an ownership scope is required")
 	}
-	if needs.Count < 1 {
+	if needs.Count < 1 && !allPoweredUp {
 		return nil, fmt.Errorf("reserve workers: invalid count %d", needs.Count)
 	}
 	if kind := strings.ToUpper(needs.Kind); kind != "" && kind != "CPU" && kind != "GPU" {
@@ -49,8 +62,8 @@ func (s *WorkerSelector) Acquire(ctx context.Context, needs WorkerRequirements) 
 	}
 	needs.Names = slices.Clone(needs.Names)
 	backend := &slurmReservations{runtime: s.slurm.runtime, hosts: &reservation.manager.hosts}
-	workers, err := reservation.acquire(ctx, backend, needs.Count, func(waitCtx context.Context) (workerDiscovery, error) {
-		return s.reservationCandidates(waitCtx, needs)
+	workers, err := reservation.acquire(ctx, backend, func(waitCtx context.Context) (workerDiscovery, error) {
+		return s.reservationCandidates(waitCtx, needs, allPoweredUp)
 	}, func(verifyCtx context.Context, workers []WorkerInfo) ([]WorkerInfo, error) {
 		nodes, err := s.slurm.NodeInfosNoRetries(verifyCtx, WorkerNames(workers))
 		if err != nil {
@@ -80,7 +93,7 @@ func (s *WorkerSelector) Reserve(ctx context.Context, needs WorkerRequirements) 
 	return err
 }
 
-func (s *WorkerSelector) reservationCandidates(ctx context.Context, needs WorkerRequirements) (workerDiscovery, error) {
+func (s *WorkerSelector) reservationCandidates(ctx context.Context, needs WorkerRequirements, allPoweredUp bool) (workerDiscovery, error) {
 	r := workerReservationFromContext(ctx)
 	observed, err := r.manager.discovery.get(ctx, s.slurmClusterName, reservationPollInterval, func(readCtx context.Context) (reservationDiscovery, error) {
 		// Snapshot and readiness apply to all requests. Filter only after sharing the read.
@@ -126,22 +139,40 @@ func (s *WorkerSelector) reservationCandidates(ctx context.Context, needs Worker
 			strings.EqualFold(needs.Kind, "GPU") && !nodeSet.HasGPU {
 			continue
 		}
-		configured += max(0, nodeSet.Replicas)
+		if needs.SameNodeSet {
+			configured = max(configured, nodeSet.Replicas)
+		} else {
+			configured += max(0, nodeSet.Replicas)
+		}
 	}
-	if configured < needs.Count {
-		return workerDiscovery{}, &InsufficientWorkersError{Label: "matching workers", Found: configured, Need: needs.Count}
+	if configured < max(1, needs.Count) {
+		label := "matching workers"
+		if needs.SameNodeSet {
+			label += " in one NodeSet"
+		}
+		return workerDiscovery{}, &InsufficientWorkersError{Label: label, Found: configured, Need: max(1, needs.Count)}
 	}
 	if len(needs.Names) != 0 {
 		configured = min(configured, len(needs.Names))
 	}
 	ready := observed.ready
 	var candidates []workerCandidate
+	var discovered int
 	for _, worker := range snapshot.Workers {
 		if needs.NodeSet != "" && worker.NodeSetName != needs.NodeSet ||
 			strings.EqualFold(needs.Kind, "CPU") && worker.HasGPU ||
 			strings.EqualFold(needs.Kind, "GPU") && !worker.HasGPU ||
 			len(needs.Names) != 0 && !slices.Contains(needs.Names, worker.Name) {
 			continue
+		}
+		discovered++
+		if allPoweredUp {
+			if slices.ContainsFunc(inactiveSlurmNodeStateFlags, worker.SlurmNode.HasStateFlag) {
+				continue
+			}
+			if !worker.SlurmNode.IsHealthy() && observed.occupied[worker.Name] == "" {
+				return workerDiscovery{}, fmt.Errorf("observe powered-up worker %s: state=%s reason=%s", worker.Name, worker.SlurmNode.State, worker.SlurmNode.Reason)
+			}
 		}
 		candidate := workerCandidate{worker: worker}
 		if lease := observed.occupied[worker.Name]; lease != "" {
@@ -155,7 +186,47 @@ func (s *WorkerSelector) reservationCandidates(ctx context.Context, needs Worker
 		}
 		candidates = append(candidates, candidate)
 	}
-	return workerDiscovery{candidates: candidates, configured: configured}, nil
+	count := needs.Count
+	if allPoweredUp {
+		if discovered != configured {
+			return workerDiscovery{}, fmt.Errorf("find all matching workers: found %d, configured %d", discovered, configured)
+		}
+		count = len(candidates)
+		if count == 0 {
+			return workerDiscovery{}, &InsufficientWorkersError{Label: "powered-up workers", Found: 0, Need: 1}
+		}
+	}
+	if needs.SameNodeSet {
+		candidates = candidatesInOneNodeSet(candidates, snapshot.NodeSets, count)
+	}
+	return workerDiscovery{candidates: candidates, configured: configured, count: count}, nil
+}
+
+func candidatesInOneNodeSet(candidates []workerCandidate, nodeSets []NodeSetInfo, count int) []workerCandidate {
+	var selected []workerCandidate
+	mostUsable := -1
+	for _, nodeSet := range nodeSets {
+		if nodeSet.Replicas < count {
+			continue
+		}
+		var group []workerCandidate
+		var usable int
+		for _, candidate := range candidates {
+			if candidate.worker.NodeSetName == nodeSet.Name {
+				group = append(group, candidate)
+				if candidate.usable() {
+					usable++
+				}
+			}
+		}
+		if len(group) > 0 && usable > mostUsable {
+			selected, mostUsable = group, usable
+		}
+		if usable >= count {
+			break
+		}
+	}
+	return selected
 }
 
 func workerReadiness(ctx context.Context, kubectl *KubectlClient, pods []WorkerPodInfo) (map[string]bool, error) {
