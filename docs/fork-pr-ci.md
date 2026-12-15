@@ -6,6 +6,12 @@ GitHub does not give repository secrets to workflows that run for a pull request
 
 The mirror pull request has the same head commit as the fork pull request, so the checks of the mirror run also show on the fork pull request. The fork pull request is the one that gets merged. The mirror is never merged, and all discussion stays in the fork pull request.
 
+## What a fork pull request shows without a mirror
+
+The CI run of the fork pull request itself has no secrets. It skips the image builds and everything after them, and reports its final check as `CI (fork, no secrets)`. The jobs that need no secrets, such as lint and tests, run as for any other pull request. Branch protection requires the check named `CI Success`, so the fork pull request shows it as waiting until the mirror run reports it.
+
+For an author who has not contributed to the repository before, GitHub holds this run until a maintainer approves it on the page of the pull request.
+
 ## Review before mirroring
 
 Everything that CI executes from the mirrored commit runs with the repository secrets. Read the whole diff before you mirror it, and do not run the code locally. Pay attention to:
@@ -68,6 +74,11 @@ To delete the mirror:
 ```bash
 git push origin --delete fork-pr/1234
 ```
+
+## Known limits
+
+- CI takes the workflow from the pull request. A pull request that changes `.github/workflows/one_job.yml` can report a green `CI Success` without running the jobs, and a fork pull request can do it without a mirror. The other name of the final check only keeps a fork pull request that was not mirrored from being merged by mistake. Read the changes under `.github/` before you approve a pull request, also when you do not mirror it.
+- GitHub does not start the "Build All in one job" workflow for a pull request that conflicts with its base branch, so `CI Success` stays missing while other checks can still appear. This holds for the fork pull request and for the mirror. Ask the author to resolve the conflict, then review and mirror the new commit.
 
 ## Notes
 

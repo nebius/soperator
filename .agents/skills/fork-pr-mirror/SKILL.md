@@ -59,7 +59,7 @@ Pass the full 40-character SHA: the script refuses an abbreviation or a ref name
 - It prints a link to the prefilled pull request form. Give the link to the maintainer and ask them to choose "Create draft pull request" in the button menu. Draft keeps the mirror out of review queues and makes a merge by mistake harder.
 - It stops because the PR head is not the reviewed commit. The author pushed in the meantime. Go back to step 1 and review the new commits, do not just repeat the command with the new SHA.
 
-Tell the maintainer how the result is used: the mirror has the same head commit as the fork PR, so the checks of the mirror run also show on the fork PR. The fork PR is the one that gets merged. The mirror is never merged, and discussion stays in the fork PR.
+Tell the maintainer how the result is used: the mirror has the same head commit as the fork PR, so the checks of the mirror run also show on the fork PR. The run of the fork PR itself has no secrets and ends with the check `CI (fork, no secrets)`, so the required `CI Success` comes only from the mirror run. The fork PR is the one that gets merged. The mirror is never merged, and discussion stays in the fork PR.
 
 E2E tests do not start by themselves. Tell the maintainer that they can run them for the mirrored commit by commenting `/e2e` on the mirror pull request. The command is rejected on the fork PR. The run waits for the image build of this commit and reports to the mirror pull request. Do not start E2E yourself unless the maintainer asks: it creates a real cluster.
 
