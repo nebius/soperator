@@ -43,10 +43,11 @@ type Accounting struct {
 	kubectl  *framework.KubectlClient
 	selector *framework.WorkerSelector
 
-	clusterName string
-	worker      framework.WorkerInfo
-	job         framework.SbatchJob
-	privacy     *accountingPrivacyState
+	clusterName     string
+	worker          framework.WorkerInfo
+	workerEphemeral bool
+	job             framework.SbatchJob
+	privacy         *accountingPrivacyState
 }
 
 type accountingClusterRecord struct {
@@ -99,7 +100,7 @@ func (s *Accounting) RegisterSteps(sc *godog.ScenarioContext) {
 
 func (s *Accounting) CleanupAndReset(ctx context.Context) {
 	if s.privacy != nil {
-		runCleanupPhase(ctx, s.runtime, "restore accounting privacy fixtures", 4*accountingPrivacyRolloutTimeout+accountingPrivacyWorkerTimeout,
+		runCleanupPhase(ctx, s.runtime, "restore accounting privacy fixtures", 3*accountingPrivacyCleanupPhaseTimeout+accountingPrivacyRolloutTimeout,
 			func(cleanupCtx context.Context) error {
 				err := s.restoreAccountingPrivacy(cleanupCtx)
 				if err != nil {
@@ -112,6 +113,7 @@ func (s *Accounting) CleanupAndReset(ctx context.Context) {
 	cancelUnreservedJob(ctx, s.runtime, s.slurm, s.job.ID, accountingCleanupTimeout)
 	s.clusterName = ""
 	s.worker = framework.WorkerInfo{}
+	s.workerEphemeral = false
 	s.job = framework.SbatchJob{}
 }
 

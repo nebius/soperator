@@ -231,6 +231,11 @@ type privacyCleanupRuntime struct {
 	rolloutVersions          []string
 	rolloutPodSnapshots      [][]corev1.Pod
 	rolloutReads             int
+	accountingPodVersions    []string
+	accountingPodReads       int
+	secretReads              int
+	requireProbe             bool
+	probeRunning             bool
 	slurmNodes               []string
 	slurmReads               int
 }
@@ -261,6 +266,19 @@ func (r *privacyCleanupRuntime) Jail() framework.CommandScope {
 			return "", err
 		}
 		r.commands = append(r.commands, command)
+		switch {
+		case strings.Contains(command, "sbatch --parsable"):
+			r.probeRunning = true
+			return "42\n", nil
+		case command == "squeue -h -j '42' -o '%T'":
+			if r.probeRunning {
+				return "RUNNING\n", nil
+			}
+			return "", nil
+		case command == "scancel '42'":
+			r.probeRunning = false
+			return "", nil
+		}
 		if r.pendingClients > 0 {
 			r.prematureCommands++
 			return "", errors.New("login pod is not ready")
@@ -283,6 +301,9 @@ func (r *privacyCleanupRuntime) Controller() framework.CommandScope {
 		if command == "sinfo -hN -p main -o '%N'" {
 			r.commands = append(r.commands, command)
 			return "worker-0\n", nil
+		}
+		if command == "scontrol show config" {
+			return "ResumeTimeout = 1800 sec\n", nil
 		}
 		if strings.HasPrefix(command, "scontrol -o show node ") || strings.HasPrefix(command, "scontrol show node ") {
 			r.commands = append(r.commands, command)
@@ -367,6 +388,16 @@ func (r *privacyCleanupRuntime) Kubectl() framework.ArgsScope {
 			}}}
 		case "deployments":
 			object = appsv1.DeploymentList{Items: []appsv1.Deployment{deployment}}
+		case "secret":
+			r.secretReads++
+			config := "# slurmdbd.conf\n"
+			if r.privateData != nil {
+				config += "PrivateData=" + *r.privateData + "\n"
+			}
+			object = corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: args[2], ResourceVersion: "current"},
+				Data:       map[string][]byte{"slurmdbd.conf": []byte(config)},
+			}
 		case "nodesets":
 			ephemeral := r.activeOrdinals != nil
 			object = kubeobjects.NodeSetList{Items: []kubeobjects.NodeSet{{
@@ -397,11 +428,20 @@ func (r *privacyCleanupRuntime) Kubectl() framework.ArgsScope {
 				object = corev1.PodList{Items: pods}
 			case strings.Contains(query, "--ignore-not-found"):
 				r.workerReads++
+				if r.requireProbe && !r.probeRunning {
+					object = corev1.PodList{}
+					break
+				}
 				if len(r.workerSnapshots) == 0 {
 					return "", errors.New("unexpected worker pod read")
 				}
 				object = r.workerSnapshots[min(r.workerReads-1, len(r.workerSnapshots)-1)]
 			default:
+				if strings.Contains(query, "component=accounting") && len(r.accountingPodVersions) > 0 {
+					version := r.accountingPodVersions[min(r.accountingPodReads, len(r.accountingPodVersions)-1)]
+					r.accountingPodReads++
+					pod.Annotations["versions"] = "soperator.soperator-slurmdbd-configs: " + version
+				}
 				if strings.Contains(query, "component=login") && r.pendingClients > 0 {
 					r.pendingClients--
 					pod.Status.Conditions = nil
@@ -525,8 +565,7 @@ func TestAccountingPrivacyNSSRecoversWhenWorkerIsReplacedDuringExec(t *testing.T
 
 func TestAccountingPrivacyCleanupWaitsForLoginAfterRestoringConfiguration(t *testing.T) {
 	runtime := &privacyCleanupRuntime{privateData: stringPointer("jobs,usage,users"), ready: true,
-		waitAttempts: 5, clientsPendingAfterPatch: 3,
-		workerSnapshots: []corev1.PodList{{Items: []corev1.Pod{privacyTestWorker(true, "new-worker")}}}}
+		waitAttempts: 5, clientsPendingAfterPatch: 3}
 	s := newPrivacyCleanupTest(runtime)
 	s.worker.Name = "worker-0"
 	state := s.privacy
@@ -535,7 +574,7 @@ func TestAccountingPrivacyCleanupWaitsForLoginAfterRestoringConfiguration(t *tes
 	assert.Nil(t, runtime.privateData)
 	assert.Zero(t, runtime.prematureCommands)
 	assert.Zero(t, runtime.pendingClients)
-	assert.Positive(t, runtime.workerReads)
+	assert.Positive(t, runtime.rolloutReads)
 	for _, user := range state.Users {
 		assert.Equal(t, 1, strings.Count(strings.Join(runtime.commands, "\n"), "deluser --remove-home '"+user.Name+"'"))
 		assert.Contains(t, strings.Join(runtime.commands, "\n"), "test ! -e '"+user.Home+"'")
@@ -578,7 +617,7 @@ func TestAccountingPrivacyCleanupWaitsForAllWorkers(t *testing.T) {
 			assert.Nil(t, s.privacy)
 			assert.Equal(t, tc.reads, runtime.slurmReads)
 			commands := strings.Join(runtime.commands, "\n")
-			assert.Greater(t, strings.Index(commands, "scontrol -o show node "), strings.LastIndex(commands, "getent group "))
+			assert.Less(t, strings.Index(commands, "scontrol -o show node "), strings.LastIndex(commands, "getent group "))
 		})
 	}
 }
@@ -602,6 +641,68 @@ func TestAccountingPrivacyCleanupWaitsForPendingWorkerRollout(t *testing.T) {
 	assert.Equal(t, 1, runtime.slurmReads)
 }
 
+func TestAccountingPrivacyCleanupRejectsStaleAccountingPodVersion(t *testing.T) {
+	runtime := &privacyCleanupRuntime{
+		ready: true, waitAttempts: 3, accountingPodVersions: []string{"old", "current"}, rolloutVersions: []string{"old", "current"},
+	}
+	s := newPrivacyCleanupTest(runtime)
+
+	require.NoError(t, s.restoreAccountingPrivacy(t.Context()))
+	assert.Equal(t, 3, runtime.secretReads)
+	assert.Equal(t, 2, runtime.rolloutReads)
+	assert.Equal(t, 1, runtime.slurmReads)
+}
+
+func TestAccountingPrivacyTogglesWaitForWorkerRollout(t *testing.T) {
+	for _, step := range []struct {
+		name    string
+		initial *string
+		run     func(*Accounting, context.Context) error
+	}{
+		{"enable", nil, (*Accounting).enableAccountingPrivacy},
+		{"disable", stringPointer("jobs,usage,users"), (*Accounting).disableAccountingPrivacy},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			runtime := &privacyCleanupRuntime{
+				ready: true, privateData: step.initial, waitAttempts: 2, rolloutVersions: []string{"old", "current"},
+			}
+			s := newPrivacyCleanupTest(runtime)
+
+			require.NoError(t, step.run(s, t.Context()))
+			assert.Equal(t, 2, runtime.rolloutReads)
+		})
+	}
+}
+
+func TestAccountingPrivacyIdentityProbeKeepsEphemeralWorkerAwake(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		workerFailure bool
+	}{{"success", false}, {"NSS probe fails", true}} {
+		t.Run(test.name, func(t *testing.T) {
+			runtime := &privacyCleanupRuntime{ready: true, requireProbe: true,
+				workerSnapshots: []corev1.PodList{{Items: []corev1.Pod{privacyTestWorker(true, "woken-worker")}}}}
+			s := newPrivacyCleanupTest(runtime)
+			s.worker.Name = "worker-0"
+			s.workerEphemeral = true
+			for i, user := range s.privacy.Users {
+				runtime.identities += fmt.Sprintf("%s:x:%d:%d::%s:/bin/bash\n", user.Name, 1000+i, 1000+i, user.Home)
+			}
+			if test.workerFailure {
+				runtime.workerExecFailures = 1
+				require.ErrorContains(t, s.checkAccountingPrivacyIdentities(t.Context()), "container not found")
+			} else {
+				require.NoError(t, s.checkAccountingPrivacyIdentities(t.Context()))
+			}
+
+			assert.Len(t, runtime.workerCommands, 1)
+			assert.Contains(t, strings.Join(runtime.commands, "\n"), "--nodelist='worker-0'")
+			assert.Contains(t, runtime.commands, "scancel '42'")
+			assert.False(t, runtime.probeRunning)
+		})
+	}
+}
+
 func TestAccountingPrivacyCleanupReportsUnrecoveredWorker(t *testing.T) {
 	runtime := &privacyCleanupRuntime{ready: true, waitAttempts: 2,
 		workerSnapshots: []corev1.PodList{{Items: []corev1.Pod{privacyTestWorker(true, "worker-uid")}}},
@@ -610,6 +711,6 @@ func TestAccountingPrivacyCleanupReportsUnrecoveredWorker(t *testing.T) {
 	s.worker.Name = "worker-0"
 	ctx := framework.WithWorkerCleanup(t.Context())
 	s.CleanupAndReset(ctx)
-	require.ErrorContains(t, framework.FinishWorkerReservation(ctx, runtime), "wait for Slurm workers to recover")
+	require.ErrorContains(t, framework.FinishWorkerReservation(ctx, runtime), "wait for worker worker-0 to recover in Slurm")
 	assert.Equal(t, 2, runtime.slurmReads)
 }
