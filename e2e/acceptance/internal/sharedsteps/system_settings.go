@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -655,7 +656,7 @@ func (s *SystemSettings) interactiveJobsExposeRequiredKernelSettings() error {
 }
 
 func (s *SystemSettings) loginLimitsMatchDefaultProfile() error {
-	return validateResourceLimitSnapshots(s.limits, loginResourceLimitProfile(), true)
+	return validateResourceLimitSnapshots(s.limits, loginResourceLimitProfile(os.Getenv("E2E_EXPECTED_UBUNTU_VERSION")), true)
 }
 
 func (s *SystemSettings) resourceLimitsMatchComputeProfile() error {
@@ -1206,16 +1207,22 @@ func parseResourceLimitSnapshots(output string) (resourceLimitSnapshots, error) 
 	return snapshots, nil
 }
 
-func loginResourceLimitProfile() resourceLimitSnapshot {
+func loginResourceLimitProfile(ubuntuVersion string) resourceLimitSnapshot {
+	coreFileSize := "unlimited"
+	openFiles := "1024"
+	if ubuntuVersion == "26.04" {
+		coreFileSize = "0"
+		openFiles = "1048576"
+	}
 	return resourceLimitSnapshot{
 		limitRealtimeNonblocking: "unlimited",
-		limitCoreFileSize:        "unlimited",
+		limitCoreFileSize:        coreFileSize,
 		limitDataSize:            "unlimited",
 		limitSchedulingPriority:  "0",
 		limitFileSize:            "unlimited",
 		limitLockedMemory:        "8192",
 		limitMaxMemory:           "unlimited",
-		limitOpenFiles:           "1024",
+		limitOpenFiles:           openFiles,
 		limitPipeSize:            "8",
 		limitMessageQueues:       "819200",
 		limitRealtimePriority:    "0",

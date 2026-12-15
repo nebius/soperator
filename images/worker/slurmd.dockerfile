@@ -166,6 +166,9 @@ RUN rm -rf /home
 # Delete SSH "message of the day" scripts because they aren't needed on worker nodes
 RUN rm -rf /etc/update-motd.d
 
+# Apply the mounted worker limits after distribution defaults such as 10-coredump-debian.conf.
+RUN ln -s /etc/security/limits.conf /etc/security/limits.d/99-soperator-worker.conf
+
 # Install the native PAM module that places each SSH session in its own mount
 # namespace and pivots it into /mnt/jail. Worker SSH sessions intentionally do
 # not use the login node's per-user cgroup hook.
