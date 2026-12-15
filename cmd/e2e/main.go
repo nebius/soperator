@@ -167,6 +167,10 @@ func resolveProfile(ctx context.Context, cfg e2e.E2EConfig) (name string, profil
 			requested, strings.Join(cfg.Names(), ", "))
 	}
 
+	if !profile.AllowsCurrentRun() {
+		return "", e2e.Profile{}, fmt.Errorf("profile %q requires branches in %v", name, profile.AllowedBranches)
+	}
+
 	log.Printf("Using explicitly requested profile %s", name)
 	return name, profile, nil
 }
@@ -174,6 +178,7 @@ func resolveProfile(ctx context.Context, cfg e2e.E2EConfig) (name string, profil
 func writeOutputs(name string, profile e2e.Profile, body string) error {
 	outputs := [][2]string{
 		{"profile_name", name},
+		{"ubuntu_version", profile.UbuntuVersion},
 		{"nebius_project_id", profile.NebiusProjectID},
 		{"nebius_region", profile.NebiusRegion},
 		{"nebius_tenant_id", profile.NebiusTenantID},

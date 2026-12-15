@@ -3,6 +3,7 @@ package sharedsteps
 import (
 	"context"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -22,15 +23,22 @@ const (
 )
 
 type ClusterCreation struct {
-	info         *framework.ClusterInfo
-	runtime      framework.Runtime
-	kubectl      *framework.KubectlClient
-	selector     *framework.WorkerSelector
-	smokeWorkers []framework.WorkerInfo
+	info                  *framework.ClusterInfo
+	runtime               framework.Runtime
+	kubectl               *framework.KubectlClient
+	selector              *framework.WorkerSelector
+	smokeWorkers          []framework.WorkerInfo
+	expectedUbuntuVersion string
 }
 
 func NewClusterCreation(info *framework.ClusterInfo, runtime framework.Runtime, kubectl *framework.KubectlClient, selector *framework.WorkerSelector) *ClusterCreation {
-	return &ClusterCreation{info: info, runtime: runtime, kubectl: kubectl, selector: selector}
+	return &ClusterCreation{
+		info:                  info,
+		runtime:               runtime,
+		kubectl:               kubectl,
+		selector:              selector,
+		expectedUbuntuVersion: os.Getenv("E2E_EXPECTED_UBUNTU_VERSION"),
+	}
 }
 
 func (s *ClusterCreation) RegisterSteps(sc *godog.ScenarioContext) {
@@ -49,9 +57,42 @@ func (s *ClusterCreation) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^hidden partition smoke job succeeds$`, s.checkHiddenSmokeJob)
 	sc.Step(`^each discovered nodeset accepts a targeted smoke job$`, s.checkNodeSetSmokeJobs)
 	sc.Step(`^user-configured node-local jail submounts have mode 777$`, s.checkNodeLocalJailSubmountPermissions)
+	sc.Step(`^the E2E profile specifies an Ubuntu release$`, s.profileSpecifiesUbuntu)
+	sc.Step(`^the Slurm jail reports the requested Ubuntu release$`, s.checkJailUbuntu)
 }
 
 func (s *ClusterCreation) CleanupAndReset(ctx context.Context) { s.smokeWorkers = nil }
+
+func (s *ClusterCreation) profileSpecifiesUbuntu() error {
+	if s.expectedUbuntuVersion == "" {
+		return godog.ErrSkip
+	}
+	return nil
+}
+
+func (s *ClusterCreation) checkJailUbuntu(ctx context.Context) error {
+	output, err := s.runtime.Jail().Run(ctx, "cat /etc/os-release")
+	if err != nil {
+		return fmt.Errorf("read /etc/os-release in the Slurm jail: %w", err)
+	}
+	var id, version string
+	for line := range strings.SplitSeq(output, "\n") {
+		key, value, _ := strings.Cut(line, "=")
+		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+			value = value[1 : len(value)-1]
+		}
+		switch key {
+		case "ID":
+			id = value
+		case "VERSION_ID":
+			version = value
+		}
+	}
+	if id != "ubuntu" || version != s.expectedUbuntuVersion {
+		return fmt.Errorf("expected Ubuntu %s in the Slurm jail, /etc/os-release reports ID=%q VERSION_ID=%q", s.expectedUbuntuVersion, id, version)
+	}
+	return nil
+}
 
 func (s *ClusterCreation) checkNodeLocalJailSubmountPermissions(ctx context.Context) error {
 	pods, err := s.kubectl.WorkerPods(ctx)
