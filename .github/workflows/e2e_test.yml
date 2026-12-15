@@ -185,9 +185,6 @@ jobs:
       nebius_tenant_id: ${{ steps.resolve.outputs.nebius_tenant_id }}
     env:
       E2E_CONFIG: ${{ vars.E2E_CONFIG }}
-      E2E_BUILD_BRANCH: ${{ inputs.soperator_build_branch }}
-      E2E_TERRAFORM_REF: ${{ inputs.terraform_repo_ref }}
-      E2E_ACCEPTANCE_REF: ${{ inputs.soperator_e2e_repo_branch }}
       E2E_PROFILE_NAME: ${{ inputs.profile }}
       E2E_IS_SCHEDULED: ${{ inputs.is_scheduled }}
       E2E_RUN_METADATA_PATH: /tmp/e2e-run-metadata.json
