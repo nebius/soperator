@@ -21,11 +21,10 @@ import (
 )
 
 const (
-	memoryHeadroom        = int64(1024 * 1024 * 1024)
-	memoryImageSetupLimit = int64(4 * 1024 * 1024 * 1024)
-	memoryStartTimeout    = 10 * time.Minute
-	memoryOOMTimeout      = 10 * time.Minute
-	memoryCleanupTimeout  = 3 * time.Minute
+	memoryHeadroom       = int64(1024 * 1024 * 1024)
+	memoryStartTimeout   = 10 * time.Minute
+	memoryOOMTimeout     = 10 * time.Minute
+	memoryCleanupTimeout = 3 * time.Minute
 )
 
 //go:embed memory_probe.py
@@ -200,7 +199,7 @@ func (s *MemoryIsolation) startJob(ctx context.Context, execution string) error 
 		return err
 	}
 	if execution == "Enroot" {
-		if s.host.Available < memoryImageSetupLimit+memoryHeadroom {
+		if s.host.Available < enrootImageSetupMemory+memoryHeadroom {
 			return fmt.Errorf("require 5GiB available host memory before bounded image preparation: available=%d", s.host.Available)
 		}
 		s.report["host_before_image_setup"] = s.host
@@ -313,24 +312,13 @@ func (s *MemoryIsolation) startJob(ctx context.Context, execution string) error 
 }
 
 func (s *MemoryIsolation) prepareEnrootImage(ctx context.Context) error {
-	if s.worker.SlurmNode.RealMemoryMiB < uint64(memoryImageSetupLimit/(1024*1024)) {
-		return fmt.Errorf("require 4GiB for Enroot image preparation on worker %s", s.worker.Name)
-	}
-	job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
-		JobName: "e2e-memory-image-setup", Nodes: 1, Nodelist: []string{s.worker.Name}, TasksPerNode: 1,
-		Args: []string{"--cpus-per-task=2", "--mem=4G", "--no-requeue"}, TimeLimit: memoryStartTimeout,
-		Wrap: "ENROOT_MAX_PROCESSORS=2 srun --nodes=1 --ntasks=1 --container-image=" + framework.ShellQuote(imagesForRun(ctx).memoryEnroot) + " python3 --version",
-	})
-	s.imageSetupJob = job
+	job, err := prepareEnrootImage(ctx, s.runtime, s.slurm, s.worker, imagesForRun(ctx).memoryEnroot, "e2e-memory-image-setup", "")
 	s.report["image_setup_job"] = job
-	s.report["image_setup_memory_bytes"] = memoryImageSetupLimit
+	s.report["image_setup_memory_bytes"] = enrootImageSetupMemory
 	if err != nil {
-		return framework.AnnotateWithJobLog(ctx, s.runtime, s.slurm, job, err)
-	}
-	if err := framework.WaitForJobSucceeded(ctx, s.runtime, s.slurm, job, memoryStartTimeout); err != nil {
+		s.imageSetupJob = job
 		return err
 	}
-	s.imageSetupJob = framework.SbatchJob{}
 	return nil
 }
 

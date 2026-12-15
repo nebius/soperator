@@ -26,6 +26,7 @@ type NCCLDebugStress struct {
 	worker        framework.WorkerInfo
 	pod           framework.WorkerPodInfo
 	dir           string
+	imageSetupJob framework.SbatchJob
 	nativeJobs    []framework.SbatchJob
 	containerJobs []framework.SbatchJob
 	startsPerJob  int
@@ -76,6 +77,11 @@ func (s *NCCLDebugStress) startNativeJobs(ctx context.Context, count int) error 
 	artifacts, ok := framework.ScenarioArtifacts(ctx)
 	if !ok {
 		return fmt.Errorf("prepare concurrent logging: scenario artifact paths are unavailable")
+	}
+	job, err := prepareEnrootImage(ctx, s.runtime, s.slurm, s.worker, imagesForRun(ctx).enroot, "e2e-nccl-debug-image-setup", soperatorChecksUserName)
+	if err != nil {
+		s.imageSetupJob = job
+		return fmt.Errorf("prepare Enroot image for concurrent logging: %w", err)
 	}
 	template := path.Join(artifacts.JailDir, "container-starts-XXXXXX")
 	directory, err := s.runtime.Jail().Run(ctx, "mktemp -d "+framework.ShellQuote(template))
@@ -326,9 +332,13 @@ func validateNCCLDebugNativeResults(output, worker string) (int, error) {
 
 func (s *NCCLDebugStress) CleanupAndReset(ctx context.Context) {
 	defer func() {
+		s.imageSetupJob = framework.SbatchJob{}
 		s.worker, s.pod, s.dir = framework.WorkerInfo{}, framework.WorkerPodInfo{}, ""
 		s.nativeJobs, s.containerJobs, s.outputs, s.startsPerJob = nil, nil, nil, 0
 	}()
+	if !s.imageSetupJob.IsZero() {
+		cleanupNCCLDebugJobs(ctx, s.runtime, s.slurm, s.pod, []framework.SbatchJob{s.imageSetupJob})
+	}
 	jobs := slices.Concat(s.containerJobs, s.nativeJobs)
 	if len(jobs) == 0 {
 		return

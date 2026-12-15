@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nebius/soperator/e2e/acceptance/framework"
 )
@@ -50,6 +51,26 @@ func imagesForRun(ctx context.Context) workloadImages {
 		return images
 	}
 	return nobleWorkloadImages
+}
+
+const enrootImageSetupMemory = int64(4 * 1024 * 1024 * 1024)
+
+// Return the job even on error so the scenario can cancel an unfinished import.
+func prepareEnrootImage(ctx context.Context, runtime framework.Runtime, slurm *framework.SlurmClient,
+	worker framework.WorkerInfo, image, jobName, runAsUser string) (framework.SbatchJob, error) {
+	const timeout = 10 * time.Minute
+	if worker.SlurmNode.RealMemoryMiB < uint64(enrootImageSetupMemory/(1024*1024)) {
+		return framework.SbatchJob{}, fmt.Errorf("require 4GiB for Enroot image preparation on worker %s", worker.Name)
+	}
+	job, err := slurm.SubmitBatch(ctx, framework.SbatchOptions{
+		JobName: jobName, Nodes: 1, Nodelist: []string{worker.Name}, TasksPerNode: 1,
+		Args: []string{"--cpus-per-task=2", "--mem=4G", "--no-requeue"}, TimeLimit: timeout, RunAsUser: runAsUser,
+		Wrap: "ENROOT_MAX_PROCESSORS=2 srun --nodes=1 --ntasks=1 --container-image=" + framework.ShellQuote(image) + " python3 --version",
+	})
+	if err != nil {
+		return job, framework.AnnotateWithJobLog(ctx, runtime, slurm, job, err)
+	}
+	return job, framework.WaitForJobSucceeded(ctx, runtime, slurm, job, timeout)
 }
 
 func assertJobStdoutReportsVisibleGPUs(ctx context.Context, exec framework.Exec, job framework.SbatchJob) error {
