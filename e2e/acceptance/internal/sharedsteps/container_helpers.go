@@ -8,21 +8,49 @@ import (
 	"github.com/nebius/soperator/e2e/acceptance/framework"
 )
 
-const (
-	containerLifecycleCommand = "echo ready; sleep 3600"
+const containerLifecycleCommand = "echo ready; sleep 3600"
 
-	// Mirrored Ubuntu has /bin/bash required by the Slurm task prolog under Pyxis
-	// and by Bash-based probes in Docker containers.
-	ubuntuImageRef       = "soperator/ubuntu:noble"
-	enrootLifecycleImage = "docker://cr.nebius.cloud#" + ubuntuImageRef
-	ubuntuDockerImage    = "cr.nebius.cloud/" + ubuntuImageRef
+type workloadImages struct {
+	docker       string
+	enroot       string
+	memoryEnroot string
+	gpuEnroot    string
+}
 
-	// Cluster-supported GPU diagnostic image (multi-GB); includes nvidia-smi for
-	// container GPU visibility. Only the Enroot GPU smoke uses it, to cover a
-	// realistic CUDA image. Other GPU container checks use the small Ubuntu image.
-	// https://github.com/nebius/ml-containers/pull/129
-	gpuSmokeEnrootImage = "docker://cr.nebius.cloud#ml-containers/training_diag:13.0.3-ubuntu24.04-20261202110354"
-)
+func newWorkloadImages(neubuntuTag, trainingDiagTag string) workloadImages {
+	ubuntu := "ml-containers/neubuntu:" + neubuntuTag
+	return workloadImages{
+		docker:       "cr.nebius.cloud/" + ubuntu,
+		enroot:       "docker://cr.nebius.cloud#" + ubuntu,
+		memoryEnroot: "docker://cr.nebius.cloud#" + ubuntu,
+		gpuEnroot:    "docker://cr.nebius.cloud#ml-containers/training_diag:" + trainingDiagTag,
+	}
+}
+
+var nobleWorkloadImages = newWorkloadImages("noble-20261204091019", "13.0.3-ubuntu24.04-20261202110354")
+
+type workloadImagesKey struct{}
+
+// WithWorkloadImages selects the workload images shared by all scenarios in a run.
+func WithWorkloadImages(ctx context.Context, ubuntuVersion string) (context.Context, error) {
+	var images workloadImages
+	switch ubuntuVersion {
+	case "", "24.04":
+		images = nobleWorkloadImages
+	case "26.04":
+		images = newWorkloadImages("resolute-20261204091019", "13.5.0-ubuntu26.04-20261202110354")
+	default:
+		return ctx, fmt.Errorf("select E2E workload images: unsupported Ubuntu version %q", ubuntuVersion)
+	}
+	return context.WithValue(ctx, workloadImagesKey{}, images), nil
+}
+
+func imagesForRun(ctx context.Context) workloadImages {
+	if images, ok := ctx.Value(workloadImagesKey{}).(workloadImages); ok {
+		return images
+	}
+	return nobleWorkloadImages
+}
 
 func assertJobStdoutReportsVisibleGPUs(ctx context.Context, exec framework.Exec, job framework.SbatchJob) error {
 	stdout, err := readJobFile(ctx, exec, job.StdoutPath)

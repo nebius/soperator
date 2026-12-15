@@ -112,7 +112,7 @@ func (s *NCCLDebugStress) startContainerJobs(ctx context.Context, count, startsP
 		return fmt.Errorf("start container jobs: starts per job must be positive")
 	}
 	s.startsPerJob = startsPerJob
-	if err := s.writeScript(ctx, "container.sh", ncclDebugContainerBatch(s.dir, startsPerJob)); err != nil {
+	if err := s.writeScript(ctx, "container.sh", ncclDebugContainerBatch(imagesForRun(ctx).enroot, s.dir, startsPerJob)); err != nil {
 		return err
 	}
 	var err error
@@ -373,11 +373,11 @@ test "$failures" -eq 0
 `
 }
 
-func ncclDebugContainerBatch(directory string, starts int) string {
+func ncclDebugContainerBatch(image, directory string, starts int) string {
 	return ncclDebugStressBatchSetup(directory, "container") + fmt.Sprintf("for ((i=0; i<%d; i++)); do\n", starts) + `
     out="$directory/$SLURM_JOB_ID.$i.out"
     err="$directory/$SLURM_JOB_ID.$i.err"
-    "${launcher[@]}" --container-image=` + framework.ShellQuote(enrootLifecycleImage) +
+    "${launcher[@]}" --container-image=` + framework.ShellQuote(image) +
 		" --container-workdir=/ --container-mounts=" + framework.ShellQuote(directory+":"+directory+":ro") + ` /bin/bash -eu "$directory/task.sh" > "$out" 2> "$err"
     rc=$?
     marker=0

@@ -38,7 +38,7 @@ srun() {
 }
 export SLURM_JOB_ID=42
 `, framework.ShellQuote(tc.failure), framework.ShellQuote(dir), framework.ShellQuote(tc.failure))
-			output, err := exec.CommandContext(t.Context(), "bash", "-c", stub+ncclDebugContainerBatch(dir, tc.starts)).CombinedOutput()
+			output, err := exec.CommandContext(t.Context(), "bash", "-c", stub+ncclDebugContainerBatch(nobleWorkloadImages.enroot, dir, tc.starts)).CombinedOutput()
 			assert.Equal(t, tc.starts, strings.Count(string(output), "RESULT\t"), string(output))
 			assert.FileExists(t, filepath.Join(dir, "42.done"))
 			results, parseErr := parseNCCLDebugContainerResults(string(output), "worker-0", tc.starts)

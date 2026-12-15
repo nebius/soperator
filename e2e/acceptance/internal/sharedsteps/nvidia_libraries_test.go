@@ -63,21 +63,21 @@ func TestDescribeNVIDIALibraryListingDiff(t *testing.T) {
 func TestNVIDIALibrariesJobCommand(t *testing.T) {
 	probe := "echo view"
 
-	native, err := nvidiaLibrariesJobCommand("native", probe)
+	native, err := nvidiaLibrariesJobCommand(nobleWorkloadImages, "native", probe)
 	require.NoError(t, err)
 	assert.Equal(t, "srun bash -lc 'echo view'", native)
 
-	enroot, err := nvidiaLibrariesJobCommand("Enroot", probe)
+	enroot, err := nvidiaLibrariesJobCommand(nobleWorkloadImages, "Enroot", probe)
 	require.NoError(t, err)
 	assert.Equal(t, "NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=all srun "+
-		"--container-image='docker://cr.nebius.cloud#soperator/ubuntu:noble' bash -lc 'echo view'", enroot)
+		"--container-image='docker://cr.nebius.cloud#ml-containers/neubuntu:noble-20261204091019' bash -lc 'echo view'", enroot)
 
-	docker, err := nvidiaLibrariesJobCommand("Docker", probe)
+	docker, err := nvidiaLibrariesJobCommand(nobleWorkloadImages, "Docker", probe)
 	require.NoError(t, err)
 	assert.Equal(t, "srun docker run --rm --name e2e-nvidia-libraries-${SLURM_JOB_ID}-${SLURM_NODEID} --gpus=all "+
-		"-e SLURMD_NODENAME -e NVIDIA_DRIVER_CAPABILITIES=all 'cr.nebius.cloud/soperator/ubuntu:noble' bash -lc 'echo view'", docker)
+		"-e SLURMD_NODENAME -e NVIDIA_DRIVER_CAPABILITIES=all 'cr.nebius.cloud/ml-containers/neubuntu:noble-20261204091019' bash -lc 'echo view'", docker)
 
-	_, err = nvidiaLibrariesJobCommand("Podman", probe)
+	_, err = nvidiaLibrariesJobCommand(nobleWorkloadImages, "Podman", probe)
 	require.Error(t, err)
 	assert.ErrorContains(t, err, `unsupported runtime "Podman"`)
 }

@@ -79,27 +79,27 @@ func TestSrunProbeCommand(t *testing.T) {
 		{
 			name:      "enroot",
 			container: probeContainerEnroot,
-			want: "srun --nodes=1 --ntasks=1 --container-image='docker://cr.nebius.cloud#soperator/ubuntu:noble' " +
+			want: "srun --nodes=1 --ntasks=1 --container-image='docker://cr.nebius.cloud#ml-containers/neubuntu:noble-20261204091019' " +
 				"bash -lc 'ulimit -n'",
 		},
 		{
 			name:      "docker",
 			container: probeContainerDocker,
 			want: "srun --nodes=1 --ntasks=1 docker run --rm --name e2e-system-settings-${SLURM_JOB_ID} " +
-				"'cr.nebius.cloud/soperator/ubuntu:noble' bash -lc 'ulimit -n'",
+				"'cr.nebius.cloud/ml-containers/neubuntu:noble-20261204091019' bash -lc 'ulimit -n'",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, srunProbeCommand("ulimit -n", tt.container, nil))
+			assert.Equal(t, tt.want, srunProbeCommand(nobleWorkloadImages, "ulimit -n", tt.container, nil))
 		})
 	}
 }
 
 func TestSrunProbeCommandAddsFlagsBeforeContainer(t *testing.T) {
 	assert.Equal(t,
-		"srun --nodes=1 --ntasks=1 --pty --container-image='docker://cr.nebius.cloud#soperator/ubuntu:noble' bash -lc 'ulimit -n'",
-		srunProbeCommand("ulimit -n", probeContainerEnroot, nil, "--pty"),
+		"srun --nodes=1 --ntasks=1 --pty --container-image='docker://cr.nebius.cloud#ml-containers/neubuntu:noble-20261204091019' bash -lc 'ulimit -n'",
+		srunProbeCommand(nobleWorkloadImages, "ulimit -n", probeContainerEnroot, nil, "--pty"),
 	)
 }
 
@@ -107,7 +107,7 @@ func TestInteractiveProbeCommand(t *testing.T) {
 	srun := "srun --nodes=1 --ntasks=1 --pty --immediate=120 --nodelist='worker-0' bash -lc 'ulimit -n'"
 	assert.Equal(t,
 		"su - 'bob' -c "+framework.ShellQuote("timeout 300 script -qec "+framework.ShellQuote(srun)+" /dev/null"),
-		interactiveProbeCommand("bob", "worker-0", "ulimit -n", probeContainerNone),
+		interactiveProbeCommand(nobleWorkloadImages, "bob", "worker-0", "ulimit -n", probeContainerNone),
 	)
 }
 
@@ -212,10 +212,10 @@ func TestValidateAdoptedSSHJobMemoryMax(t *testing.T) {
 func TestSrunProbeCommandForGPUContainers(t *testing.T) {
 	assert.Equal(t,
 		"NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,graphics srun --nodes=1 --ntasks=1 "+
-			"--container-image='docker://cr.nebius.cloud#soperator/ubuntu:noble' bash -lc 'true'",
-		srunProbeCommand("true", probeContainerEnrootGPU, []string{"compute", "graphics"}),
+			"--container-image='docker://cr.nebius.cloud#ml-containers/neubuntu:noble-20261204091019' bash -lc 'true'",
+		srunProbeCommand(nobleWorkloadImages, "true", probeContainerEnrootGPU, []string{"compute", "graphics"}),
 	)
-	assert.Contains(t, srunProbeCommand("true", probeContainerEnrootGPU, []string{"all"}), "NVIDIA_DRIVER_CAPABILITIES=all srun")
+	assert.Contains(t, srunProbeCommand(nobleWorkloadImages, "true", probeContainerEnrootGPU, []string{"all"}), "NVIDIA_DRIVER_CAPABILITIES=all srun")
 }
 
 func TestProbeContainerIsDocker(t *testing.T) {

@@ -17,6 +17,39 @@ import (
 
 const testTargetSoperatorVersion = "5.0.0"
 
+func TestRunnerRunsWithoutExpectedUbuntuVersion(t *testing.T) {
+	const key = "E2E_EXPECTED_UBUNTU_VERSION"
+	t.Setenv(key, "26.04") // Restore the caller's environment after Unsetenv.
+	require.NoError(t, os.Unsetenv(key))
+	_, present := os.LookupEnv(key)
+	require.False(t, present)
+
+	var passingRuns int
+	runner, err := NewRunner(RunnerConfig{
+		KubectlContext:         "dev-context",
+		TargetSoperatorVersion: testTargetSoperatorVersion,
+		Suites: []SuiteConfig{{
+			Name:           "unset-ubuntu",
+			Source:         testRunnableFeatureSource("features/sample.feature", "a passing step runs"),
+			StepRegistrars: []StepRegistrar{testRunnableStepRegistrar(&passingRuns)},
+		}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, runner.Run(t.Context()))
+	require.Equal(t, 1, passingRuns)
+}
+
+func TestRunnerRejectsUnsupportedWorkloadUbuntuVersion(t *testing.T) {
+	t.Setenv("E2E_EXPECTED_UBUNTU_VERSION", "22.04")
+	runner, err := NewRunner(RunnerConfig{
+		KubectlContext:         "dev-context",
+		TargetSoperatorVersion: testTargetSoperatorVersion,
+		Suites:                 []SuiteConfig{testSampleSuite()},
+	})
+	require.NoError(t, err)
+	require.ErrorContains(t, runner.Run(t.Context()), `unsupported Ubuntu version "22.04"`)
+}
+
 func TestRunnerSuiteTagFilter(t *testing.T) {
 	tests := []struct {
 		name            string

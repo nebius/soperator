@@ -26,8 +26,6 @@ const (
 	memoryStartTimeout    = 10 * time.Minute
 	memoryOOMTimeout      = 10 * time.Minute
 	memoryCleanupTimeout  = 3 * time.Minute
-	memoryImage           = "cr.nebius.cloud/ml-containers/neubuntu:noble-20261204091019"
-	memoryEnrootImage     = "docker://cr.eu-north1.nebius.cloud#ml-containers/neubuntu:noble-20261204091019"
 )
 
 //go:embed memory_probe.py
@@ -155,7 +153,13 @@ func (s *MemoryIsolation) RegisterSteps(sc *godog.ScenarioContext) {
 func (s *MemoryIsolation) startJob(ctx context.Context, execution string) error {
 	s.execution = execution
 	s.report = map[string]any{"soperator_version": s.info.TargetSoperatorVersion, "execution": execution,
-		"requested_memory_bytes": 0, "image": memoryImage}
+		"requested_memory_bytes": 0}
+	switch execution {
+	case "Docker":
+		s.report["image"] = imagesForRun(ctx).docker
+	case "Enroot":
+		s.report["image"] = imagesForRun(ctx).memoryEnroot
+	}
 	artifacts, ok := framework.ScenarioArtifacts(ctx)
 	if !ok {
 		return fmt.Errorf("prepare memory isolation: scenario artifacts are required")
@@ -247,7 +251,7 @@ func (s *MemoryIsolation) startJob(ctx context.Context, execution string) error 
 	job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
 		JobName: "e2e-memory-target", Nodes: 1, Nodelist: []string{s.worker.Name}, TasksPerNode: 1,
 		Args: []string{"--cpus-per-task=1", "--mem=0", "--no-requeue"}, TimeLimit: 30 * time.Minute,
-		Wrap: memoryJobCommand(s.workdir, execution, s.containerLabel, s.limit),
+		Wrap: memoryJobCommand(imagesForRun(ctx), s.workdir, execution, s.containerLabel, s.limit),
 	})
 	// Preserve a parsed ID even when submission returned an uncertain error.
 	if !job.IsZero() {
@@ -315,7 +319,7 @@ func (s *MemoryIsolation) prepareEnrootImage(ctx context.Context) error {
 	job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
 		JobName: "e2e-memory-image-setup", Nodes: 1, Nodelist: []string{s.worker.Name}, TasksPerNode: 1,
 		Args: []string{"--cpus-per-task=2", "--mem=4G", "--no-requeue"}, TimeLimit: memoryStartTimeout,
-		Wrap: "ENROOT_MAX_PROCESSORS=2 srun --nodes=1 --ntasks=1 --container-image=" + framework.ShellQuote(memoryEnrootImage) + " python3 --version",
+		Wrap: "ENROOT_MAX_PROCESSORS=2 srun --nodes=1 --ntasks=1 --container-image=" + framework.ShellQuote(imagesForRun(ctx).memoryEnroot) + " python3 --version",
 	})
 	s.imageSetupJob = job
 	s.report["image_setup_job"] = job
@@ -332,16 +336,16 @@ func (s *MemoryIsolation) prepareEnrootImage(ctx context.Context) error {
 
 func memoryContainerName(jobID string) string { return "e2e-memory-" + jobID }
 
-func memoryJobCommand(directory, execution, label string, limit int64) string {
+func memoryJobCommand(images workloadImages, directory, execution, label string, limit int64) string {
 	probe := "python3 -u " + framework.ShellQuote(path.Join(directory, "probe.py"))
 	identify := probe + " identify " + framework.ShellQuote(directory) + " target"
 	payload := probe + " target " + framework.ShellQuote(directory) + " " + strconv.FormatInt(limit, 10)
 	var container string
 	switch execution {
 	case "Enroot":
-		container = "--container-image=" + framework.ShellQuote(memoryEnrootImage) + " --container-mounts=" + framework.ShellQuote(directory+":"+directory) + " "
+		container = "--container-image=" + framework.ShellQuote(images.memoryEnroot) + " --container-mounts=" + framework.ShellQuote(directory+":"+directory) + " "
 	case "Docker":
-		container = "docker run --name e2e-memory-${SLURM_JOB_ID} --label " + framework.ShellQuote("soperator.e2e.memory="+label) + " --volume " + framework.ShellQuote(directory+":"+directory) + " " + framework.ShellQuote(memoryImage) + " "
+		container = "docker run --name e2e-memory-${SLURM_JOB_ID} --label " + framework.ShellQuote("soperator.e2e.memory="+label) + " --volume " + framework.ShellQuote(directory+":"+directory) + " " + framework.ShellQuote(images.docker) + " "
 	}
 	// Hold the batch shell briefly so the job's OOM counters survive step exit.
 	return identify + " || exit $?\nsrun --nodes=1 --ntasks=1 " + container + payload +
