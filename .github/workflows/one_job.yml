@@ -24,11 +24,11 @@ on:
     tags:
       - "**" # Trigger on any tag
 
-  # pull_request_target runs in base branch context, giving fork PRs access to secrets.
-  # The "authorize" job gates fork PRs behind environment approval, which is what makes
-  # the checkout steps' allow-unsafe-pr-checkout opt-in safe: fork code is only fetched
-  # after a maintainer approves the run.
-  pull_request_target:
+  # pull_request runs on the temporary merge commit of the PR with its base branch and takes
+  # this file from that commit. A fork PR gets no secrets on this event, so its run skips the
+  # jobs that need them. A maintainer mirrors a reviewed fork PR into a branch of this
+  # repository to get the full run.
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -38,8 +38,8 @@ permissions:
   id-token: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -47,40 +47,20 @@ defaults:
 
 env:
   LEGACY_TAG_UBUNTU: "24.04"
+  # Unstable versions are tagged by this commit. On pull_request the checkout is the merge
+  # commit, so the Makefile cannot take the PR head from HEAD.
+  BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
-  authorize:
-    name: Authorize
-    runs-on: ubuntu-24.04
-    environment: >-
-      ${{
-        github.event_name == 'pull_request_target'
-        && github.event.pull_request.head.repo.full_name != github.repository
-        && 'fork-ci' || ''
-      }}
-    steps:
-        # language=bash
-      - run: echo "Authorized"
-
   changes:
     name: Detect Changes
-    needs: [authorize]
     runs-on: ubuntu-24.04
     outputs:
-      should_build: ${{ steps.filter.outputs.has_code_changes == 'true' || github.event_name != 'pull_request_target' }}
+      should_build: ${{ steps.filter.outputs.has_code_changes == 'true' || github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          allow-unsafe-pr-checkout: true
           persist-credentials: false
-      - name: Require release.yaml
-        # language=bash
-        run: |
-          if [[ ! -f release.yaml ]]; then
-            echo "::error file=release.yaml::This checkout is missing release.yaml. For a PR, rebase onto the target branch after its release.yaml migration lands."
-            exit 1
-          fi
 
       - uses: dorny/paths-filter@v4
         id: filter
@@ -117,8 +97,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          allow-unsafe-pr-checkout: true
           persist-credentials: false
           fetch-depth: 0 # Fetch git history for the VERSION file changes detection
 
@@ -178,7 +156,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       # This artifact is consumed by e2e_test.yml to determine which version to test.
+      # A fork run publishes no images, so it must not offer a version to E2E.
       - name: Upload version artifact
+        if: github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
         uses: actions/upload-artifact@v7
         with:
           name: version
@@ -250,7 +230,7 @@ jobs:
 
   lint:
     name: lint (${{ matrix.goos }}/${{ matrix.goarch }})
-    needs: [changes, authorize]
+    needs: [changes]
     if: needs.changes.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
 
@@ -269,8 +249,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          allow-unsafe-pr-checkout: true
           persist-credentials: false
 
       - name: Install GO
@@ -309,14 +287,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          allow-unsafe-pr-checkout: true
           persist-credentials: false
 
-      # This job always runs with the default-branch definition, including for PRs
-      # into release branches, which check out a tree where the e2e code still
-      # lives in internal/e2e of the root module. Detect what was actually checked
-      # out and pick the matching steps below.
+      # This file reaches every branch through merge-backs, and the branches differ in
+      # where the e2e code lives: in a standalone module under e2e/ or in internal/e2e
+      # of the root module. Detect what was checked out and pick the matching steps below.
       - name: Detect E2E module layout
         id: layout
         # language=bash
@@ -386,8 +361,7 @@ jobs:
           go -C e2e build -o ../bin/acceptance ./cmd/acceptance
           go build -o bin/e2e ./cmd/e2e
 
-      # Release branches keep the e2e code in the root module; build it the way
-      # their own CI job did, so their PRs stay green under this definition.
+      # Without the standalone module the e2e command is built from the root module.
       - name: Build E2E command (root module)
         if: steps.layout.outputs.standalone != 'true'
         # language=bash
@@ -395,7 +369,7 @@ jobs:
 
   test-python:
     name: Python Unit Tests
-    needs: [changes, authorize]
+    needs: [changes]
     if: needs.changes.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
 
@@ -403,13 +377,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          allow-unsafe-pr-checkout: true
           persist-credentials: false
 
-      # pull_request_target uses this definition from main for every PR head, including release
-      # branches, so the runner is inlined here instead of calling a Make target that the checked
-      # out tree may not have. Each test file runs from its own directory to keep local imports working.
+      # This file reaches every branch through merge-backs, and not every branch has a Make target
+      # for these tests, so the runner is inlined here. Each test file runs from its own directory
+      # to keep local imports working.
       - name: Run Python unit tests
         # language=bash
         run: |
@@ -428,7 +400,10 @@ jobs:
       - changes
       - pre-build
       - lint
-    if: needs.changes.outputs.should_build == 'true'
+    # Not on a PR from another repository: it gets no secrets. Both ids are empty on other events.
+    if: >-
+      needs.changes.outputs.should_build == 'true'
+      && github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
     runs-on: ${{ matrix.runner }}
 
     strategy:
@@ -455,8 +430,6 @@ jobs:
         name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          allow-unsafe-pr-checkout: true
           persist-credentials: false
 
       - &release-go
@@ -531,16 +504,15 @@ jobs:
             IMAGE_VERSION="${NFS_VERSION}"
 
   helm-api-validation:
-    needs: [authorize, changes]
+    needs: [changes]
     if: needs.changes.outputs.should_build == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/helm-api-validation.yml
-    with:
-      checkout_ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
   validate-jail-bases:
     needs: [pre-build]
+    if: github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -567,6 +539,7 @@ jobs:
 
   build-variant-images:
     needs: [pre-build, lint]
+    if: github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -844,7 +817,9 @@ jobs:
         run: make release-helm UNSTABLE="$UNSTABLE"
 
   ci-success:
-    name: CI Success
+    # Branch protection requires the check named "CI Success". A fork run skips the jobs that
+    # need secrets, so it reports under another name and does not satisfy the required check.
+    name: ${{ github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id && 'CI Success' || 'CI (fork, no secrets)' }}
     runs-on: ubuntu-24.04
     needs:
       - changes
@@ -876,9 +851,16 @@ jobs:
             exit 0
           fi
           
-          if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" == true ]]; then
-            echo "::error::A required CI job failed, was cancelled, or was skipped"
+          if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == true ]]; then
+            echo "::error::A required CI job failed or was cancelled"
             exit 1
+          fi
+          if [[ "${{ contains(needs.*.result, 'skipped') }}" == true ]]; then
+            if [[ "${{ github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id }}" == true ]]; then
+              echo "::error::A required CI job was skipped"
+              exit 1
+            fi
+            echo "Fork run: the jobs that need secrets were skipped"
           fi
           echo "All CI jobs passed!"
 
