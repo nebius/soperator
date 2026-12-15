@@ -19,7 +19,6 @@ import (
 )
 
 const (
-	workerMK8sGroupLabel = "nebius.com/node-group-id"
 	workerMK8sTimeout    = 45 * time.Minute
 	workerMK8sUpdateStep = "the MK8s node group specification is changed to replace its nodes"
 )
@@ -251,7 +250,7 @@ func workerMK8sHosts(workers map[string]workerPodSnapshot, nodes []corev1.Node) 
 		if !ok {
 			return "", nil, fmt.Errorf("worker %s host %s is absent", name, pod.NodeName)
 		}
-		id := node.Labels[workerMK8sGroupLabel]
+		id := node.Labels[mk8sNodeGroupLabel]
 		if id == "" || (groupID != "" && id != groupID) {
 			return "", nil, workerRolloutPrerequisiteError{fmt.Errorf("workers do not share one MK8s group")}
 		}
@@ -265,7 +264,7 @@ func workerMK8sHosts(workers map[string]workerPodSnapshot, nodes []corev1.Node) 
 		return "", nil, fmt.Errorf("selected NodeSet has no worker hosts")
 	}
 	for _, node := range nodes {
-		if node.Labels[workerMK8sGroupLabel] != groupID {
+		if node.Labels[mk8sNodeGroupLabel] != groupID {
 			continue
 		}
 		if node.UID == "" || node.Spec.Unschedulable || node.DeletionTimestamp != nil || !k8sNodeReady(node) {
@@ -584,7 +583,7 @@ func (s *WorkerRollingUpdate) requireMK8sHosts(ctx context.Context) error {
 		return err
 	}
 	for _, host := range nodes.Items {
-		if host.Labels[workerMK8sGroupLabel] == s.mk8s.groupID && slices.ContainsFunc(pods, func(pod framework.WorkerPodInfo) bool { return pod.KubernetesNodeName == host.Name }) {
+		if host.Labels[mk8sNodeGroupLabel] == s.mk8s.groupID && slices.ContainsFunc(pods, func(pod framework.WorkerPodInfo) bool { return pod.KubernetesNodeName == host.Name }) {
 			if err := framework.RequireReservedHost(ctx, s.kubectl, host.Name); err != nil {
 				return err
 			}
@@ -675,7 +674,7 @@ func (s *WorkerRollingUpdate) mk8sGroupAndHostsReady(ctx context.Context, minimu
 	}
 	count := 0
 	for _, host := range nodes {
-		if host.Labels[workerMK8sGroupLabel] != s.mk8s.groupID {
+		if host.Labels[mk8sNodeGroupLabel] != s.mk8s.groupID {
 			continue
 		}
 		count++

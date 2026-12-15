@@ -59,10 +59,7 @@ func (s *loginWorkload) loginPods(ctx context.Context) ([]corev1.Pod, error) {
 }
 
 func (s *loginWorkload) loginSelector() string {
-	return fmt.Sprintf("%s=%s,%s=%s",
-		loginInstanceLabel, s.info.SlurmClusterName,
-		loginComponentLabel, loginComponentLabelValue,
-	)
+	return slurmComponentSelector(s.info.SlurmClusterName, loginComponentLabelValue)
 }
 
 func (s *loginWorkload) patchLogin(ctx context.Context, loginPatch map[string]any) error {

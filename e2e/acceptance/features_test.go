@@ -93,7 +93,9 @@ func TestSharedFeaturesHaveValidVersionTags(t *testing.T) {
 // manualFeatures are embedded scenarios deliberately kept out of the default suite: they need a
 // cluster shaped a particular way, or they change the cluster while they run, so they are started
 // by hand with --scenario instead of by every e2e run.
-var manualFeatures []string
+var manualFeatures = []string{
+	"features/infra_node_loss.feature",
+}
 
 // TestEveryEmbeddedFeatureIsRegisteredOrManual keeps a new feature file from being embedded and
 // then silently never running: it either belongs to the default suite or is declared manual here.

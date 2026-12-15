@@ -329,9 +329,8 @@ func (s *FilesystemLayout) checkMountCapacity(ctx context.Context, node filesyst
 	}
 	namespace, claimName := node.Pod.Namespace, volume.PersistentVolumeClaim.ClaimName
 	if mount.Type == "nfs4" {
-		// The NFS client claim declares a placeholder size; the export is backed
-		// by this server PVC in both the Pro and Managed fixtures.
-		namespace, claimName = "nfs-system", "nfs-server-storage"
+		// The NFS client claim declares a placeholder size; the export is backed by the server PVC.
+		namespace, claimName = nfsServerNamespace, nfsServerClaimName
 	}
 	var claim corev1.PersistentVolumeClaim
 	if err := s.kubectl.GetJSON(ctx, &claim, "get", "pvc", claimName, "-n", namespace, "-o", "json"); err != nil {

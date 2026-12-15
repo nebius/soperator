@@ -13,11 +13,11 @@ import (
 )
 
 const (
-	accountingTestUserHome   = "/home/" + sshTestUserName
 	accountingTestAccount    = "e2e-research"
 	accountingTestJobName    = "e2e-accounting"
 	accountingSmokeTimeout   = 2 * time.Minute
 	accountingCleanupTimeout = 2 * time.Minute
+	accountingClusterQuery   = "sacctmgr show cluster format=Cluster,ControlHost,ControlPort -nP"
 )
 
 var accountingJobFields = []string{
@@ -125,8 +125,7 @@ func (s *Accounting) slurmAccountingIsReachable(ctx context.Context) error {
 		return godog.ErrSkip
 	}
 
-	output, err := s.runtime.Jail().RunWithDefaultRetry(ctx,
-		"sacctmgr show cluster format=Cluster,ControlHost,ControlPort -nP")
+	output, err := s.runtime.Jail().RunWithDefaultRetry(ctx, accountingClusterQuery)
 	if err != nil {
 		return fmt.Errorf("query registered Slurm clusters: %w", err)
 	}
@@ -262,7 +261,7 @@ func (s *Accounting) submitAccountingSmokeJob(ctx context.Context) error {
 	if s.worker.Name == "" {
 		return fmt.Errorf("worker for accounting smoke job is not selected")
 	}
-	outputDir := accountingTestUserHome
+	outputDir := sshTestUserHome
 	if artifacts, ok := framework.ScenarioArtifacts(ctx); ok {
 		outputDir = artifacts.JailDir
 		if _, err := s.runtime.Jail().Run(ctx, userOwnedDirCommand(sshTestUserName, outputDir)); err != nil {

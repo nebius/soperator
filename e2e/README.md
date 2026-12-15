@@ -25,7 +25,7 @@ and exempts the accounts that need worker SSH without a running job:
 
 | Account | Scenarios | Pro PAM policy |
 | --- | --- | --- |
-| `bob` | Internal SSH, Enroot, system settings, NCCL environment and accounting | Exempt |
+| `bob` | Internal SSH, Enroot, system settings, NCCL environment, accounting and infrastructure node loss | Exempt |
 | `dockeruser` | Docker over SSH | Exempt |
 | `soperatoradopt` | Adoption denial, cgroup and session lifecycle | Non-exempt |
 | `soperatoradoptlimits` | Resource limits of SSH sessions adopted into a job | Non-exempt |
