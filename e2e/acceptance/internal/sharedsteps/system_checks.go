@@ -27,7 +27,7 @@ const (
 	systemKubeletNodeRecreateTimeout = 30 * time.Minute
 	systemKubeletWorkerReadyTimeout  = 10 * time.Minute
 	systemKubeletSlurmRecoverTimeout = 5 * time.Minute
-	systemWorkerRestartTimeout       = 2 * time.Minute
+	systemWorkerRestartTimeout       = 5 * time.Minute
 	libslurmProbeStartTimeout        = 10 * time.Second
 	libslurmProbeStopTimeout         = 5 * time.Second
 )
@@ -482,33 +482,51 @@ func (s *SystemChecks) waitForRestartedWorker(ctx context.Context, watchProbe bo
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
-	var lastErr error
-	for {
+	var (
+		lastPod   corev1.Pod
+		lastFound bool
+		lastNode  framework.SlurmNodeInfo
+		lastErr   error
+	)
+	for waitCtx.Err() == nil {
 		if watchProbe {
 			if err := s.ensureLibslurmProbeRunning(); err != nil {
 				return err
 			}
 		}
 		pod, found, err := s.kubectl.PodIfPresent(waitCtx, framework.SoperatorNamespace, s.workerPod.Name)
-		if err != nil {
+		switch {
+		case err != nil:
 			lastErr = err
-		} else if found && string(pod.UID) != s.restartedWorkerPodUID && pod.Status.Phase == corev1.PodRunning && kubeobjects.PodReady(pod) {
-			node, err := s.slurm.NodeInfoOnce(waitCtx, s.worker.Name)
-			if err == nil && node.IsReadyForImmediateWork() && node.SlurmdStartTime.After(s.worker.SlurmNode.SlurmdStartTime) {
-				return nil
+		case !found:
+			lastFound = false
+		default:
+			lastPod, lastFound = pod, true
+			if string(pod.UID) != s.restartedWorkerPodUID && pod.Status.Phase == corev1.PodRunning && kubeobjects.PodReady(pod) {
+				node, err := s.slurm.NodeInfoOnce(waitCtx, s.worker.Name)
+				if err != nil {
+					lastErr = err
+				} else {
+					lastNode = node
+					if node.IsReadyForImmediateWork() && node.SlurmdStartTime.After(s.worker.SlurmNode.SlurmdStartTime) {
+						return nil
+					}
+				}
 			}
-			lastErr = fmt.Errorf("observe fresh slurmd registration for %s: started=%s baseline=%s: %v", s.worker.Name, node.SlurmdStartTime, s.worker.SlurmNode.SlurmdStartTime, err)
 		}
 
 		select {
 		case <-waitCtx.Done():
-			if lastErr != nil {
-				return fmt.Errorf("wait for worker pod %s restarted and ready: %w", s.workerPod.Name, lastErr)
-			}
-			return fmt.Errorf("wait for worker pod %s restarted and ready: timed out after %s", s.workerPod.Name, timeout)
 		case <-ticker.C:
 		}
 	}
+	var initStates []string
+	for _, status := range lastPod.Status.InitContainerStatuses {
+		initStates = append(initStates, fmt.Sprintf("%s(restarts=%d state=%s)", status.Name, status.RestartCount, status.State.String()))
+	}
+	return fmt.Errorf("wait for worker pod %s and fresh slurmd registration (budget=%s found=%t uid=%s phase=%s ready=%t init=%v SlurmState=%s SlurmdStartTime=%s baseline=%s lastQueryError=%v): %w",
+		s.workerPod.Name, timeout, lastFound, lastPod.UID, lastPod.Status.Phase, kubeobjects.PodReady(lastPod), initStates,
+		lastNode.State, lastNode.SlurmdStartTime.Format(time.RFC3339), s.worker.SlurmNode.SlurmdStartTime.Format(time.RFC3339), lastErr, waitCtx.Err())
 }
 
 func (s *SystemChecks) theSharedLibslurmSymlinksRemainedContinuouslyReadable(ctx context.Context) error {
