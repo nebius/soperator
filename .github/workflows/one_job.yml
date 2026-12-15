@@ -780,9 +780,17 @@ jobs:
         run: make release-helm UNSTABLE="$UNSTABLE"
 
   ci-success:
-    # Branch protection requires the check named "CI Success". A fork run skips the jobs that
-    # need secrets, so it reports under another name and does not satisfy the required check.
-    name: ${{ github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id && 'CI Success' || 'CI (fork, no secrets)' }}
+    # Branch protection requires the check named "CI Success" on the head commit of a PR, and
+    # only a pull_request run tests the merge of that commit with the base branch. Runs on
+    # other events report under another name: a merge-back PR starts at a commit of the release
+    # branch, and the push run on that commit must not satisfy the required check.
+    # A fork run skips the jobs that need secrets, so it does not satisfy the check either.
+    name: >-
+      ${{
+        github.event_name != 'pull_request' && format('CI Success ({0})', github.event_name)
+        || github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id && 'CI Success'
+        || 'CI (fork, no secrets)'
+      }}
     runs-on: ubuntu-24.04
     needs:
       - changes
