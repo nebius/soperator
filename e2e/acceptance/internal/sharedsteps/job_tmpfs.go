@@ -272,7 +272,7 @@ func (s *JobTmpfs) checkPyxis(ctx context.Context) error {
 	probe := `for directory in /mnt/memory /dev/shm /tmp; do test "$(cat "$directory/$1")" = "$2" || exit 1; done`
 	return s.step(ctx, job, "/bin/sh -ec "+framework.ShellQuote(probe)+
 		" sh "+framework.ShellQuote(s.marker)+" "+framework.ShellQuote(job.ID),
-		"--container-image="+enrootLifecycleImage,
+		"--container-image="+imagesForRun(ctx).enroot,
 		"--container-mounts=/mnt/memory:/mnt/memory,/tmp:/tmp,/dev/shm:/dev/shm")
 }
 

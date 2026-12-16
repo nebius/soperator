@@ -161,7 +161,7 @@ func (s *EnrootContainers) theUserImportsAnEnrootImageOverSSH(ctx context.Contex
 		"install -d -m 0700 %s && enroot import --output %s %s",
 		framework.ShellQuote(path.Dir(s.sshEnrootImagePath)),
 		framework.ShellQuote(s.sshEnrootImagePath),
-		framework.ShellQuote(enrootLifecycleImage),
+		framework.ShellQuote(imagesForRun(ctx).enroot),
 	)
 	if _, err := s.runEnrootSSHCommand(ctx, remoteCommand); err != nil {
 		return fmt.Errorf("import Enroot image over SSH on %s node: %w", target, err)
@@ -368,7 +368,7 @@ func (s *EnrootContainers) anEnrootGPUSmokeJobIsSubmittedOnOneGPUWorker(ctx cont
 	s.connectionWorker = workers[0]
 
 	wrap := fmt.Sprintf("NVIDIA_DRIVER_CAPABILITIES=utility srun --container-image=%s nvidia-smi -L",
-		framework.ShellQuote(gpuSmokeEnrootImage),
+		framework.ShellQuote(imagesForRun(ctx).gpuEnroot),
 	)
 	job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
 		JobName:      "e2e-enroot-gpu-smoke",
@@ -411,7 +411,7 @@ func (s *EnrootContainers) submitEnrootLifecycleJob(ctx context.Context, jobName
 	}
 
 	wrap := fmt.Sprintf("srun --container-image=%s %s",
-		framework.ShellQuote(enrootLifecycleImage),
+		framework.ShellQuote(imagesForRun(ctx).enroot),
 		framework.BashLC(containerLifecycleCommand),
 	)
 	job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
@@ -607,7 +607,7 @@ func (s *EnrootContainers) expectedSquashArtifactExists(ctx context.Context) (bo
 }
 
 func (s *EnrootContainers) expectedLifecycleSquashPath(ctx context.Context) (string, error) {
-	digest, err := s.enrootImageDigest(ctx, enrootLifecycleImage)
+	digest, err := s.enrootImageDigest(ctx, imagesForRun(ctx).enroot)
 	if err != nil {
 		return "", err
 	}

@@ -26,6 +26,7 @@ type NCCLDebugStress struct {
 	worker        framework.WorkerInfo
 	pod           framework.WorkerPodInfo
 	dir           string
+	imageSetupJob framework.SbatchJob
 	nativeJobs    []framework.SbatchJob
 	containerJobs []framework.SbatchJob
 	startsPerJob  int
@@ -77,6 +78,11 @@ func (s *NCCLDebugStress) startNativeJobs(ctx context.Context, count int) error 
 	if !ok {
 		return fmt.Errorf("prepare concurrent logging: scenario artifact paths are unavailable")
 	}
+	job, err := prepareEnrootImage(ctx, s.runtime, s.slurm, s.worker, imagesForRun(ctx).enroot, "e2e-nccl-debug-image-setup", soperatorChecksUserName)
+	if err != nil {
+		s.imageSetupJob = job
+		return fmt.Errorf("prepare Enroot image for concurrent logging: %w", err)
+	}
 	template := path.Join(artifacts.JailDir, "container-starts-XXXXXX")
 	directory, err := s.runtime.Jail().Run(ctx, "mktemp -d "+framework.ShellQuote(template))
 	if err != nil {
@@ -112,7 +118,7 @@ func (s *NCCLDebugStress) startContainerJobs(ctx context.Context, count, startsP
 		return fmt.Errorf("start container jobs: starts per job must be positive")
 	}
 	s.startsPerJob = startsPerJob
-	if err := s.writeScript(ctx, "container.sh", ncclDebugContainerBatch(s.dir, startsPerJob)); err != nil {
+	if err := s.writeScript(ctx, "container.sh", ncclDebugContainerBatch(imagesForRun(ctx).enroot, s.dir, startsPerJob)); err != nil {
 		return err
 	}
 	var err error
@@ -326,9 +332,13 @@ func validateNCCLDebugNativeResults(output, worker string) (int, error) {
 
 func (s *NCCLDebugStress) CleanupAndReset(ctx context.Context) {
 	defer func() {
+		s.imageSetupJob = framework.SbatchJob{}
 		s.worker, s.pod, s.dir = framework.WorkerInfo{}, framework.WorkerPodInfo{}, ""
 		s.nativeJobs, s.containerJobs, s.outputs, s.startsPerJob = nil, nil, nil, 0
 	}()
+	if !s.imageSetupJob.IsZero() {
+		cleanupNCCLDebugJobs(ctx, s.runtime, s.slurm, s.pod, []framework.SbatchJob{s.imageSetupJob})
+	}
 	jobs := slices.Concat(s.containerJobs, s.nativeJobs)
 	if len(jobs) == 0 {
 		return
@@ -373,11 +383,11 @@ test "$failures" -eq 0
 `
 }
 
-func ncclDebugContainerBatch(directory string, starts int) string {
+func ncclDebugContainerBatch(image, directory string, starts int) string {
 	return ncclDebugStressBatchSetup(directory, "container") + fmt.Sprintf("for ((i=0; i<%d; i++)); do\n", starts) + `
     out="$directory/$SLURM_JOB_ID.$i.out"
     err="$directory/$SLURM_JOB_ID.$i.err"
-    "${launcher[@]}" --container-image=` + framework.ShellQuote(enrootLifecycleImage) +
+    "${launcher[@]}" --container-image=` + framework.ShellQuote(image) +
 		" --container-workdir=/ --container-mounts=" + framework.ShellQuote(directory+":"+directory+":ro") + ` /bin/bash -eu "$directory/task.sh" > "$out" 2> "$err"
     rc=$?
     marker=0

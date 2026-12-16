@@ -634,7 +634,7 @@ func (s *DockerContainers) aDockerGPUSmokeJobIsSubmittedOnOneGPUWorker(ctx conte
 	s.containerNamePrefix = jobName + "-"
 	wrap := fmt.Sprintf("srun docker run --name %s${SLURM_JOB_ID}-${SLURM_NODEID} --gpus=all -e NVIDIA_DRIVER_CAPABILITIES=utility %s nvidia-smi -L",
 		framework.ShellQuote(s.containerNamePrefix),
-		framework.ShellQuote(ubuntuDockerImage),
+		framework.ShellQuote(imagesForRun(ctx).docker),
 	)
 	job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
 		JobName:      jobName,

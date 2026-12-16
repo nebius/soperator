@@ -250,7 +250,7 @@ func (s *LocalNVMe) userPyxisJobReadsScratchFile(ctx context.Context) error {
 		file := path.Join(nodeSet.MountPath, s.markerDir, localNVMeMarkerFileName)
 		content := localNVMeMarkerContent(s.markerDir, worker.Name)
 		output, err := s.runUserJob(ctx, worker.WorkerInfo, localNVMePyxisTimeout, framework.ShellJoin(
-			"--container-image="+enrootLifecycleImage,
+			"--container-image="+imagesForRun(ctx).enroot,
 			"--container-mounts="+nodeSet.MountPath+":"+nodeSet.MountPath,
 			"/bin/sh", "-ec", localNVMePyxisProbe(), "sh", file, content,
 		))

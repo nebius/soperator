@@ -241,7 +241,7 @@ func TestMemoryJobCommandsQuotePathsAndPreserveOOMExit(t *testing.T) {
 	require.NoError(t, os.Mkdir(directory, 0o755))
 	for _, execution := range []string{"native", "Enroot", "Docker"} {
 		command := "SLURM_JOB_ID=42\npython3() { return 0; }\ntimeout() { return 0; }\nsrun() { printf '<%s>\\n' \"$@\"; return 137; }\n" +
-			memoryJobCommand(directory, execution, "owned-label", 1435*memoryJobLimit)
+			memoryJobCommand(nobleWorkloadImages, directory, execution, "owned-label", 1435*memoryJobLimit)
 		output, err := exec.CommandContext(t.Context(), "bash", "-c", command).CombinedOutput()
 		require.ErrorContains(t, err, "exit status 137", string(output))
 		assert.Contains(t, string(output), "<"+filepath.Join(directory, "probe.py")+">")

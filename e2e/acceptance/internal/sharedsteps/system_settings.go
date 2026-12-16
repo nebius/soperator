@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -86,7 +87,7 @@ const (
 	probeContainerEnroot
 	probeContainerDocker
 	// The GPU container asks for the worker's configured NVIDIA driver
-	// capabilities and uses the small Ubuntu image. The Enroot NVIDIA hook
+	// capabilities and uses the neubuntu image. The Enroot NVIDIA hook
 	// injects the driver only when NVIDIA_VISIBLE_DEVICES is set, so the job
 	// sets it instead of relying on a multi-GB CUDA image whose cold import can
 	// exceed the job timeout.
@@ -599,7 +600,7 @@ func (s *SystemSettings) runInteractiveJobs(ctx context.Context) error {
 	} {
 		var output string
 		err := framework.WithWorkerReservationJobFlags(ctx, sshTestUserName, func(flags []string) error {
-			command := interactiveProbeCommand(sshTestUserName, s.worker.Name,
+			command := interactiveProbeCommand(imagesForRun(ctx), sshTestUserName, s.worker.Name,
 				resourceLimitsAndKernelSettingsProbe(), jobSpec.container, flags...)
 			var err error
 			output, err = s.runtime.Jail().Run(ctx, command)
@@ -655,7 +656,7 @@ func (s *SystemSettings) interactiveJobsExposeRequiredKernelSettings() error {
 }
 
 func (s *SystemSettings) loginLimitsMatchDefaultProfile() error {
-	return validateResourceLimitSnapshots(s.limits, loginResourceLimitProfile(), true)
+	return validateResourceLimitSnapshots(s.limits, loginResourceLimitProfile(os.Getenv("E2E_EXPECTED_UBUNTU_VERSION")), true)
 }
 
 func (s *SystemSettings) resourceLimitsMatchComputeProfile() error {
@@ -712,7 +713,7 @@ func (s *SystemSettings) submitProbeJob(ctx context.Context, spec probeJobSpec) 
 		Nodelist:     []string{s.worker.Name},
 		GPUsPerNode:  spec.gpus,
 		TasksPerNode: 1,
-		Wrap:         srunProbeCommand(probe, spec.container, spec.nvidiaCapabilities),
+		Wrap:         srunProbeCommand(imagesForRun(ctx), probe, spec.container, spec.nvidiaCapabilities),
 		RunAsUser:    spec.user,
 	})
 	if err != nil {
@@ -1086,7 +1087,7 @@ func kernelSettingsProbe() string {
 // srunProbeCommand runs probe in container through srun. GPU containers ask
 // their runtime for nvidiaCapabilities, so the job sees the libraries of
 // exactly those capabilities instead of the runtime's own default.
-func srunProbeCommand(probe string, container probeContainer, nvidiaCapabilities []string, flags ...string) string {
+func srunProbeCommand(images workloadImages, probe string, container probeContainer, nvidiaCapabilities []string, flags ...string) string {
 	capabilities := nvidiaDriverCapabilitiesName + "=" + strings.Join(nvidiaCapabilities, ",")
 	var args []string
 	if container == probeContainerEnrootGPU {
@@ -1099,9 +1100,9 @@ func srunProbeCommand(probe string, container probeContainer, nvidiaCapabilities
 	dockerName := systemSettingsDockerContainerPrefix + "${SLURM_JOB_ID}"
 	switch container {
 	case probeContainerEnroot, probeContainerEnrootGPU:
-		args = append(args, "--container-image="+framework.ShellQuote(enrootLifecycleImage))
+		args = append(args, "--container-image="+framework.ShellQuote(images.enroot))
 	case probeContainerDocker:
-		args = append(args, "docker", "run", "--rm", "--name", dockerName, framework.ShellQuote(ubuntuDockerImage))
+		args = append(args, "docker", "run", "--rm", "--name", dockerName, framework.ShellQuote(images.docker))
 	}
 	args = append(args, framework.BashLC(probe))
 	return strings.Join(args, " ")
@@ -1114,7 +1115,7 @@ func resourceLimitsAndKernelSettingsProbe() string {
 // interactiveProbeCommand runs probe as userName in an interactive srun --pty
 // job on workerName. srun needs a terminal for --pty, which kubectl exec does
 // not provide, so script allocates one.
-func interactiveProbeCommand(userName, workerName, probe string, container probeContainer, reservationFlags ...string) string {
+func interactiveProbeCommand(images workloadImages, userName, workerName, probe string, container probeContainer, reservationFlags ...string) string {
 	flags := []string{
 		"--pty",
 		fmt.Sprintf("--immediate=%d", int(interactiveJobImmediate.Seconds())),
@@ -1123,7 +1124,7 @@ func interactiveProbeCommand(userName, workerName, probe string, container probe
 	for _, flag := range reservationFlags {
 		flags = append(flags, framework.ShellQuote(flag))
 	}
-	srun := srunProbeCommand(probe, container, nil, flags...)
+	srun := srunProbeCommand(images, probe, container, nil, flags...)
 	interactive := fmt.Sprintf("timeout %d script -qec %s /dev/null",
 		int(systemSettingsJobTimeout.Seconds()),
 		framework.ShellQuote(srun),
@@ -1206,16 +1207,22 @@ func parseResourceLimitSnapshots(output string) (resourceLimitSnapshots, error) 
 	return snapshots, nil
 }
 
-func loginResourceLimitProfile() resourceLimitSnapshot {
+func loginResourceLimitProfile(ubuntuVersion string) resourceLimitSnapshot {
+	coreFileSize := "unlimited"
+	openFiles := "1024"
+	if ubuntuVersion == "26.04" {
+		coreFileSize = "0"
+		openFiles = "1048576"
+	}
 	return resourceLimitSnapshot{
 		limitRealtimeNonblocking: "unlimited",
-		limitCoreFileSize:        "unlimited",
+		limitCoreFileSize:        coreFileSize,
 		limitDataSize:            "unlimited",
 		limitSchedulingPriority:  "0",
 		limitFileSize:            "unlimited",
 		limitLockedMemory:        "8192",
 		limitMaxMemory:           "unlimited",
-		limitOpenFiles:           "1024",
+		limitOpenFiles:           openFiles,
 		limitPipeSize:            "8",
 		limitMessageQueues:       "819200",
 		limitRealtimePriority:    "0",
