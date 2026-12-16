@@ -38,7 +38,7 @@ ns:
   enabled: true
   interval: 5m
   timeout: 5m
-  version: 2.0.0
+  version: 2.0.2
   # postRenderers: []
   driftDetection:
     mode: warn
@@ -338,7 +338,7 @@ observability:
     writer:
       enabled: true
       interval: 5m
-      version: 2.0.0
+      version: 2.0.2
       valuesFrom: []
       dependsOn:
         - name: '{{ include "soperator-fluxcd.fullname" . }}-ns'
@@ -408,7 +408,7 @@ observability:
         image:
           pullPolicy: IfNotPresent
           repository: cr.nebius.cloud/observability/nebius-o11y-agent
-          tag: 2.0.19
+          tag: 2.0.22
         mode: daemonset
         rollout:
           rollingUpdate:
@@ -838,7 +838,7 @@ observability:
         image:
           pullPolicy: IfNotPresent
           repository: cr.nebius.cloud/observability/nebius-o11y-agent
-          tag: 2.0.19
+          tag: 2.0.22
         # One collector per worker node: each instance reads (and deletes) only the log files
         # written to its own node's boot disk, so worker count no longer affects any shared storage.
         mode: daemonset
@@ -1235,7 +1235,7 @@ observability:
         image:
           pullPolicy: IfNotPresent
           repository: cr.nebius.cloud/observability/nebius-o11y-agent
-          tag: 2.0.19
+          tag: 2.0.22
         mode: deployment
         nodeSelector:
           slurm.nebius.ai/nodeset: system
@@ -1421,7 +1421,7 @@ observability:
     enabled: true
     interval: 5m
     timeout: 5m
-    version: 19.1.*
+    version: 34.0.0
     namespace: monitoring-system
     valuesFrom: []
     values: null
@@ -1433,7 +1433,7 @@ observability:
     crds:
       interval: 5m
       timeout: 5m
-      version: 0.10.1
+      version: 0.16.0
       valuesFrom: []
       values: null
       install:
@@ -1450,7 +1450,7 @@ observability:
         mode: warn
     interval: 5m
     timeout: 30m
-    version: 0.80.*
+    version: 0.100.2
     namespace: monitoring-system
     releaseName: metrics
     install:
@@ -1973,7 +1973,7 @@ observability:
     enabled: true
     interval: 5m
     timeout: 5m
-    version: 0.13.*
+    version: 0.13.15
     namespace: logs-system
     releaseName: vm-logs
     valuesFrom:
@@ -2002,6 +2002,7 @@ observability:
         labels:
           grafana_dashboard: "1"
       server:
+        retentionMaxDiskUsagePercent: 80
         nodeSelector:
           slurm.nebius.ai/nodeset: system
         affinity:
@@ -2069,7 +2070,7 @@ observability:
     interval: 5m
     timeout: 5m
     version:
-      bedag: 2.0.0
+      bedag: 2.0.2
       opentelemetryCollector: 0.149.*
     install:
       crds: Skip
@@ -2229,7 +2230,7 @@ observability:
         image:
           pullPolicy: IfNotPresent
           repository: cr.nebius.cloud/observability/nebius-o11y-agent
-          tag: 2.0.10
+          tag: 2.0.22
         mode: deployment
         replicaCount: 1 # Only one replica to avoid file lock conflicts on shared storage and prevent log duplication
         rollout:
@@ -3010,7 +3011,7 @@ tailscale:
   enabled: false
   interval: 5m
   timeout: 5m
-  version: 2.0.0
+  version: 2.0.2
   namespace: soperator
   valuesFrom: []
   dependsOn:
