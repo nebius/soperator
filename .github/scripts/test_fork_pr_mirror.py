@@ -1,11 +1,16 @@
+import contextlib
+import datetime
+import io
 import os
 import subprocess
 import tempfile
 import unittest
 import urllib.parse
 from pathlib import Path
+from unittest import mock
 
-from fork_pr_mirror import Mirror, MirrorError, mirror_body, repo_from_remote
+from fork_pr_mirror import (CI_CHANGES_EXIT_CODE, CIChangesError, Mirror, MirrorError, ago, main, mirror_body,
+                            repo_from_remote)
 
 REPO = "nebius/soperator"
 NUMBER = 7
@@ -28,14 +33,22 @@ class FakeGitHub:
         self.state = "open"
         self.head_repo = "contributor/soperator"
         self.labels = ["fix", "go"]
+        self.head_sha = "f" * 40
+        self.pushes = []
         self.mirror_prs = []
         self.gh_calls = []
 
     def api(self, path):
         if path == f"repos/{REPO}/pulls/{NUMBER}":
             return dict(state=self.state, base=dict(ref="main", repo=dict(full_name=REPO)),
-                        head=dict(repo=dict(full_name=self.head_repo)),
+                        head=dict(repo=self.head_repo and dict(full_name=self.head_repo, id=42), ref="fix/a&b",
+                                  sha=self.head_sha),
                         labels=[dict(name=name) for name in self.labels])
+        # The fork is addressed by ID, because its name can pass to another repository.
+        if path == "repositories/42/activity?ref=refs%2Fheads%2Ffix%2Fa%26b&per_page=1":
+            if self.pushes is None:
+                raise MirrorError("query GitHub: HTTP Error 403")
+            return self.pushes[:1]
         if path == f"repos/{REPO}/pulls?state=open&head=nebius%3Afork-pr%2F7":
             return self.mirror_prs
         raise AssertionError(f"unexpected API path {path}")
@@ -146,6 +159,113 @@ class MirrorTest(unittest.TestCase):
         self.assertEqual(len(self.github.gh_calls), 1)
         self.assertIn("Mirror PR: https://github.com/nebius/soperator/pull/100", self.output())
 
+    def test_mirror_refuses_ci_changes_unless_allowed(self):
+        self.commit(".github/workflows/one_job.yml", "on: push")
+        head = self.commit(".github/dependabot.yml", "version: 2")
+        self.push_pr_head()
+
+        for dry_run in (True, False):
+            with self.assertRaisesRegex(
+                    CIChangesError,
+                    r"--allow-ci-changes: \.github/dependabot\.yml, \.github/workflows/one_job\.yml"):
+                self.tool.mirror(NUMBER, head, dry_run=dry_run)
+        self.assertEqual(self.remote_sha(BRANCH), "")
+        self.assertEqual(self.github.gh_calls, [])
+
+        self.tool.mirror(NUMBER, head, allow_ci_changes=True)
+        self.assertEqual(self.remote_sha(BRANCH), head)
+
+    def test_ci_changes_are_found_behind_moves_and_unusual_names(self):
+        self.commit(".github/scripts/test.sh", "echo test")
+        git(self.fork, "push", "--quiet", str(self.remote), "HEAD:main")
+        git(self.fork, "mv", ".github/scripts/test.sh", "out.sh")
+        git(self.fork, "commit", "--quiet", "--message", "move a CI script out")
+        moved = git(self.fork, "rev-parse", "HEAD")
+        self.push_pr_head()
+
+        with self.assertRaisesRegex(CIChangesError, r": \.github/scripts/test\.sh$"):
+            self.tool.mirror(NUMBER, moved)
+
+        # Git quotes such a name by default, and its second line would be a workflow command in a CI log.
+        unusual = self.commit(".github/scripts/é\n##[warning]x.py", "print()")
+        self.push_pr_head()
+
+        with self.assertRaises(CIChangesError) as refused:
+            self.tool.mirror(NUMBER, unusual)
+        self.assertIn("\\n##[warning]x.py", str(refused.exception))
+        self.assertNotIn("\n", str(refused.exception))
+        self.assertEqual(self.remote_sha(BRANCH), "")
+
+        self.tool.show(NUMBER)
+        self.assertTrue([line for line in self.lines
+                         if line.startswith("! .github/scripts/") and line.endswith("\\n##[warning]x.py")])
+
+    def test_require_gh_stops_before_the_mirror_starts(self):
+        argv = ["mirror", str(NUMBER), "--sha", self.first, "--repo", REPO, "--require-gh"]
+        with mock.patch("fork_pr_mirror.gh_available", return_value=False), \
+                mock.patch.object(Mirror, "mirror") as mirror, self.assertRaises(SystemExit) as exit_info:
+            main(argv)
+
+        self.assertEqual(exit_info.exception.code, "error: gh is not installed or not logged in")
+        mirror.assert_not_called()
+
+    def test_push_rejected_for_workflow_files_is_reported_as_ci_changes(self):
+        hook = self.remote / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho 'refusing to allow a GitHub App to create or update workflow "
+                        "`.github/workflows/one_job.yml` without `workflows` permission' >&2\nexit 1\n")
+        hook.chmod(0o755)
+
+        with self.assertRaisesRegex(CIChangesError, "without `workflows` permission"):
+            self.tool.mirror(NUMBER, self.first)
+
+        self.assertEqual(self.github.gh_calls, [])
+
+    def test_ci_changes_have_their_own_exit_code(self):
+        argv = ["mirror", str(NUMBER), "--sha", self.first, "--repo", REPO, "--no-gh"]
+        for error, code, flags, allowed in (
+            (CIChangesError("changes CI definitions"), CI_CHANGES_EXIT_CODE, [], False),
+            (MirrorError("is closed"), "error: is closed", ["--allow-ci-changes"], True),
+        ):
+            with self.subTest(error=error), mock.patch.object(Mirror, "mirror", side_effect=error) as mirror, \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit_info:
+                main([*argv, *flags])
+            self.assertEqual(exit_info.exception.code, code)
+            mirror.assert_called_once_with(NUMBER, self.first, dry_run=False, allow_ci_changes=allowed)
+
+    def push(self, **changes):
+        return {**dict(ref="refs/heads/fix/a&b", after=self.github.head_sha, timestamp="2026-12-09T04:40:14Z"),
+                **changes}
+
+    def test_head_prints_the_commit_and_the_time_of_its_push(self):
+        self.github.pushes = [self.push(), self.push(timestamp="2026-12-01T00:00:00Z")]
+        now = datetime.datetime(2026, 12, 9, 7, 39, tzinfo=datetime.timezone.utc)
+
+        self.tool.head(NUMBER, now=now)
+
+        self.assertEqual(self.lines, [self.github.head_sha, "pushed 2 hours ago (2026-12-09 04:40:14 UTC)"])
+
+    def test_head_prints_no_time_that_github_does_not_confirm(self):
+        fork = "contributor/soperator"
+        for name, pushes, head_repo in (("push of another commit", [self.push(after="e" * 40)], fork),
+                                        ("push to another branch", [self.push(ref="refs/heads/fix/a")], fork),
+                                        ("no time", [self.push(timestamp=None)], fork),
+                                        ("time without a zone", [self.push(timestamp="2026-12-09T04:40:14")], fork),
+                                        ("not a time", [self.push(timestamp="yesterday")], fork),
+                                        ("no push log", [], fork),
+                                        ("failed query", None, fork),
+                                        ("deleted fork", [self.push()], None)):
+            with self.subTest(name):
+                self.github.pushes, self.github.head_repo = pushes, head_repo
+                self.lines.clear()
+                self.tool.head(NUMBER)
+                self.assertEqual(self.lines, [self.github.head_sha])
+
+    def test_head_rejects_closed_pr(self):
+        self.github.state = "closed"
+        with self.assertRaisesRegex(MirrorError, "is closed"):
+            self.tool.head(NUMBER)
+
     def test_mirror_without_gh_prints_prefilled_link(self):
         self.make_tool(gh=None).mirror(NUMBER, self.first)
 
@@ -231,6 +351,16 @@ class MirrorTest(unittest.TestCase):
     def test_cleanup_rejects_pr_without_mirror_branch(self):
         with self.assertRaisesRegex(MirrorError, "no mirror branch for PR #7"):
             self.tool.cleanup([NUMBER])
+
+
+class AgoTest(unittest.TestCase):
+    def test_rounds_down_so_a_push_never_looks_older(self):
+        for seconds, text in ((-5, "less than a minute ago"), (59, "less than a minute ago"),
+                              (60, "1 minute ago"), (3599, "59 minutes ago"), (3600, "1 hour ago"),
+                              (2 * 3600 - 1, "1 hour ago"), (24 * 3600 - 1, "23 hours ago"),
+                              (24 * 3600, "1 day ago"), (3 * 24 * 3600, "3 days ago")):
+            with self.subTest(seconds=seconds):
+                self.assertEqual(ago(datetime.timedelta(seconds=seconds)), text)
 
 
 class RepoFromRemoteTest(unittest.TestCase):

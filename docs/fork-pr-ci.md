@@ -23,6 +23,28 @@ Everything that CI executes from the mirrored commit runs with the repository se
 
 Review again every time the author pushes new commits. A mirror branch never moves by itself, it always points at a commit that a maintainer reviewed.
 
+## With a comment on the pull request
+
+Comment on the fork pull request, with the command on the first line of the comment:
+
+```
+/dangerous-mirror <full SHA of the reviewed commit>
+```
+
+The "Fork PR Mirror Command" workflow pushes this commit to the branch `fork-pr/1234`, opens the draft mirror pull request and replies with a link to it. The command works only for users with write access to the repository. It stops if the head of the pull request is no longer the commit named in the comment, so commits pushed after your review are never mirrored.
+
+To get the SHA, comment `/dangerous-mirror` alone. Nothing is mirrored: the reply names the head commit of the pull request, says when it was pushed to the fork, and contains the command to copy. Use that command only if you reviewed the pull request after this push, on a page loaded after it. The time is the one GitHub recorded for the push, not the date inside the commit, which the author can set to anything. If your review and the push are close in time, compare the SHA with the commit you reviewed instead. Do the same when the reply says that the push time is unknown, for example because the fork was deleted.
+
+The command refuses a pull request that changes files under `.github/` and lists these files in its reply. After you reviewed them, repeat the command with a flag:
+
+```
+/dangerous-mirror <full SHA of the reviewed commit> --allow-ci-changes
+```
+
+After the author pushes new commits, review them and comment again with the new SHA. The same branch and the same mirror pull request are updated.
+
+The workflow runs the mirror script described below, taken from the default branch. It does not check out or run the code of the pull request.
+
 ## With the script
 
 The script needs only git and push access. All examples use pull request number 1234.
@@ -41,11 +63,11 @@ Mirror the commit you reviewed:
 python3 .github/scripts/fork_pr_mirror.py mirror 1234 --sha <full SHA of the reviewed commit>
 ```
 
-The script stops if the head of the pull request is no longer the reviewed commit. Otherwise it pushes the commit to the branch `fork-pr/1234`. If the GitHub CLI `gh` is installed and logged in, the script also opens the draft mirror pull request. Without `gh` it prints a link that opens the pull request form already filled in. Open it and choose "Create draft pull request" in the button menu.
+The script stops if the head of the pull request is no longer the reviewed commit. It also stops if the pull request changes files under `.github/`: after you reviewed them, run the command again with `--allow-ci-changes`. Otherwise it pushes the commit to the branch `fork-pr/1234`. If the GitHub CLI `gh` is installed and logged in, the script also opens the draft mirror pull request. Without `gh` it prints a link that opens the pull request form already filled in. Open it and choose "Create draft pull request" in the button menu.
 
 After the author pushes new commits, run `show` and `mirror` again. The same branch and the same mirror pull request are updated.
 
-After the fork pull request is merged or closed, delete the mirror:
+The "Fork PR Mirror Cleanup" workflow deletes the mirrors of merged and closed pull requests once a day. To delete them right away, start this workflow by hand or run:
 
 ```bash
 python3 .github/scripts/fork_pr_mirror.py cleanup
@@ -69,7 +91,7 @@ Then open a draft pull request from `fork-pr/1234` into the base branch of the f
 
 To update the mirror after a new review, repeat the commands with the new commit. Add `--force-with-lease` to the push if the author rewrote the history.
 
-To delete the mirror:
+To delete the mirror without waiting for the daily cleanup:
 
 ```bash
 git push origin --delete fork-pr/1234

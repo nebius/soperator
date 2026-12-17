@@ -5,6 +5,8 @@ Only git is required. With an authenticated gh the mirror pull request is create
 automatically; without it the script prints a link that opens the prefilled form.
 """
 import argparse
+import datetime
+import http.client
 import json
 import os
 import re
@@ -20,10 +22,17 @@ BRANCH_PREFIX = "fork-pr/"
 REVIEW_REFS = "refs/fork-pr-review"
 CI_PATH_PREFIX = ".github/"
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
+# Part of the message GitHub rejects a push with when the token may not change workflow files.
+WORKFLOW_PUSH_REJECTION = "to create or update workflow"
+CI_CHANGES_EXIT_CODE = 3
 
 
 class MirrorError(Exception):
     pass
+
+
+class CIChangesError(MirrorError):
+    """The mirror was refused because of CI definitions; main exits with CI_CHANGES_EXIT_CODE."""
 
 
 def run_gh(args):
@@ -54,8 +63,24 @@ def http_api(path):
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.load(response)
-    except urllib.error.URLError as error:
+    # A timeout or a cut connection while reading the body is not a URLError.
+    except (OSError, http.client.HTTPException, ValueError) as error:
         raise MirrorError(f"query GitHub {path}: {error}") from error
+
+
+def printable(path):
+    """Escape control characters, so a file name of the fork cannot fake lines of the output."""
+    return "".join(char if char.isprintable() else char.encode("unicode_escape").decode() for char in path)
+
+
+def ago(delta):
+    """Round down to whole units: a push must never look older than it is."""
+    minutes = int(delta.total_seconds() // 60)
+    for unit, size in (("day", 24 * 60), ("hour", 60), ("minute", 1)):
+        if minutes >= size:
+            count = minutes // size
+            return f"{count} {unit}{'' if count == 1 else 's'} ago"
+    return "less than a minute ago"
 
 
 def mirror_branch(number):
@@ -82,7 +107,9 @@ class Mirror:
         self.out = out
 
     def git(self, *args, check=True):
-        result = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True)
+        # File names of a fork are arbitrary bytes, so undecodable ones are escaped instead of failing.
+        result = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True,
+                                errors="backslashreplace")
         if check and result.returncode != 0:
             raise MirrorError(f"git {' '.join(args)}: {result.stderr.strip()}")
         return result.stdout.strip()
@@ -110,13 +137,20 @@ class Mirror:
         self.git("fetch", "--no-tags", "--quiet", self.remote, *refspecs)
         return self.git("rev-parse", f"{refs}/head")
 
+    def changed_files(self, number, head):
+        """Return the merge base of the fetched PR head with its base branch and the files the PR changes."""
+        merge_base = self.git("merge-base", f"{REVIEW_REFS}/{number}/base", head)
+        # By default git quotes unusual names and reports a moved file only under its new path,
+        # and both would hide a change of CI definitions.
+        listing = self.git("diff", "--no-renames", "--name-only", "-z", merge_base, head)
+        return merge_base, [path for path in listing.split("\0") if path]
+
     def show(self, number):
         pr = self.pull_request(number)
         base = pr["base"]["ref"]
         mirrored = self.remote_branch_sha(number)
         head = self.fetch_refs(number, base, mirrored)
-        merge_base = self.git("merge-base", f"{REVIEW_REFS}/{number}/base", head)
-        files = self.git("diff", "--name-only", merge_base, head).splitlines()
+        merge_base, files = self.changed_files(number, head)
 
         self.out(f"PR #{number} ({pr['state']}), base {base}")
         self.out(f"head:       {head}")
@@ -130,7 +164,7 @@ class Mirror:
         self.out("")
         self.out(f"Changed files ({len(files)}), '!' marks CI definitions:")
         for path in files:
-            self.out(f"{'!' if path.startswith(CI_PATH_PREFIX) else ' '} {path}")
+            self.out(f"{'!' if path.startswith(CI_PATH_PREFIX) else ' '} {printable(path)}")
         self.out("")
         self.out(f"Full diff:  git diff {merge_base} {head}")
         if mirrored and mirrored != head:
@@ -143,10 +177,43 @@ class Mirror:
                 self.out("The mirrored commit is not an ancestor of the head (rebase or force push): "
                          "review the full diff again.")
 
-    def mirror(self, number, reviewed, dry_run=False):
+    def head_pushed_at(self, pr):
+        """Return when the fork got the head commit of the PR, or None when GitHub does not tell.
+
+        The dates inside a commit are written by its author, so the time comes from the push log of the fork.
+        """
+        head = pr["head"]
+        ref = f"refs/heads/{head['ref']}"
+        try:
+            # By ID: the owner can rename the fork and give its name to another repository.
+            # The newest entry comes first.
+            fork = int(head["repo"]["id"])
+            last = self.api(f"repositories/{fork}/activity?ref={urllib.parse.quote(ref, safe='')}&per_page=1")[0]
+            if last["ref"] != ref or last["after"] != head["sha"]:
+                return None
+            pushed = datetime.datetime.fromisoformat(last["timestamp"].replace("Z", "+00:00"))
+        # The time is an extra: whatever goes wrong with it, the head commit is still reported.
+        except (MirrorError, AttributeError, LookupError, TypeError, ValueError):
+            return None
+        return pushed if pushed.tzinfo else None
+
+    def head(self, number, now=None):
+        """Print the head commit of the PR and, on a second line, when it was pushed if GitHub tells."""
+        pr = self.open_pull_request(number)
+        self.out(pr["head"]["sha"])
+        pushed = self.head_pushed_at(pr)
+        if pushed:
+            now = now or datetime.datetime.now(datetime.timezone.utc)
+            self.out(f"pushed {ago(now - pushed)} ({pushed.astimezone(datetime.timezone.utc):%Y-%m-%d %H:%M:%S} UTC)")
+
+    def open_pull_request(self, number):
         pr = self.pull_request(number)
         if pr["state"] != "open":
             raise MirrorError(f"PR #{number} is {pr['state']}")
+        return pr
+
+    def mirror(self, number, reviewed, dry_run=False, allow_ci_changes=False):
+        pr = self.open_pull_request(number)
         base = pr["base"]["ref"]
         branch = mirror_branch(number)
         mirrored = self.remote_branch_sha(number)
@@ -162,14 +229,27 @@ class Mirror:
                 "review the new commits and run again"
             )
 
+        if not allow_ci_changes:
+            _, files = self.changed_files(number, head)
+            ci_files = [path for path in files if path.startswith(CI_PATH_PREFIX)]
+            if ci_files:
+                raise CIChangesError(f"PR #{number} changes CI definitions, review them and "
+                                     f"run again with --allow-ci-changes: {', '.join(map(printable, ci_files))}")
+
         if mirrored == head:
             self.out(f"{branch} is already at {head}")
         elif dry_run:
             self.out(f"Would push {head} to {branch}")
         else:
-            # The lease pins the value read above, so a concurrent push by another maintainer is not overwritten.
-            self.git("push", "--quiet", f"--force-with-lease=refs/heads/{branch}:{mirrored}",
-                     self.remote, f"{head}:refs/heads/{branch}")
+            try:
+                # The lease pins the value read above, so a concurrent push by another maintainer is not overwritten.
+                self.git("push", "--quiet", f"--force-with-lease=refs/heads/{branch}:{mirrored}",
+                         self.remote, f"{head}:refs/heads/{branch}")
+            except MirrorError as error:
+                # GitHub has its own rule for what changes a workflow and can refuse a PR that passed the check above.
+                if WORKFLOW_PUSH_REJECTION in str(error):
+                    raise CIChangesError(str(error)) from error
+                raise
             self.out(f"Pushed {head} to {branch}")
 
         owner = self.repo.split("/")[0]
@@ -240,6 +320,8 @@ def parse_args(argv):
     common.add_argument("--remote", default="origin", help="git remote of the main repository (default: origin)")
     common.add_argument("--repo", help="owner/name of the main repository (default: taken from the remote URL)")
     common.add_argument("--no-gh", action="store_true", help="do not use gh even when it is installed")
+    common.add_argument("--require-gh", action="store_true",
+                        help="stop when gh is not installed or not logged in, instead of working without it")
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -248,11 +330,18 @@ def parse_args(argv):
                                help="fetch a fork PR and print what has to be reviewed")
     show.add_argument("number", type=int)
 
+    head = commands.add_parser("head", parents=[common],
+                               help="print the head commit of a fork PR and when it was pushed")
+    head.add_argument("number", type=int)
+
     mirror = commands.add_parser("mirror", parents=[common],
                                  help="push the reviewed commit to fork-pr/<N> and open the mirror PR")
     mirror.add_argument("number", type=int)
     mirror.add_argument("--sha", required=True, help="the commit that was reviewed")
     mirror.add_argument("--dry-run", action="store_true")
+    mirror.add_argument("--allow-ci-changes", action="store_true",
+                        help=f"mirror a PR that changes files under {CI_PATH_PREFIX}; "
+                             f"without it such a PR is refused with exit code {CI_CHANGES_EXIT_CODE}")
 
     cleanup = commands.add_parser("cleanup", parents=[common],
                                   help="delete mirror branches of merged or closed PRs")
@@ -266,17 +355,24 @@ def main(argv=None):
     args = parse_args(argv)
     try:
         use_gh = not args.no_gh and gh_available()
+        if args.require_gh and not use_gh:
+            raise MirrorError("gh is not installed or not logged in")
         tool = Mirror(repo="", remote=args.remote, api=gh_api if use_gh else http_api,
                       gh=run_gh if use_gh else None)
         tool.repo = args.repo or repo_from_remote(tool.git("remote", "get-url", args.remote))
         if args.command == "show":
             tool.show(args.number)
+        elif args.command == "head":
+            tool.head(args.number)
         elif args.command == "mirror":
-            tool.mirror(args.number, args.sha, dry_run=args.dry_run)
+            tool.mirror(args.number, args.sha, dry_run=args.dry_run, allow_ci_changes=args.allow_ci_changes)
         elif args.command == "cleanup":
             tool.cleanup(args.numbers, force=args.force, dry_run=args.dry_run)
         else:
             raise AssertionError(f"unhandled command {args.command}")
+    except CIChangesError as error:
+        print(f"error: {error}", file=sys.stderr)
+        sys.exit(CI_CHANGES_EXIT_CODE)
     except MirrorError as error:
         sys.exit(f"error: {error}")
 
