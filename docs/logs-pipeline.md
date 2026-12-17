@@ -234,7 +234,7 @@ Keep the Cloud Logging batch at or below 1,000 records. For jail-logs dependenci
 
 ## Log Retention
 
-VictoriaLogs retention is controlled by disk space (30Gi by default) and optional time-based policies.
+VictoriaLogs uses a 30Gi PVC by default and drops older daily partitions when the filesystem exceeds 80% usage. Time-based retention applies independently.
 
 Check storage usage:
 ```bash

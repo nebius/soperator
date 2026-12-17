@@ -2,6 +2,7 @@ package sharedsteps
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 )
 
@@ -53,7 +56,7 @@ func TestExpectedScrapePoolsUseKubernetesSelectorsAndPorts(t *testing.T) {
 		},
 	}
 	inv := kubeScrapeInventory{
-		pods:  []corev1.Pod{pod},
+		pods:  map[types.NamespacedName]corev1.Pod{{Namespace: pod.Namespace, Name: pod.Name}: pod},
 		nodes: []corev1.Node{kubeletNode},
 		services: []corev1.Service{
 			{ObjectMeta: metav1.ObjectMeta{Name: "ksm", Namespace: observabilityNamespace, Labels: map[string]string{"app": "ksm"}}},
@@ -82,6 +85,96 @@ func TestExpectedScrapePoolsUseKubernetesSelectorsAndPorts(t *testing.T) {
 	require.Equal(t, map[string]struct{}{"https://[fd00::1]:10250/metrics/probes": {}}, probes.targets)
 	require.Equal(t, 30*time.Second, probes.interval)
 	require.True(t, probes.allowEmpty)
+}
+
+func TestExpectedVMAgentServiceScrapeTargets(t *testing.T) {
+	const name = "vmagent-metrics-victoria-metrics-k8s-stack"
+	const serviceTarget = "http://[fd00::4]:8429/metrics"
+	const reloaderTarget = "http://10.0.0.4:8435/metrics"
+	var agent vmAgent
+	agent.Metadata.Namespace = observabilityNamespace
+	agent.Spec.SelectAllByDefault = true
+	monitor := scrapeResource{
+		Kind:     vmServiceScrapeKind,
+		Metadata: metav1.ObjectMeta{Name: name, Namespace: observabilityNamespace},
+	}
+	monitor.Spec.Selector.MatchLabels = map[string]string{"app": "vmagent"}
+	pod := corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name + "-ready", Namespace: observabilityNamespace, Labels: monitor.Spec.Selector.MatchLabels},
+		Status: corev1.PodStatus{
+			PodIP:  "10.0.0.4",
+			PodIPs: []corev1.PodIP{{IP: "10.0.0.4"}, {IP: "fd00::4"}},
+		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{
+			{Name: "vmagent", Ports: []corev1.ContainerPort{{Name: "http", ContainerPort: 8429}}},
+			{Name: "config-reloader", Ports: []corev1.ContainerPort{{Name: "reloader-http", ContainerPort: 8435}}},
+		}},
+	}
+	unready := pod
+	unready.Name = name + "-unready"
+	unready.Status = corev1.PodStatus{PodIP: "10.0.0.5", PodIPs: []corev1.PodIP{{IP: "10.0.0.5"}, {IP: "fd00::5"}}}
+	inv := kubeScrapeInventory{
+		pods: map[types.NamespacedName]corev1.Pod{
+			{Namespace: pod.Namespace, Name: pod.Name}:         pod,
+			{Namespace: unready.Namespace, Name: unready.Name}: unready,
+		},
+		services: []corev1.Service{{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: observabilityNamespace, Labels: monitor.Spec.Selector.MatchLabels},
+		}},
+		slices: map[string][]discoveryv1.EndpointSlice{observabilityNamespace + "/" + name: {{
+			AddressType: discoveryv1.AddressTypeIPv6,
+			Ports:       []discoveryv1.EndpointPort{{Name: ptr.To("http"), Port: ptr.To(int32(8429))}},
+			Endpoints: []discoveryv1.Endpoint{
+				{
+					Addresses:  []string{"fd00::4"},
+					Conditions: discoveryv1.EndpointConditions{Ready: ptr.To(true)},
+					TargetRef:  &corev1.ObjectReference{Kind: "Pod", Name: pod.Name, Namespace: pod.Namespace},
+				},
+				{
+					Addresses:  []string{"fd00::5"},
+					Conditions: discoveryv1.EndpointConditions{Ready: ptr.To(false)},
+					TargetRef:  &corev1.ObjectReference{Kind: "Pod", Name: unready.Name, Namespace: unready.Namespace},
+				},
+			},
+		}}},
+	}
+	for _, tc := range []struct {
+		name      string
+		endpoints []scrapeEndpoint
+		want      []string
+	}{
+		{
+			name:      "service port only",
+			endpoints: []scrapeEndpoint{{Port: "http"}},
+			want:      []string{serviceTarget},
+		},
+		{
+			name:      "container port exposed by the service",
+			endpoints: []scrapeEndpoint{{TargetPort: ptr.To(intstr.FromString("http"))}},
+			want:      []string{serviceTarget},
+		},
+		{
+			name:      "named reloader port",
+			endpoints: []scrapeEndpoint{{Port: "http"}, {TargetPort: ptr.To(intstr.FromString("reloader-http"))}},
+			want:      []string{serviceTarget, reloaderTarget},
+		},
+		{
+			name:      "numeric reloader port",
+			endpoints: []scrapeEndpoint{{TargetPort: ptr.To(intstr.FromInt32(8435))}},
+			want:      []string{reloaderTarget},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			monitor.Spec.Endpoints = tc.endpoints
+			got, err := inv.expectedScrapePools(agent, []scrapeResource{monitor})
+			require.NoError(t, err)
+			require.Len(t, got, len(tc.want))
+			for i, address := range tc.want {
+				poolName := "serviceScrape/" + observabilityNamespace + "/" + name + "/" + strconv.Itoa(i)
+				require.Equal(t, map[string]struct{}{address: {}}, got[poolName].targets, poolName)
+			}
+		})
+	}
 }
 
 func TestScrapeValidationRequiresTheExpectedFreshNonemptyTarget(t *testing.T) {
