@@ -907,7 +907,7 @@ func (r *rolloutWorkersRuntime) Controller() framework.CommandScope {
 		r.calls = append(r.calls, command)
 		switch {
 		case strings.HasPrefix(command, "scontrol create reservation"):
-			for _, field := range strings.Fields(command) {
+			for field := range strings.FieldsSeq(command) {
 				if value, ok := strings.CutPrefix(field, "ReservationName="); ok {
 					r.lease = strings.Trim(value, "'")
 				}

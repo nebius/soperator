@@ -146,10 +146,12 @@ test-coverage: manifests generate fmt vet envtest ## Run tests and generate test
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter & yamllint
 	$(GOLANGCI_LINT) run
+	cd e2e && $(GOLANGCI_LINT) run --config=../.golangci.yaml
 
 .PHONY: lint-fix
 lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 	$(GOLANGCI_LINT) run --fix
+	cd e2e && $(GOLANGCI_LINT) run --config=../.golangci.yaml --fix
 
 .PHONY: helm
 helm: generate manifests kustomize helmify ## Update soperator Helm chart

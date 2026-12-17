@@ -283,7 +283,7 @@ func validateBlockNodeRanks(output string, blockByWorker map[string]int) error {
 	blockByRank := make([]int, len(blockByWorker))
 	seenRanks := make(map[int]bool, len(blockByWorker))
 	seenWorkers := make(map[string]bool, len(blockByWorker))
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		record, ok := strings.CutPrefix(strings.TrimSpace(line), "SOPERATOR_NODE_RANK=")
 		if !ok {
 			continue
@@ -382,7 +382,7 @@ func blockNames(blocks []topologyUnit) []string {
 // parseNodeTierLabels reads "<node>\t<labels as JSON>" lines into tier numbers and switch names.
 func parseNodeTierLabels(out string) (map[string]map[int]string, error) {
 	tiersByNode := make(map[string]map[int]string)
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		node, rawLabels, ok := strings.Cut(strings.TrimSpace(line), "\t")
 		if !ok {
 			continue

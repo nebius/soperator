@@ -727,7 +727,7 @@ func validateMemoryHost(before, after memoryHost, cgroup string) error {
 		message := record.Message
 		if strings.Contains(message, "oom-kill:") {
 			var group string
-			for _, field := range strings.Split(message, ",") {
+			for field := range strings.SplitSeq(message, ",") {
 				if value, ok := strings.CutPrefix(strings.TrimSpace(field), "oom_memcg="); ok {
 					group = value
 				}

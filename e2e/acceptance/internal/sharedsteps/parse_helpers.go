@@ -36,7 +36,7 @@ func parseKeyValues(output string) map[string]string {
 // dropping the empty field a trailing separator leaves.
 func parsePipeRows(output string) [][]string {
 	var rows [][]string
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -56,7 +56,7 @@ func parsePipeRows(output string) [][]string {
 // extractField returns the value of a `Field=value` token in scontrol one-liner output, or "".
 func extractField(line, field string) string {
 	prefix := field + "="
-	for _, token := range strings.Fields(line) {
+	for token := range strings.FieldsSeq(line) {
 		if strings.HasPrefix(token, prefix) {
 			return strings.TrimPrefix(token, prefix)
 		}

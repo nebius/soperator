@@ -624,7 +624,7 @@ func (s *EnrootContainers) enrootImageDigest(ctx context.Context, image string) 
 	if err != nil {
 		return "", err
 	}
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		candidate := strings.TrimSpace(line)
 		if strings.HasPrefix(candidate, "sha256:") {
 			return candidate, nil

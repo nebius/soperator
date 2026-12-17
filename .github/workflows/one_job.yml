@@ -330,6 +330,7 @@ jobs:
         with:
           version: ${{ steps.golangci-version.outputs.version }}
           working-directory: e2e
+          args: --config=../.golangci.yaml
 
       - name: Build E2E commands
         # language=bash

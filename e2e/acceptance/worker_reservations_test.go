@@ -38,7 +38,7 @@ func (r *reservationRunnerRuntime) Controller() framework.CommandScope {
 		case command == "scontrol -o show nodes", strings.HasPrefix(command, "scontrol -o show node "):
 			return "NodeName=worker-0 State=IDLE CPUAlloc=0", nil
 		case strings.HasPrefix(command, "scontrol create reservation"):
-			for _, part := range strings.Fields(command) {
+			for part := range strings.FieldsSeq(command) {
 				if name, ok := strings.CutPrefix(part, "ReservationName="); ok {
 					r.lease = strings.Trim(name, "'")
 				}
