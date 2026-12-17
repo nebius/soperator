@@ -179,7 +179,7 @@ both set `skip_for_partial_cpu_jobs` and `skip_for_partial_gpu_jobs` and run onl
 of the node, or all its CPUs for a job without GPUs. A job that takes all GPUs counts even when it leaves some
 CPUs free, so a CPU-only job on those CPUs is not protected from the cleanup.
 `drop_page_cache` runs in the epilog and drops the page cache of the worker, so that the next job gets free
-memory fast. Since 5.1 it is skipped for smaller jobs, because the drop would take the cache away from the
+memory fast. Since 6.0 it is skipped for smaller jobs, because the drop would take the cache away from the
 jobs that share the worker with them.
 
 ## Adding a check
