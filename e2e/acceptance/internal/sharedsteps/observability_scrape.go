@@ -16,6 +16,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 )
@@ -82,7 +83,7 @@ type kubeScrapeInventory struct {
 	nodes      []corev1.Node
 	services   []corev1.Service
 	slices     map[string][]discoveryv1.EndpointSlice
-	pods       []corev1.Pod
+	pods       map[types.NamespacedName]corev1.Pod
 	namespaces map[string]labels.Set
 }
 
@@ -103,6 +104,7 @@ func (s *Observability) kubeScrapeInventory(ctx context.Context) (kubeScrapeInve
 	inv.nodes = nodes.Items
 	inv.namespaces = make(map[string]labels.Set, len(namespaces.Items))
 	inv.slices = make(map[string][]discoveryv1.EndpointSlice)
+	inv.pods = make(map[types.NamespacedName]corev1.Pod)
 	for _, namespace := range namespaces.Items {
 		inv.namespaces[namespace.Name] = namespace.Labels
 	}
@@ -138,7 +140,7 @@ func (inv *kubeScrapeInventory) addWorkload(raw json.RawMessage) error {
 		if err := json.Unmarshal(raw, &pod); err != nil {
 			return err
 		}
-		inv.pods = append(inv.pods, pod)
+		inv.pods[types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}] = pod
 	default:
 		return fmt.Errorf("unexpected resource kind %q", typeMeta.Kind)
 	}
@@ -256,17 +258,22 @@ func newScrapePool(agent vmAgent, endpoint scrapeEndpoint) scrapePool {
 }
 
 func (inv kubeScrapeInventory) addServiceTargets(targets map[string]struct{}, monitor scrapeResource, selector labels.Selector, endpoint scrapeEndpoint, ignoreNamespaces bool) {
+	usesTargetPort := endpoint.Port == "" && endpoint.PortNumber == nil && endpoint.TargetPort != nil
 	for _, service := range inv.services {
 		if !monitor.includesNamespace(service.Namespace, ignoreNamespaces) || !selector.Matches(labels.Set(service.Labels)) {
 			continue
 		}
 		for _, slice := range inv.slices[service.Namespace+"/"+service.Name] {
-			for _, port := range slice.Ports {
-				if port.Port == nil || !endpoint.matchesPort(ptr.Deref(port.Name, ""), *port.Port) {
+			for _, item := range slice.Endpoints {
+				if !ptr.Deref(item.Conditions.Ready, true) {
 					continue
 				}
-				for _, item := range slice.Endpoints {
-					if item.Conditions.Ready != nil && !*item.Conditions.Ready {
+				if usesTargetPort {
+					inv.addServicePodTargets(targets, endpoint, slice.Ports, item)
+					continue
+				}
+				for _, port := range slice.Ports {
+					if port.Port == nil || !endpoint.matchesPort(ptr.Deref(port.Name, ""), *port.Port) {
 						continue
 					}
 					for _, address := range item.Addresses {
@@ -278,28 +285,59 @@ func (inv kubeScrapeInventory) addServiceTargets(targets map[string]struct{}, mo
 	}
 }
 
+func (inv kubeScrapeInventory) addServicePodTargets(targets map[string]struct{}, endpoint scrapeEndpoint, servicePorts []discoveryv1.EndpointPort, item discoveryv1.Endpoint) {
+	ref := item.TargetRef
+	if ref == nil || ref.Kind != "Pod" {
+		return
+	}
+	pod, ok := inv.pods[types.NamespacedName{Namespace: ref.Namespace, Name: ref.Name}]
+	if !ok {
+		return
+	}
+	for _, port := range endpoint.matchingPodPorts(pod) {
+		if slices.ContainsFunc(servicePorts, func(servicePort discoveryv1.EndpointPort) bool {
+			return servicePort.Port != nil && *servicePort.Port == port
+		}) {
+			for _, address := range item.Addresses {
+				targets[endpoint.address(address, port)] = struct{}{}
+			}
+		} else if pod.Status.PodIP != "" {
+			// Kubernetes scrape discovery uses the pod IP for additional container ports.
+			targets[endpoint.address(pod.Status.PodIP, port)] = struct{}{}
+		}
+	}
+}
+
 func (inv kubeScrapeInventory) addPodTargets(targets map[string]struct{}, monitor scrapeResource, selector labels.Selector, endpoint scrapeEndpoint, ignoreNamespaces bool) {
 	for _, pod := range inv.pods {
 		if !monitor.includesNamespace(pod.Namespace, ignoreNamespaces) || !selector.Matches(labels.Set(pod.Labels)) ||
 			!observationPodReady(pod) || pod.Status.PodIP == "" {
 			continue
 		}
-		// Native Kubernetes sidecars live in initContainers and expose ports
-		// for the lifetime of the pod, including the Slurm node-exporter.
-		containers := slices.Clone(pod.Spec.Containers)
-		for _, container := range pod.Spec.InitContainers {
-			if ptr.Deref(container.RestartPolicy, "") == corev1.ContainerRestartPolicyAlways {
-				containers = append(containers, container)
-			}
+		for _, port := range endpoint.matchingPodPorts(pod) {
+			targets[endpoint.address(pod.Status.PodIP, port)] = struct{}{}
 		}
-		for _, container := range containers {
-			for _, port := range container.Ports {
-				if endpoint.matchesPort(port.Name, port.ContainerPort) {
-					targets[endpoint.address(pod.Status.PodIP, port.ContainerPort)] = struct{}{}
-				}
+	}
+}
+
+func (e scrapeEndpoint) matchingPodPorts(pod corev1.Pod) []int32 {
+	// Native Kubernetes sidecars live in initContainers and expose ports
+	// for the lifetime of the pod, including the Slurm node-exporter.
+	containers := slices.Clone(pod.Spec.Containers)
+	for _, container := range pod.Spec.InitContainers {
+		if ptr.Deref(container.RestartPolicy, "") == corev1.ContainerRestartPolicyAlways {
+			containers = append(containers, container)
+		}
+	}
+	var ports []int32
+	for _, container := range containers {
+		for _, port := range container.Ports {
+			if e.matchesPort(port.Name, port.ContainerPort) {
+				ports = append(ports, port.ContainerPort)
 			}
 		}
 	}
+	return ports
 }
 
 func (inv kubeScrapeInventory) addNodeTargets(targets map[string]struct{}, selector labels.Selector, endpoint scrapeEndpoint) {
