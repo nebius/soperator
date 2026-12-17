@@ -393,14 +393,14 @@ func versionConstraintMatches(expression string, target *semver.Version) (bool, 
 }
 
 func validateVersionConstraintExpression(expression string) error {
-	orGroups := strings.Split(expression, "||")
-	for _, group := range orGroups {
+	orGroups := strings.SplitSeq(expression, "||")
+	for group := range orGroups {
 		group = strings.TrimSpace(group)
 		if group == "" {
 			return fmt.Errorf("empty version constraint group")
 		}
 
-		for _, rawConstraint := range strings.Split(group, ",") {
+		for rawConstraint := range strings.SplitSeq(group, ",") {
 			constraint := strings.TrimSpace(rawConstraint)
 			if constraint == "" {
 				return fmt.Errorf("empty version constraint")

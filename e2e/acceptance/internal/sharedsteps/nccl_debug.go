@@ -331,7 +331,7 @@ func parseNCCLDebugResources(output string) (ncclDebugResources, error) {
 	if namespace != "present" && namespace != "absent" {
 		return resources, fmt.Errorf("parse NCCL logging resource snapshot: missing namespace status in %q", output)
 	}
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(output), "\n") {
 		if file, ok := strings.CutPrefix(line, "RESOURCE="); ok {
 			resources.files = append(resources.files, file)
 		}
@@ -362,7 +362,7 @@ func ncclDebugRemoveResourcesCommand(jobID string) string {
 func (s *NCCLDebug) checkResults() error {
 	for _, run := range s.jobs {
 		var correct int
-		for _, line := range strings.Split(run.stdout, "\n") {
+		for line := range strings.SplitSeq(run.stdout, "\n") {
 			if ncclCorrectLine.MatchString(strings.TrimSpace(line)) {
 				correct++
 			}

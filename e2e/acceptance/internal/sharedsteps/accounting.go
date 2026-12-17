@@ -424,7 +424,7 @@ func validateAccountingJobRecord(record accountingJobRecord) error {
 }
 
 func accountingTRESValue(allocTRES, name string) string {
-	for _, tres := range strings.Split(allocTRES, ",") {
+	for tres := range strings.SplitSeq(allocTRES, ",") {
 		key, value, found := strings.Cut(strings.TrimSpace(tres), "=")
 		if found && key == name {
 			return strings.TrimSpace(value)

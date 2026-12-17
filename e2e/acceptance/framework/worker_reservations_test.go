@@ -56,7 +56,7 @@ type reservationRuntime struct {
 }
 
 func commandValue(command, key string) string {
-	for _, part := range strings.Fields(command) {
+	for part := range strings.FieldsSeq(command) {
 		part = strings.Trim(part, "'")
 		if value, ok := strings.CutPrefix(part, key+"="); ok {
 			return strings.Trim(value, "'")

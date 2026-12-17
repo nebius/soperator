@@ -777,7 +777,7 @@ func (s *Accounting) cancelAccountingPrivacyJobs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, id := range strings.Fields(output) {
+	for id := range strings.FieldsSeq(output) {
 		if _, err := strconv.ParseUint(id, 10, 64); err != nil {
 			return fmt.Errorf("parse privacy cleanup JobID %q: %w", id, err)
 		}

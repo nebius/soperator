@@ -108,7 +108,7 @@ const packageInventoryCommand = "dpkg-query -W -f='${binary:Package}\\t${db:Stat
 
 func parsePackageInventory(output string) (map[string]bool, error) {
 	packages := make(map[string]bool)
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(output), "\n") {
 		if line == "" {
 			continue
 		}

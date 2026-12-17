@@ -193,7 +193,7 @@ func definiteSbatchRejection(err error) bool {
 		return false
 	}
 	message := commandFailureText(err)
-	for _, line := range strings.Split(message, "\n") {
+	for line := range strings.SplitSeq(message, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "sbatch: error: batch job submission failed:") {
 			return !strings.Contains(message, "timed out") && !strings.Contains(message, "timeout") && !strings.Contains(message, "eof")
 		}

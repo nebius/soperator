@@ -235,7 +235,7 @@ func registeredStepDefinitions(t *testing.T) []*regexp.Regexp {
 	ansi := regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 	var expressions []*regexp.Regexp
-	for _, line := range strings.Split(printed.String(), "\n") {
+	for line := range strings.SplitSeq(printed.String(), "\n") {
 		expr, _, found := strings.Cut(ansi.ReplaceAllString(line, ""), "# ")
 		if !found {
 			continue

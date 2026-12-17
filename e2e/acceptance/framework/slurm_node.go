@@ -149,7 +149,7 @@ func (s *SlurmClient) nodeInfos(ctx context.Context, names []string, run func(co
 	output, err := run(ctx, nodeInfosCommand(names))
 	if err != nil {
 		// scontrol reports missing requested nodes on stdout, alongside any valid records.
-		for _, line := range strings.Split(output, "\n") {
+		for line := range strings.SplitSeq(output, "\n") {
 			for _, name := range names {
 				if strings.TrimSpace(line) == "Node "+name+" not found" {
 					return nil, pendingRecovery("read Slurm nodes: missing record for %s: %v", name, err)
@@ -159,7 +159,7 @@ func (s *SlurmClient) nodeInfos(ctx context.Context, names []string, run func(co
 		return nil, fmt.Errorf("show Slurm nodes: %w", err)
 	}
 	byName := make(map[string]SlurmNodeInfo, len(names))
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
@@ -241,7 +241,7 @@ func ParseSlurmNodeNames(output string) []string {
 	seen := make(map[string]struct{})
 	var names []string
 
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		name := strings.TrimSpace(line)
 		if name == "" {
 			continue
@@ -256,7 +256,7 @@ func ParseSlurmNodeNames(output string) []string {
 }
 
 func (n SlurmNodeInfo) HasStateFlag(flag string) bool {
-	for _, part := range strings.Split(n.State, "+") {
+	for part := range strings.SplitSeq(n.State, "+") {
 		if strings.EqualFold(strings.TrimSpace(part), flag) {
 			return true
 		}
@@ -272,12 +272,7 @@ func (n SlurmNodeInfo) ReasonContains(reasonPart string) bool {
 // administrative state that prevents normal scheduling. A powered-down node
 // can still be healthy because Slurm may power it up for a job.
 func (n SlurmNodeInfo) IsHealthy() bool {
-	for _, flag := range unhealthySlurmNodeStateFlags {
-		if n.HasStateFlag(flag) {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(unhealthySlurmNodeStateFlags, n.HasStateFlag)
 }
 
 // IsReadyForImmediateWork reports whether the node is healthy and has a
@@ -286,12 +281,7 @@ func (n SlurmNodeInfo) IsReadyForImmediateWork() bool {
 	if !n.IsHealthy() {
 		return false
 	}
-	for _, flag := range inactiveSlurmNodeStateFlags {
-		if n.HasStateFlag(flag) {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(inactiveSlurmNodeStateFlags, n.HasStateFlag)
 }
 
 // IsIdle reports a powered-up, healthy node without allocations.

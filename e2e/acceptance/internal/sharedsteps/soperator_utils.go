@@ -254,7 +254,7 @@ func validateFSUsageOutputs(outputs map[string]string) error {
 
 func parseFSUsageOutput(output string) ([]string, error) {
 	var lines []string
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		if strings.TrimSpace(line) != "" {
 			lines = append(lines, line)
 		}
@@ -326,7 +326,7 @@ func validateTaskInfo(output, expectedWorker string) error {
 
 func parseTaskInfo(output string) (map[string]string, error) {
 	var result map[string]string
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "SLURM_TASK_INFO ") {
 			continue
@@ -335,7 +335,7 @@ func parseTaskInfo(output string) (map[string]string, error) {
 			return nil, fmt.Errorf("find more than one SLURM_TASK_INFO line")
 		}
 		result = make(map[string]string)
-		for _, field := range strings.Fields(strings.TrimPrefix(line, "SLURM_TASK_INFO ")) {
+		for field := range strings.FieldsSeq(strings.TrimPrefix(line, "SLURM_TASK_INFO ")) {
 			key, value, found := strings.Cut(field, "=")
 			if !found || key == "" {
 				return nil, fmt.Errorf("parse field %q", field)

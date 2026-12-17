@@ -735,7 +735,7 @@ func stressReservationCommand(name string, nodes []string, cores int, duration t
 func reservationCoreSplit(output string) []string {
 	var pairs []string
 	var node string
-	for _, field := range strings.Fields(output) {
+	for field := range strings.FieldsSeq(output) {
 		if value, found := strings.CutPrefix(field, "NodeName="); found {
 			node = value
 			continue

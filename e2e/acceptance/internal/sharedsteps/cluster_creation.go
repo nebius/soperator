@@ -383,7 +383,7 @@ func (s *ClusterCreation) checkSlurmNodeHealth(ctx context.Context) error {
 
 func validateSlurmNodeHealthOutput(nodesOutput string) error {
 	var unhealthy []string
-	for _, line := range strings.Split(nodesOutput, "\n") {
+	for line := range strings.SplitSeq(nodesOutput, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue

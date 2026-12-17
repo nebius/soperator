@@ -77,7 +77,7 @@ func (s *SlurmClient) addBestEffortJobRestartCount(ctx context.Context, info *Sl
 		return
 	}
 
-	for _, field := range strings.Fields(out) {
+	for field := range strings.FieldsSeq(out) {
 		value, found := strings.CutPrefix(field, "Restarts=")
 		if !found {
 			continue
@@ -143,7 +143,7 @@ func (i SlurmJobInfo) CompletedSuccessfullyWithoutRestarts() bool {
 }
 
 func parseSacctJob(dump, jobID string) (state, exitCode, reason string, found bool) {
-	for _, line := range strings.Split(dump, "\n") {
+	for line := range strings.SplitSeq(dump, "\n") {
 		fields := strings.Split(line, "|")
 		if len(fields) < 3 {
 			continue

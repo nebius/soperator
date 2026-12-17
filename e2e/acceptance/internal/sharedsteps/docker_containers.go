@@ -815,7 +815,7 @@ func (s *DockerContainers) dockerContainerLogsByNamePrefix(ctx context.Context, 
 
 func parseIDSet(output string) map[string]struct{} {
 	result := make(map[string]struct{})
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		id := strings.TrimSpace(line)
 		if id == "" {
 			continue
@@ -827,7 +827,7 @@ func parseIDSet(output string) map[string]struct{} {
 
 func runtimePathsUnder(output, root string) bool {
 	foundPath := false
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		candidate := strings.TrimSpace(line)
 		if candidate == "" {
 			continue

@@ -37,7 +37,7 @@ func newWorkloadRuntime(t *testing.T) (*workloadRuntime, *framework.WorkerSelect
 	r.controller = framework.NewCommandScope(func(_ context.Context, command string) (string, error) {
 		r.log = append(r.log, "controller: "+command)
 		value := func(key string) string {
-			for _, part := range strings.Fields(command) {
+			for part := range strings.FieldsSeq(command) {
 				if v, ok := strings.CutPrefix(part, key+"="); ok {
 					return strings.Trim(v, "'")
 				}
