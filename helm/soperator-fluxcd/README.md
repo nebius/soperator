@@ -124,6 +124,9 @@ Change `persistentVolume.accessMode` to the `persistentVolume.accessModes` list.
 An explicit `server.persistentVolume.enabled: false` now selects `emptyDir`. The old template omitted the persistence settings in that case, so the child chart could still create a PVC.
 Check the existing claim before changing this setting. To keep using persistent storage, set `enabled: true` and preserve the active PVC settings.
 
+VictoriaLogs drops older daily partitions when the data filesystem exceeds 80% usage by default. Time-based retention still applies independently.
+For profiles that use an absolute limit through `server.retentionDiskSpaceUsage` or `server.extraArgs["retention.maxDiskSpaceUsageBytes"]`, set `server.retentionMaxDiskUsagePercent` to `""` in the values that configure the limit. The disk limits are mutually exclusive.
+
 A legacy `overrideValues` map that set only `server.retentionPeriod` left PVC settings to `valuesFrom` or the child chart.
 Moving that map to `values` adds the umbrella's `30Gi` default for profiles where external sources omit the size. Carry over the active PVC settings explicitly. To keep the child chart's PVC defaults, omit the umbrella defaults as follows.
 
