@@ -211,7 +211,7 @@ func TestLoginHelmValuesVersionCompatibility(t *testing.T) {
 	}{
 		{"5.0.0", "overrideValues"},
 		{"5.0.1", "overrideValues"},
-		{"5.1.0", "values"},
+		{"6.0.0", "values"},
 		{"5.10.0", "values"},
 	} {
 		t.Run(tc.version, func(t *testing.T) {

@@ -456,9 +456,9 @@ func TestPendingReconfigure(t *testing.T) {
 		{name: "never reconfigured", configMap: keyed("i1", "d1"), wantErr: "records no reconfigure yet"},
 		{name: "immediate key is ahead", config: reconfiguredWith("i1", "d1"), configMap: keyed("i2", "d1"), wantErr: "immediate key"},
 		{name: "deferred key is ahead", config: reconfiguredWith("i1", "d1"), configMap: keyed("i1", "d2"), wantErr: "deferred key"},
-		{name: "before 5.1.0 without a request"},
+		{name: "before 6.0.0 without a request"},
 		{
-			name:    "before 5.1.0 with a standing request",
+			name:    "before 6.0.0 with a standing request",
 			config:  kubeobjects.JailedConfig{Spec: kubeobjects.JailedConfigSpec{UpdateActions: []string{"Reconfigure"}}},
 			wantErr: "still asks for Reconfigure",
 		},

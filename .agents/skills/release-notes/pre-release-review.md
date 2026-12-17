@@ -38,7 +38,7 @@ After the change this command finds nothing. Check that the file of each link ex
 
 A pull request can be merged without release notes: by mistake, or with a `no-release-notes` label that was set wrongly. This step finds such changes.
 
-1. List the pull requests that are in this version and not in the previous release branch. `<previous>` is the release branch of the previous line, for example `soperator-release-5.0` for the version 5.1.0. `<current>` is the release branch of this version, or `main` if the branch is not created yet.
+1. List the pull requests that are in this version and not in the previous release branch. `<previous>` is the release branch of the previous line, for example `soperator-release-5.0` for the version 6.0.0. `<current>` is the release branch of this version, or `main` if the branch is not created yet.
 
    ```bash
    git fetch origin <previous> <current>

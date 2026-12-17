@@ -116,7 +116,7 @@ func TestEveryEmbeddedFeatureIsRegisteredOrManual(t *testing.T) {
 // whose tag excludes the default version selects nothing there, which says nothing about
 // whether it is runnable, so it is checked at a version its tag actually covers.
 var featureTargetVersions = map[string]string{
-	"features/login_updates.feature":   "5.1.0",
+	"features/login_updates.feature":   "6.0.0",
 	"features/topology_legacy.feature": "4.0.0",
 }
 
@@ -159,7 +159,7 @@ func TestLoginUpdatesVersionAndSequentialFiltering(t *testing.T) {
 		{version: "5.0.0", cases: 0},
 		{version: "5.0.0-rabcdef", cases: 0},
 		{version: "5.0.1", cases: 0},
-		{version: "5.1.0", cases: 3},
+		{version: "6.0.0", cases: 3},
 	} {
 		t.Run(test.version, func(t *testing.T) {
 			suite := SoperatorSuite(test.version)

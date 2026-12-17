@@ -290,7 +290,7 @@ type JailedConfig struct {
 }
 
 type JailedConfigSpec struct {
-	// UpdateActions exists before Soperator 5.1.0 only.
+	// UpdateActions exists before Soperator 6.0.0 only.
 	UpdateActions []string `json:"updateActions"`
 }
 

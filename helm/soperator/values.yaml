@@ -33,7 +33,7 @@ controllerManager:
       topologyLabelPrefix: "topology.nebius.com"
     image:
       repository: cr.nebius.cloud/soperator/slurm-operator
-      tag: 5.1.0
+      tag: 6.0.0
     imagePullPolicy: Always
     imagePullSecrets: []
     resources:

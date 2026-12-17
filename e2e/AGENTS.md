@@ -197,7 +197,7 @@ tags are present, express prerequisites in the scenario and have its steps
 inspect live cluster state, then skip or fail according to the rule above.
 
 Use a full patch version in every version constraint, for example
-`@soperator_version_>=5.1.0`. When behavior changes in a new version, do not
+`@soperator_version_>=6.0.0`. When behavior changes in a new version, do not
 silently rewrite the old scenario and move its lower version bound. Preserve
 the old behavior for supported older versions and add a separate scenario for
 the new behavior, for example:

@@ -1223,7 +1223,7 @@ func (s *Topology) noPendingReconfigureRequest(ctx context.Context) error {
 		})
 }
 
-// Reconfigure keys the operator writes on a ConfigMap since Soperator 5.1.0.
+// Reconfigure keys the operator writes on a ConfigMap since Soperator 6.0.0.
 const (
 	reconfigureImmediateKeyAnnotation = "slurm.nebius.ai/reconfigure-immediate-key"
 	reconfigureDeferredKeyAnnotation  = "slurm.nebius.ai/reconfigure-deferred-key"
@@ -1232,7 +1232,7 @@ const (
 // pendingReconfigure tells why Slurm still owes a reconfigure for a topology config, nil when it
 // owes none.
 //
-// Since Soperator 5.1.0 the ConfigMap carries reconfigure keys, and a reconfigure is owed while they
+// Since Soperator 6.0.0 the ConfigMap carries reconfigure keys, and a reconfigure is owed while they
 // differ from the keys the JailedConfig status recorded at the last one. Before that the operator
 // put a Reconfigure action on the JailedConfig and removed it once the reconfigure was confirmed.
 func pendingReconfigure(config kubeobjects.JailedConfig, configMap kubeobjects.ConfigMap) error {

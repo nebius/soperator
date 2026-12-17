@@ -43,7 +43,7 @@ func TestUbuntuCPUProfile(t *testing.T) {
 			require.NoError(t, err)
 			base := cfg.Profiles["KCS_CPU"]
 			require.Equal(t, []string{"KCS_CPU"}, cfg.Candidates("auto-cpu"))
-			vars, err := overrideTestValues(map[string]any{}, Config{SoperatorVersion: "5.1.0", Profile: base})
+			vars, err := overrideTestValues(map[string]any{}, Config{SoperatorVersion: "6.0.0", Profile: base})
 			require.NoError(t, err)
 			assert.NotContains(t, vars, "ubuntu_version")
 
@@ -60,7 +60,7 @@ func TestUbuntuCPUProfile(t *testing.T) {
 			require.NoError(t, err)
 			selected, err := ParseProfile(raw)
 			require.NoError(t, err)
-			vars, err = overrideTestValues(map[string]any{}, Config{SoperatorVersion: "5.1.0", Profile: selected})
+			vars, err = overrideTestValues(map[string]any{}, Config{SoperatorVersion: "6.0.0", Profile: selected})
 			require.NoError(t, err)
 			assert.Equal(t, "26.04", vars["ubuntu_version"])
 		})

@@ -2036,7 +2036,7 @@ observability:
     enabled: true
     interval: 5m
     timeout: 30m
-    version: 5.1.0
+    version: 6.0.0
     namespace: soperator
     releaseName: soperator-dcgm-exporter
     valuesFrom: []
@@ -2371,7 +2371,7 @@ slurmCluster:
   enabled: true
   interval: 5m
   timeout: 5m
-  version: 5.1.0
+  version: 6.0.0
   namespace: soperator
   releaseName: soperator
   valuesFrom:
@@ -2440,7 +2440,7 @@ nodesets:
     mode: warn
   interval: 5m
   timeout: 5m
-  version: 5.1.0
+  version: 6.0.0
   namespace: soperator
   releaseName: soperator-nodesets
   valuesFrom:
@@ -2471,7 +2471,7 @@ soperatorActiveChecks:
   enabled: true
   interval: 5m
   timeout: 120m
-  version: 5.1.0
+  version: 6.0.0
   releaseName: soperator-activechecks
   namespace: soperator
   valuesFrom:
@@ -2504,7 +2504,7 @@ soperator:
   enabled: true
   interval: 5m
   timeout: 5m
-  version: 5.1.0
+  version: 6.0.0
   namespace: "soperator-system"
   releaseName: soperator-controller
   valuesFrom:
@@ -2869,7 +2869,7 @@ notifier:
   enabled: false
   interval: 5m
   timeout: 5m
-  version: 5.1.0
+  version: 6.0.0
   namespace: monitoring-system
   releaseName: soperator-notifier
   valuesFrom:
@@ -2961,7 +2961,7 @@ storageClasses:
   enabled: true
   interval: 5m
   timeout: 5m
-  version: 5.1.0
+  version: 6.0.0
   namespace: storage-system
   releaseName: soperator-storageclasses
   valuesFrom: []
@@ -2984,7 +2984,7 @@ customConfigmaps:
   enabled: true
   interval: 5m
   timeout: 5m
-  version: 5.1.0
+  version: 6.0.0
   namespace: soperator
   releaseName: soperator-custom-configmaps
   valuesFrom:
