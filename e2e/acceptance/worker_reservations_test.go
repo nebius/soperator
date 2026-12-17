@@ -418,7 +418,7 @@ func TestRunnerRestoresAndFinalizesAfterCancellation(t *testing.T) {
 	assert.Empty(t, runtime.lease)
 }
 
-func TestRunnerRetainsLeaseWhenExternalCleanupReturnsFailure(t *testing.T) {
+func TestRunnerReleasesLeaseAndReportsExternalCleanupFailure(t *testing.T) {
 	for _, stepErr := range []error{nil, godog.ErrSkip, errors.New("original step failure"), context.Canceled} {
 		t.Run(fmt.Sprint(stepErr), func(t *testing.T) {
 			runtime := &reservationRunnerRuntime{}
@@ -438,8 +438,8 @@ func TestRunnerRetainsLeaseWhenExternalCleanupReturnsFailure(t *testing.T) {
 			runner, err := NewRunner(RunnerConfig{KubectlContext: "dev", TargetSoperatorVersion: "5.0.0", Suites: []SuiteConfig{suite}})
 			require.NoError(t, err)
 			require.ErrorIs(t, runner.runConfiguredSuites(t.Context(), testClusterInfo(), runtime, runner.suites), cleanupErr)
-			assert.NotEmpty(t, runtime.lease)
-			assert.NotContains(t, runtime.events, "delete lease")
+			assert.Empty(t, runtime.lease)
+			assert.Contains(t, runtime.events, "delete lease")
 		})
 	}
 }

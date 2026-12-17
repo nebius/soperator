@@ -176,7 +176,7 @@ func TestPassivePeriodicBaselineFailureReleasesOwnership(t *testing.T) {
 	assert.True(t, runtime.deleted)
 }
 
-func TestPassiveFaultCleanupFailureRetainsOwnership(t *testing.T) {
+func TestPassiveFaultCleanupFailureReleasesOwnership(t *testing.T) {
 	steps, runtime := newPassiveReservationSteps(t)
 	ctx, err := steps.withWorkerReservation(steps.aWorkerIsSelected)(t.Context())
 	require.NoError(t, err)
@@ -194,8 +194,8 @@ func TestPassiveFaultCleanupFailureRetainsOwnership(t *testing.T) {
 	})
 	steps.CleanupAndReset(ctx)
 	require.ErrorContains(t, framework.FinishWorkerReservation(ctx, runtime), "pressure file remains")
-	assert.False(t, runtime.deleted)
-	assert.NotEmpty(t, runtime.lease)
+	assert.True(t, runtime.deleted)
+	assert.Empty(t, runtime.lease)
 }
 
 func TestPassiveFaultSubmissionsCarryReservation(t *testing.T) {

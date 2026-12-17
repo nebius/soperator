@@ -37,18 +37,47 @@ func TestFinalizationWaitsForLongEpilog(t *testing.T) {
 	})
 }
 
-func TestUnsafeRestorationRetainsNativeLeaseAcrossRunners(t *testing.T) {
+func TestRestorationFailureReleasesNativeLeaseAcrossRunners(t *testing.T) {
 	runtime := newReservationRuntime()
 	ctx := acquireNative(t, runtime, NewReservationManager(), "worker-0")
 	restorationErr := errors.New("restore fault marker")
 	RecordWorkerCleanupError(ctx, restorationErr)
 	require.ErrorIs(t, FinishWorkerReservation(ctx, runtime), restorationErr)
 	require.ErrorIs(t, FinishWorkerReservation(ctx, runtime), restorationErr)
-	require.Len(t, runtime.authority.leases, 1)
-	contender, cancel := context.WithTimeout(WithWorkerReservation(t.Context(), NewReservationManager(), "another runner"), 10*time.Millisecond)
-	defer cancel()
-	_, err := NewWorkerSelector(NewKubectlClient(runtime), NewSlurmClient(runtime), "soperator").Acquire(contender, WorkerRequirements{Count: 1, Names: []string{"worker-0"}})
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Empty(t, runtime.authority.leases)
+	contender := acquireNative(t, runtime, NewReservationManager(), "worker-0")
+	require.NoError(t, FinishWorkerReservation(contender, runtime))
+}
+
+func TestReleasedWorkerCanRecoverWhileAnotherWorkerIsBusy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runtime := newReservationRuntime()
+		manager := NewReservationManager()
+		failed := WithWorkerReservation(WithReservationOptions(t.Context(), ReservationOptions{RecoveryTimeout: time.Second}), manager, "failed cleanup")
+		selector := NewWorkerSelector(NewKubectlClient(runtime), NewSlurmClient(runtime), "soperator")
+		_, err := selector.Acquire(failed, WorkerRequirements{Count: 1, Names: []string{"worker-0"}})
+		require.NoError(t, err)
+		busy := acquireNative(t, runtime, manager, "worker-1")
+		runtime.authority.states["worker-0"] = "IDLE+DRAIN"
+		cleanupErr := errors.New("restore worker fault")
+		RecordWorkerCleanupError(failed, cleanupErr)
+		require.ErrorIs(t, FinishWorkerReservation(failed, runtime), cleanupErr)
+		require.Len(t, runtime.authority.leases, 1, "only the busy scenario keeps its reservation")
+		start := time.Now()
+		go func() {
+			time.Sleep(5 * time.Second)
+			runtime.authority.mu.Lock()
+			defer runtime.authority.mu.Unlock()
+			runtime.authority.states["worker-0"] = "IDLE"
+		}()
+		waiting := WithWorkerReservation(t.Context(), manager, "waiting scenario")
+		workers, err := selector.Acquire(waiting, WorkerRequirements{Count: 1})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"worker-0"}, WorkerNames(workers))
+		assert.GreaterOrEqual(t, time.Since(start), 5*time.Second)
+		require.NoError(t, FinishWorkerReservation(waiting, runtime))
+		require.NoError(t, FinishWorkerReservation(busy, runtime))
+	})
 }
 
 func TestRecoveryAdmissionClosesOnlyAtFinalization(t *testing.T) {
@@ -104,11 +133,10 @@ func TestRecoveryChecksHealthOccupancyAndPower(t *testing.T) {
 			err = FinishWorkerReservation(ctx, runtime)
 			if test.wantErr {
 				require.Error(t, err)
-				require.Len(t, runtime.authority.leases, 1)
 			} else {
 				require.NoError(t, err)
-				assert.Empty(t, runtime.authority.leases)
 			}
+			assert.Empty(t, runtime.authority.leases)
 		})
 	}
 }
@@ -164,8 +192,24 @@ func TestDeletionFailureRetainsLease(t *testing.T) {
 	runtime := newReservationRuntime()
 	ctx := acquireNative(t, runtime, NewReservationManager(), "worker-0")
 	runtime.authority.deleteErr = errors.New("permission denied")
-	require.Error(t, FinishWorkerReservation(ctx, runtime))
+	cleanupErr := errors.New("restore worker fault")
+	RecordWorkerCleanupError(ctx, cleanupErr)
+	err := FinishWorkerReservation(ctx, runtime)
+	require.ErrorIs(t, err, runtime.authority.deleteErr)
+	require.ErrorIs(t, err, cleanupErr)
 	require.Len(t, runtime.authority.leases, 1)
+}
+
+func TestJobDrainFailureRetainsLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runtime := newReservationRuntime()
+		ctx := acquireNative(t, runtime, NewReservationManager(), "worker-0")
+		id, _ := WorkerReservationName(ctx)
+		runtime.authority.jobs[id] = []string{"17"}
+		runtime.authority.keepJobs = true
+		require.ErrorIs(t, FinishWorkerReservation(ctx, runtime), context.DeadlineExceeded)
+		require.Len(t, runtime.authority.leases, 1)
+	})
 }
 
 func TestInFlightSettlementIsBoundedAndRetainsLease(t *testing.T) {
