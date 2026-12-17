@@ -35,7 +35,7 @@ func TestGrafanaObservability(t *testing.T) {
 		{name: "selects an unknown datasource with local VMSingle available", fixture: grafanaFixture{selectedDatasource: "unknown-vm"}, wantError: `selects datasource "unknown-vm" which is not provisioned`},
 		{name: "no samples", fixture: grafanaFixture{queryResponse: `{"results":{"A":{"status":200,"frames":[]}}}`}, wantError: "returned no numeric sample", wantQueries: 1},
 		{name: "query error in HTTP 200", fixture: grafanaFixture{queryResponse: `{"results":{"A":{"status":200,"error":"query failed"}}}`}, wantError: "query failed", wantQueries: 1},
-		{name: "sample belongs to a different version", fixture: grafanaFixture{queryResponse: strings.ReplaceAll(grafanaVersionResult, "5.1.0", "5.0.0")}, wantError: "returned no numeric sample", wantQueries: 1},
+		{name: "sample belongs to a different version", fixture: grafanaFixture{queryResponse: strings.ReplaceAll(grafanaVersionResult, "6.0.0", "5.0.0")}, wantError: "returned no numeric sample", wantQueries: 1},
 		{name: "version series has only a null sample", fixture: grafanaFixture{queryResponse: strings.ReplaceAll(grafanaVersionResult, "[1]", "[null]")}, wantError: "returned no numeric sample", wantQueries: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,7 +86,7 @@ func TestGrafanaSkipsOnlyExplicitlyDisabledComponents(t *testing.T) {
 }
 
 const grafanaTestProxy = "/api/v1/namespaces/metrics/services/metrics-grafana:80/proxy"
-const grafanaVersionResult = `{"results":{"A":{"status":200,"frames":[{"schema":{"fields":[{"type":"time"},{"type":"number","labels":{"cr_version":"5.1.0"}}]},"data":{"values":[[1780000000000],[1]]}}]}}}`
+const grafanaVersionResult = `{"results":{"A":{"status":200,"frames":[{"schema":{"fields":[{"type":"time"},{"type":"number","labels":{"cr_version":"6.0.0"}}]},"data":{"values":[[1780000000000],[1]]}}]}}}`
 
 type grafanaFixture struct {
 	framework.Runtime
@@ -132,7 +132,7 @@ func (r *grafanaFixture) Kubectl() framework.ArgsScope {
 		case "get configmaps -n dashboard-space -l grafana_dashboard=1,app.kubernetes.io/instance=dashboards -o json":
 			return `{"items":[{"data":{"cluster.json":"{\"uid\":\"soperator-cluster-health\"}","other.json":"{\"uid\":\"other-dashboard\"}"}}]}`, nil
 		case "get slurmcluster slurm -n soperator -o json":
-			return `{"spec":{"crVersion":"5.1.0"}}`, nil
+			return `{"spec":{"crVersion":"6.0.0"}}`, nil
 		case "get vmsingles.operator.victoriametrics.com -n metrics -o json":
 			return `{"items":[{"metadata":{"name":"vm-local","labels":{"app.kubernetes.io/instance":"metrics"}}}]}`, nil
 		case "get services -n metrics -l app.kubernetes.io/name=vmsingle,app.kubernetes.io/instance=vm-local -o json":

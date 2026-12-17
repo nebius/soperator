@@ -1,5 +1,5 @@
 versions:
-  soperator: "5.1.0"
+  soperator: "6.0.0"
   nfsServer: "1.2.3"
   slurm: ["26.05.6-nebius-1"]
   ubuntu: ["24.04", "26.04"]

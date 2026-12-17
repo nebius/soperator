@@ -168,7 +168,7 @@ func (s *Performance) cancelStressJobs(ctx context.Context) error {
 }
 
 // dropWorkerCaches releases the memory cgroups of finished jobs on the reserved workers.
-// Nothing does this for the stress jobs: they skip the checks, and since 5.1.0 the epilog's drop_page_cache
+// Nothing does this for the stress jobs: they skip the checks, and since 6.0.0 the epilog's drop_page_cache
 // check runs only after whole-node jobs. So their cgroups linger as dying cgroups holding per-CPU kernel state,
 // and every new slurmstepd start gets slower as they pile up (150k of them made job startup p99 34 s instead of 2 s).
 // Dropping the page cache lets the kernel reclaim them within seconds, so it runs before the load for a

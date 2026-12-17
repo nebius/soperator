@@ -857,10 +857,10 @@ images:
   sssd: "cr.nebius.cloud/soperator/sssd:2.9.4-1-68"
   populateJail: ""
   populateJailRepository: "cr.nebius.cloud/soperator/populate_jail"
-  populateJailTag: "5.1.0-slurm26.05.6-nebius-1"
+  populateJailTag: "6.0.0-slurm26.05.6-nebius-1"
   slurmdbd: ""
-  soperatorExporter: "cr.nebius.cloud/soperator/soperator-exporter:5.1.0-slurm26.05.6-nebius-1"
-  sConfigController: "cr.nebius.cloud/soperator/sconfigcontroller:5.1.0"
+  soperatorExporter: "cr.nebius.cloud/soperator/soperator-exporter:6.0.0-slurm26.05.6-nebius-1"
+  sConfigController: "cr.nebius.cloud/soperator/sconfigcontroller:6.0.0"
   nodeExporter: "cr.nebius.cloud/soperator-proxy-docker-io/prom/node-exporter:v1.10.2"
   mariaDB: "docker-registry1.mariadb.com/library/mariadb:12.1.2"
 # Configuration for slurm scripts.

@@ -44,7 +44,7 @@ func newPassiveReservationSteps(t *testing.T) (*PassiveChecks, *workloadRuntime)
 }
 
 func TestPassivePeriodicAcquiresAllNodeSetsBeforeBaselines(t *testing.T) {
-	for _, version := range []string{"5.0.0", "5.1.0"} {
+	for _, version := range []string{"5.0.0", "6.0.0"} {
 		t.Run(version, func(t *testing.T) {
 			steps, runtime := newPassiveReservationSteps(t)
 			steps.info.TargetSoperatorVersion = version
@@ -199,7 +199,7 @@ func TestPassiveFaultCleanupFailureReleasesOwnership(t *testing.T) {
 }
 
 func TestPassiveFaultSubmissionsCarryReservation(t *testing.T) {
-	for _, version := range []string{"4.1.0", "5.0.0", "5.1.0"} {
+	for _, version := range []string{"4.1.0", "5.0.0", "6.0.0"} {
 		t.Run(version, func(t *testing.T) {
 			steps, runtime := newPassiveReservationSteps(t)
 			steps.info.TargetSoperatorVersion = version
