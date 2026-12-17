@@ -12,10 +12,7 @@ import (
 )
 
 func renderContainerExporter(clusterValues *values.SlurmCluster) corev1.Container {
-	maxCollectorInflight := clusterValues.SlurmExporter.MaxCollectorInflight
-	if maxCollectorInflight < 1 {
-		maxCollectorInflight = 1
-	}
+	maxCollectorInflight := max(clusterValues.SlurmExporter.MaxCollectorInflight, 1)
 	env := []corev1.EnvVar{
 		{Name: "SLURM_EXPORTER_CLUSTER_NAMESPACE", Value: clusterValues.Namespace},
 		{Name: "SLURM_EXPORTER_CLUSTER_NAME", Value: clusterValues.Name},
