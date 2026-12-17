@@ -1,0 +1,28 @@
+name: Fork PR Mirror Cleanup
+
+# Deletes the mirror branches of fork pull requests that are merged or closed.
+# GitHub closes a mirror pull request when its branch is deleted. See docs/fork-pr-ci.md.
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    name: Delete mirrors of closed PRs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Delete mirror branches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: python3 .github/scripts/fork_pr_mirror.py cleanup --repo "$REPOSITORY"
