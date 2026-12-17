@@ -1,5 +1,5 @@
 # ENVTEST_K8S_VERSION refers to the version of kubebuilder assets to be downloaded by envtest binary.
-ENVTEST_K8S_VERSION ?= 1.36.2
+ENVTEST_K8S_VERSION ?= 1.37.0
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -651,8 +651,8 @@ FLUX			?= $(LOCALBIN)/flux
 
 ## Tool Versions
 KUSTOMIZE_VERSION			?= v5.8.1
-CONTROLLER_TOOLS_VERSION	?= v0.21.0
-ENVTEST_VERSION				?= v0.24.2-0.20260713111223-0f529e22d5c0
+CONTROLLER_TOOLS_VERSION	?= v0.22.0
+ENVTEST_VERSION				?= v0.25.3
 # Read by the GitHub CI workflow.
 GOLANGCI_LINT_VERSION		?= v2.14.0
 HELMIFY_VERSION				?= 0.4.20
