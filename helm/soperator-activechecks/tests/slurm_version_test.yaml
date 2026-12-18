@@ -1,0 +1,33 @@
+suite: test Slurm image version selection
+templates:
+  - templates/active-checks.yaml
+tests:
+  - it: should select ActiveCheck images from slurmVersion
+    documentSelector:
+      path: metadata.name
+      value: soperator-test-k8s-job
+    set:
+      slurmVersion: "26.05.6-nebius-1"
+      checks:
+        test-k8s-job:
+          enabled: true
+          checkType: k8sJob
+          k8sJobSpec:
+            jobContainer:
+              command: ["true"]
+            mungeContainer:
+              enabled: true
+    asserts:
+      - equal:
+          path: spec.k8sJobSpec.jobContainer.image
+          value: "cr.nebius.cloud/soperator/k8s_check_job:5.0.1-slurm26.05.6-nebius-1"
+      - equal:
+          path: spec.k8sJobSpec.mungeContainer.image
+          value: "cr.nebius.cloud/soperator/munge:5.0.1-slurm26.05.6-nebius-1"
+
+  - it: should reject an unsupported Slurm version
+    set:
+      slurmVersion: "unknown"
+    asserts:
+      - failedTemplate:
+          errorMessage: "imageTagsBySlurmVersion must contain Slurm unknown"

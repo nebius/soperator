@@ -1,9 +1,18 @@
 ---
 
+- name: Validate CUDA version for nc-health-checker
+  ansible.builtin.assert:
+    that:
+      - cuda_version is defined
+      - cuda_version | string in nc_health_checker_version_by_cuda
+    fail_msg: "Unsupported CUDA version for nc-health-checker: {{ cuda_version | default('undefined') }}"
+  tags:
+    - nc-health-checker
+
 - name: Ensure nc-health-checker package is installed
   ansible.builtin.apt:
     name:
-      - nc-health-checker={{ nc_health_checker_version }}
+      - "nc-health-checker={{ nc_health_checker_version_by_cuda[cuda_version | string] }}"
     update_cache: true
   tags:
     - nc-health-checker

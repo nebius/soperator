@@ -156,9 +156,7 @@ spec:
     {{- end }}
     {{- else }}
       repository: {{ (required ".Values.images.slurmd.repository is required as the default image is used." $.Values.images.slurmd.repository) | quote }}
-      {{- with $.Values.images.slurmd.tag }}
-      tag: {{ . | quote }}
-      {{- end }}
+      tag: {{ default (include "nodesets.slurmImageTag" $) $.Values.images.slurmd.tag | quote }}
       pullPolicy: {{ $.Values.imagePullPolicy | quote }}
     {{- end }}
 
@@ -234,9 +232,7 @@ spec:
     {{- end }}
     {{- else }}
       repository: {{ (required ".Values.images.munge.repository is required as the default image is used." $.Values.images.munge.repository) | quote }}
-      {{- with $.Values.images.munge.tag }}
-      tag: {{ . | quote }}
-      {{- end }}
+      tag: {{ default (include "nodesets.slurmImageTag" $) $.Values.images.munge.tag | quote }}
       pullPolicy: {{ $.Values.imagePullPolicy | quote }}
     {{- end }}
 
