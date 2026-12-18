@@ -148,9 +148,10 @@ Keep tag membership in feature files. Tests should validate tag behavior and
 policy without duplicating scenario names in hardcoded inventories.
 
 The standalone runner executes `@sequential` exclusions first, then untagged
-scenarios in a separate concurrency-capable suite. Both currently run at
-concurrency 1, with native reservation enforcement opt-in while scenarios are
-migrated. Both suites run even if the first fails. Preserve normal feature and
+scenarios in a separate suite at concurrency 8 by default, with native worker
+reservations enabled. `--concurrency=1` keeps reservations enabled for baseline
+runs. Library callers retain their explicit suite settings. Both suites run even
+if the first fails. Preserve normal feature and
 scenario declaration order; correctness must not depend on another scenario's
 state or completion order. Untagged membership alone is not a concurrency audit.
 

@@ -53,6 +53,7 @@ def parameters(context, include_resolved_profile=False):
         [
             ("Unstable tests", context["RUN_UNSTABLE_TESTS"]),
             ("Heavy tests", context["RUN_HEAVY"]),
+            ("Scenario concurrency", context["SCENARIO_CONCURRENCY"]),
         ]
     )
     if context.get("SCENARIOS", "").strip():

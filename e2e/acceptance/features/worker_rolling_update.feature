@@ -24,8 +24,7 @@ Feature: Slurm-aware worker rolling updates
     When the original MK8s node group specification is restored
     Then the updated NodeSet accepts smoke jobs
 
-  # Sequential: Changes shared Slurm SuspendExcNodes while protecting ephemeral workers during rollout.
-  @heavy @soperator_version_>=5.0.0 @sequential
+  @heavy @soperator_version_>=5.0.0
   Scenario: A worker update preserves maintenance drains before and during handoff
     Given test jobs are running on two workers of a NodeSet with slurmAwareRollingUpdate strategy and maxUnavailable at least 2
     # TODO: Configure --requeue-after-slurm-nodes in the Helm chart for E2E clusters

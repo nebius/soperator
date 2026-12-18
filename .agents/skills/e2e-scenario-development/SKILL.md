@@ -17,8 +17,10 @@ and obtain approval again.
 Use `e2e/README.md` for runner usage.
 
 Include the concurrency decision in the scenario design. The standalone runner
-currently executes sequential exclusions followed by the remaining scenarios,
-both at concurrency 1; native reservation enforcement is opt-in during migration.
+executes sequential exclusions at concurrency 1 followed by the remaining
+scenarios at concurrency 8 by default with native worker reservations enabled.
+`--concurrency=1` preserves reservation enforcement for baseline runs. Library
+callers retain their explicit suite settings.
 Design independent state and acquire the complete worker set before baselines
 or mutations. Bind all direct and indirect Slurm allocations through the shared
 reservation-aware helpers, including user switches. Retain ownership through
