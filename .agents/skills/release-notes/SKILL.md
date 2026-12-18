@@ -5,7 +5,7 @@ description: Decide whether a Soperator change needs release notes and write the
 
 # Release notes
 
-Soperator release notes are written together with the code. Each version has one file, `release-notes/<VERSION>.md`. The release workflow puts this file at the top of the GitHub release as it is, without any processing. So the file must be a correct and readable description of the next release at any moment.
+Soperator release notes are written together with the code. Each version has one file, `release-notes/<VERSION>.md`. The release workflow uses this file as the description of the GitHub release as it is, without any processing, and adds only the list of contributors after it: the authors of the commits that changed the file. So the file must be a correct and readable description of the next release at any moment.
 
 The developer reads the text you write and is responsible for it, in the same way as for the code. Always show them what you added.
 
@@ -115,7 +115,7 @@ The file is a document that a person reads from the start to the end. It is not 
 - Do not use commit hashes. Important changes get a link to their pull request, see section 6. Leave the links that are already in the file.
 - Do not use internal names: no internal tools, tickets, or customer and cluster names. The file is public.
 
-The file must stay under 62 500 characters, because the description of a GitHub release has a size limit and the list of pull requests must fit too. Check with `wc -m` if the file is large.
+The file must stay under 120 000 characters, because the description of a GitHub release is limited to 125 000 characters and the list of contributors must fit too. Check with `wc -m` if the file is large.
 
 ## 5. Links to the documentation
 
@@ -130,7 +130,7 @@ git ls-remote --heads origin soperator-release-<MAJOR.MINOR>
 
 ## 6. Links to pull requests
 
-An important change has a link to its pull request, so that the reader can look at the details. Link new features, ⚠️ changes, and fixes that a reader may want to look at. Do not link every pull request, because the full list is already below the release notes in the GitHub release.
+An important change has a link to its pull request, so that the reader can look at the details. Link new features, ⚠️ changes, and fixes that a reader may want to look at. Do not link every pull request: a small change needs no link.
 
 The link goes at the end of the sentence, in this form: `([#1234](https://github.com/nebius/soperator/pull/1234))`. If one feature was made by several pull requests, put them into the same brackets. A pull request of the recipe is linked as `[nebius-solutions-library#1234](https://github.com/nebius/nebius-solutions-library/pull/1234)`.
 
@@ -201,10 +201,7 @@ Soperator version bump. Include the generated `release-notes/<version>.md` in th
 
 ## 11. Labels
 
-- `no-release-notes`: the pull request needs no text in the release notes file. It stays in the generated list of pull requests of the release. Use it for tests, CI, refactoring, documentation, and updates of libraries and build tools. A version change of a component that runs in the cluster is not such an update: it needs release notes, see section 1.
-- `ignore-for-release`: the pull request is removed from the generated list of pull requests. Forward merge pull requests get it from the bot.
-
-These labels mean different things. Do not use `ignore-for-release` to skip the release notes.
+`no-release-notes`: the pull request needs no text in the release notes file. Use it for tests, CI, refactoring, documentation, and updates of libraries and build tools. A version change of a component that runs in the cluster is not such an update: it needs release notes, see section 1.
 
 ## 12. Tell the developer
 
