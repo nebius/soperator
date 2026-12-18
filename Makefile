@@ -37,12 +37,12 @@ CHART_FLUXCD_BOOTSTRAP_PATH					= $(CHART_PATH)/soperator-fluxcd-bootstrap
 CHART_STORAGECLASSES						= $(CHART_PATH)/storageclasses
 CHART_BACKUP_CONFIG							= $(CHART_PATH)/soperator-backup-config
 
-SLURM_DEB_VERSION	= $(SLURM_VERSION)
-
 NFS_VERSION	= $(NFS_VERSION_BASE)
 VERSION		= $(VERSION_BASE)
 
 IMAGE_VERSION			= $(VERSION)-slurm$(SLURM_VERSION)
+IMAGE_TAG_SUFFIX		=
+JAIL_IMAGE_VERSION		= $(VERSION_BASE)-slurm$(SLURM_VERSION)-cuda$(CUDA_VERSION)$(IMAGE_TAG_SUFFIX)
 GO_CONST_VERSION_FILE	= internal/consts/version.go
 # The file name has no unstable suffix: the release workflow reads the file of the released version.
 RELEASE_NOTES_FILE		= release-notes/$(VERSION_BASE).md
@@ -74,6 +74,7 @@ ifeq ($(UNSTABLE), true)
     VERSION				= $(VERSION_BASE)-$(SHORT_SHA)
     OPERATOR_IMAGE_TAG	= $(VERSION_BASE)-$(SHORT_SHA)
     IMAGE_VERSION		= $(VERSION_BASE)-slurm$(SLURM_VERSION)-$(SHORT_SHA)
+    IMAGE_TAG_SUFFIX	= -$(SHORT_SHA)
     NFS_VERSION			= $(NFS_VERSION_BASE)-$(SHORT_SHA)
     IMAGE_REPO			= $(UNSTABLE_NEBIUS_REPO)
 endif
@@ -221,6 +222,10 @@ get-operator-tag-version:
 get-image-version:
 	@echo '$(IMAGE_VERSION)'
 
+.PHONY: get-jail-image-version
+get-jail-image-version:
+	@echo '$(JAIL_IMAGE_VERSION)'
+
 jail_base_image = ((strenv(CUDA_VERSION) | select(length > 0)) // .defaults.cudaByUbuntu[strenv(UBUNTU_VERSION)]) as $$cuda \
 	| select($$cuda | tag == "!!str" and length > 0) // error("missing default CUDA for Ubuntu \(strenv(UBUNTU_VERSION))") \
 	| .baseImages.slurmTrainingDiag \
@@ -228,8 +233,8 @@ jail_base_image = ((strenv(CUDA_VERSION) | select(length > 0)) // .defaults.cuda
 	| .repository as $$repo \
 	| [.variants[] | select(.slurm == strenv(JAIL_SLURM) and .ubuntu == strenv(UBUNTU_VERSION) and .cuda == $$cuda)] \
 	| (select(length == 1) // error("expected one jail variant for Slurm \(strenv(JAIL_SLURM)), Ubuntu \(strenv(UBUNTU_VERSION)), CUDA \($$cuda), found \(length)")) \
-	| .[0] | select(.build | tag == "!!str" and length > 0) // error("missing jail base build pin for Slurm \(.slurm), Ubuntu \(.ubuntu), CUDA \(.cuda)") \
-	| "\($$repo):slurm\(.slurm)-cuda\(.cuda)-ubuntu\(.ubuntu)-\(.build)"
+	| .[0] | select(.tag | tag == "!!str" and length > 0) // error("missing jail base tag for Slurm \(.slurm), Ubuntu \(.ubuntu), CUDA \(.cuda)") \
+	| "\($$repo):\(.tag)"
 
 .PHONY: get-jail-base-image
 get-jail-base-image: export JAIL_SLURM = $(SLURM_VERSION)
@@ -245,6 +250,12 @@ read_base_image = "$(YQ)" -er '.baseImages.$(1) \
 	| "\($$repo):\(.)"' release.yaml
 
 read_slurm_base = $(call read_base_image,slurm, and .slurm == strenv(SLURM_VERSION), and Slurm \(strenv(SLURM_VERSION)))
+read_slurm_deb_version = "$(YQ)" -er '.versions.slurmDebBySlurm[strenv(SLURM_VERSION)] \
+	| select(tag == "!!str" and length > 0) // error("missing Debian package version for Slurm \(strenv(SLURM_VERSION))")' release.yaml
+read_stack_cuda = "$(YQ)" -er '[.baseImages.slurmTrainingDiag.variants[] \
+	| select(.slurm == strenv(SLURM_VERSION) and .ubuntu == strenv(UBUNTU_VERSION))] \
+	| (select(length == 1) // error("expected one CUDA version for Slurm \(strenv(SLURM_VERSION)), Ubuntu \(strenv(UBUNTU_VERSION)), found \(length)")) \
+	| .[0].cuda' release.yaml
 read_neubuntu_base = $(call read_base_image,neubuntu)
 read_ansible_roles_base = $(call read_base_image,ansibleRoles)
 read_munge_version = "$(YQ)" -er '.versions.libs.mungeByUbuntu[strenv(UBUNTU_VERSION)] \
@@ -262,11 +273,17 @@ get-ansible-roles-base-image: yq
 get-pyxis-version: yq
 	@$(read_pyxis_version)
 
-validate_chart_defaults = . as $$r | (.versions.ubuntu | select(any_c(. == $$r.defaults.ubuntu)) // error("unsupported default Ubuntu: \($$r.defaults.ubuntu)")) \
+validate_chart_defaults = . as $$r | (.versions.slurm | select(any_c(. == $$r.defaults.slurm)) // error("unsupported default Slurm: \($$r.defaults.slurm)")) \
+	| ($$r.versions.ubuntu | select(any_c(. == $$r.defaults.ubuntu)) // error("unsupported default Ubuntu: \($$r.defaults.ubuntu)")) \
 	| $$r.versions.ubuntu[] as $$os | $$r.defaults.cudaByUbuntu[$$os] as $$cuda \
 	| ($$r.versions.cuda | select(any_c(. == $$cuda)) // error("unsupported default CUDA \($$cuda) for Ubuntu \($$os)")) \
-	| [$$r.baseImages.slurmTrainingDiag.variants[] | select(.slurm == $$r.versions.slurm[0] and .ubuntu == $$os and .cuda == $$cuda)] \
-	| select(length == 1) // error("expected one jail variant for Slurm \($$r.versions.slurm[0]), Ubuntu \($$os), CUDA \($$cuda)")
+	| [$$r.baseImages.slurmTrainingDiag.variants[] | select(.slurm == $$r.defaults.slurm and .ubuntu == $$os and .cuda == $$cuda)] \
+	| select(length == 1) // error("expected one jail variant for Slurm \($$r.defaults.slurm), Ubuntu \($$os), CUDA \($$cuda)")
+
+validate_slurm_versions = . as $$r | $$r.versions.slurm[] as $$slurm \
+	| ($$r.versions.slurmDebBySlurm[$$slurm] | select(tag == "!!str" and length > 0) // error("missing Debian package version for Slurm \($$slurm)")) \
+	| ([ $$r.baseImages.slurm.variants[] | select(.slurm == $$slurm and .ubuntu == $$r.defaults.ubuntu) ] | select(length == 1) // error("expected one default-Ubuntu build for Slurm \($$slurm)")) \
+	| ([ $$r.baseImages.slurmTrainingDiag.variants[] | select(.slurm == $$slurm and .ubuntu == $$r.defaults.ubuntu) ] | select(length == 1) // error("expected one CUDA version for Slurm \($$slurm)"))
 
 validate_nccl_versions = .versions as $$v | $$v.cuda[] as $$cuda | $$v.libs.ncclTestsByCuda[$$cuda] \
 	| select(tag == "!!str" and length > 0) // error("missing NCCL tests version for CUDA \($$cuda)")
@@ -282,6 +299,7 @@ jail_builds = $(call build_variants,slurmTrainingDiag) \
 .PHONY: validate-release
 validate-release: yq ## Check the defaults and pinned inputs for every declared build variant.
 	@$(YQ) -e '$(validate_chart_defaults)' release.yaml >/dev/null
+	@$(YQ) -e '$(validate_slurm_versions)' release.yaml >/dev/null
 	@set -e; $(YQ) -r '.versions.ubuntu[]' release.yaml | while read -r UBUNTU_VERSION; do \
 		$(read_neubuntu_base) >/dev/null; \
 		$(read_ansible_roles_base) >/dev/null; \
@@ -359,16 +377,11 @@ sync-version: validate-release ## Sync versions from file
 #
 	@# region helm/slurm-cluster/values.yaml
 	@echo 'Syncing helm/slurm-cluster/values.yaml'
-	@$(YQ) -i '.cudaVersion = "$(DEFAULT_CUDA_VERSION)" | .cudaVersion style=""' helm/slurm-cluster/values.yaml
+	@$(YQ) -i '.slurmVersion = "$(DEFAULT_SLURM_VERSION)" | .imageTagsBySlurmVersion = (load("release.yaml").versions.slurm | map({"key": ., "value": "$(VERSION_BASE)-slurm" + . + "$(IMAGE_TAG_SUFFIX)"}) | from_entries) | .populateJailTagsBySlurmVersion = (load("release.yaml").baseImages.slurmTrainingDiag.variants | group_by(.slurm) | map({"key": .[0].slurm, "value": (map({"key": .cuda, "value": "$(VERSION_BASE)-slurm" + .slurm + "-cuda" + .cuda + "$(IMAGE_TAG_SUFFIX)"}) | from_entries)}) | from_entries) | .cudaVersion = "$(DEFAULT_CUDA_VERSION)" | .cudaVersion style=""' helm/slurm-cluster/values.yaml
 	@$(SED_COMMAND) 's/\(\$$cudaVersion := default "\)[^"]*\(" .Values.cudaVersion\)/\1$(DEFAULT_CUDA_VERSION)\2/' helm/slurm-cluster/templates/slurm-cluster-cr.yaml
-	@$(YQ) -i ".images.slurmctld = \"$(IMAGE_REPO)/controller_slurmctld:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.slurmrestd = \"$(IMAGE_REPO)/slurmrestd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.slurmdbd = \"$(IMAGE_REPO)/controller_slurmdbd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.slurmd = \"$(IMAGE_REPO)/worker_slurmd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.sshd = \"$(IMAGE_REPO)/login_sshd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.munge = \"$(IMAGE_REPO)/munge:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
+	@$(YQ) -i '.images.slurmctld = "" | .images.slurmrestd = "" | .images.slurmdbd = "" | .images.slurmd = "" | .images.sshd = "" | .images.munge = ""' "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.populateJailRepository = \"$(IMAGE_REPO)/populate_jail\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.populateJailTag = \"$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
+	@$(YQ) -i '.images.populateJailTag = ""' "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.soperatorExporter = \"$(IMAGE_REPO)/soperator-exporter:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.sConfigController = \"$(IMAGE_REPO)/sconfigcontroller:$(OPERATOR_IMAGE_TAG)\"" "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.mariaDB = \"docker-registry1.mariadb.com/library/mariadb:12.1.2\"" "helm/slurm-cluster/values.yaml"
@@ -376,23 +389,19 @@ sync-version: validate-release ## Sync versions from file
 
 	@# region helm/nodesets/values.yaml
 	@echo 'Syncing helm/nodesets/values.yaml'
+	@$(YQ) -i '.slurmVersion = "$(DEFAULT_SLURM_VERSION)" | .imageTagsBySlurmVersion = (load("release.yaml").versions.slurm | map({"key": ., "value": "$(VERSION_BASE)-slurm" + . + "$(IMAGE_TAG_SUFFIX)"}) | from_entries)' helm/nodesets/values.yaml
 	@$(YQ) -i ".images.munge.repository = \"$(IMAGE_REPO)/munge\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".images.munge.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
+	@$(YQ) -i '.images.munge.tag = ""' "helm/nodesets/values.yaml"
 	@$(YQ) -i ".images.slurmd.repository = \"$(IMAGE_REPO)/worker_slurmd\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".images.slurmd.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].slurmd.image.repository = \"$(IMAGE_REPO)/worker_slurmd\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].slurmd.image.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].munge.image.repository = \"$(IMAGE_REPO)/munge\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].munge.image.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
+	@$(YQ) -i '.images.slurmd.tag = ""' "helm/nodesets/values.yaml"
+	@$(YQ) -i '.nodesets[0].slurmd.image = null | .nodesets[0].munge.image = null' "helm/nodesets/values.yaml"
 	@# endregion helm/nodesets/values.yaml
 
 	@# region helm/soperator-activechecks/values.yaml
 	@echo 'Syncing helm/soperator-activechecks/values.yaml'
-	@$(YQ) -i '.cudaVersion = "$(DEFAULT_CUDA_VERSION)" | .cudaVersion style="" | .ncclTestsVersions = load("release.yaml").versions.libs.ncclTestsByCuda' helm/soperator-activechecks/values.yaml
-	@$(YQ) -i ".images.munge = \"$(IMAGE_REPO)/munge:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
-	@$(YQ) -i ".images.k8sJob = \"$(IMAGE_REPO)/k8s_check_job:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
-	@$(YQ) -i ".images.sansible = \"$(IMAGE_REPO)/sansible:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
-	@$(YQ) -i ".images.slurmJob = \"$(IMAGE_REPO)/slurm_check_job:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
+	@$(YQ) -i '.slurmVersion = "$(DEFAULT_SLURM_VERSION)" | .imageTagsBySlurmVersion = (load("release.yaml").versions.slurm | map({"key": ., "value": "$(VERSION_BASE)-slurm" + . + "$(IMAGE_TAG_SUFFIX)"}) | from_entries) | .cudaVersion = "$(DEFAULT_CUDA_VERSION)" | .cudaVersion style="" | .ncclTestsVersions = load("release.yaml").versions.libs.ncclTestsByCuda' helm/soperator-activechecks/values.yaml
+	@$(YQ) -i ".images.repository = \"$(IMAGE_REPO)\"" "helm/soperator-activechecks/values.yaml"
+	@$(YQ) -i '.images.munge = "" | .images.k8sJob = "" | .images.sansible = "" | .images.slurmJob = ""' "helm/soperator-activechecks/values.yaml"
 	@# endregion helm/soperator-activechecks/values.yaml
 
 	@# region helm/nodeconfigurator/values.yaml
@@ -519,11 +528,13 @@ endif
 
 	@set -euo pipefail; \
 	set --; \
+	slurm_deb=$$($(read_slurm_deb_version)); \
 	case "$(DOCKERFILE)" in \
 		login/sshd.dockerfile|worker/slurmd.dockerfile|slurm_check_job/slurm_check_job.dockerfile) \
 			pyxis=$$($(read_pyxis_version)); \
 			slurm_base=$$($(read_slurm_base)); \
-			set -- --build-arg "PYXIS_VERSION=$$pyxis" --build-arg "SLURM_BASE_IMAGE=$$slurm_base"; \
+			cuda=$$($(read_stack_cuda)); \
+			set -- --build-arg "PYXIS_VERSION=$$pyxis" --build-arg "SLURM_BASE_IMAGE=$$slurm_base" --build-arg "CUDA_VERSION=$$cuda"; \
 			if [[ "$(DOCKERFILE)" != slurm_check_job/slurm_check_job.dockerfile ]]; then \
 				pam_base=$$($(read_neubuntu_base)); \
 				set -- "$$@" --build-arg "NEUBUNTU_BASE_IMAGE=$$pam_base"; \
@@ -553,7 +564,7 @@ endif
 		-t "$(IMAGE_REPO)/$(IMAGE_NAME):$(IMAGE_VERSION)-$(ARCH)" \
 		-f images/$(DOCKERFILE) \
 		--build-arg SLURM_VERSION="$(SLURM_VERSION)" \
-		--build-arg SLURM_DEB_VERSION="$(SLURM_DEB_VERSION)" \
+		--build-arg SLURM_DEB_VERSION="$$slurm_deb" \
 		--progress=plain \
 		--push \
 		--cache-from=type=registry,ref=$${CACHE_REF} \
@@ -776,7 +787,8 @@ yq: | $(LOCALBIN) ## Download yq locally if necessary.
 release_fields = { \
     "VERSION_BASE": .versions.soperator, \
     "NFS_VERSION_BASE": .versions.nfsServer, \
-    "SLURM_VERSION": .versions.slurm[0], \
+    "SLURM_VERSION": .defaults.slurm, \
+    "DEFAULT_SLURM_VERSION": .defaults.slurm, \
     "DEFAULT_CUDA_VERSION": (.defaults as $$d | $$d.cudaByUbuntu[$$d.ubuntu] // error("missing default CUDA for Ubuntu \($$d.ubuntu)")), \
     "DEFAULT_UBUNTU_VERSION": .defaults.ubuntu, \
     "DEFAULT_PYXIS_VERSION": .versions.libs.pyxis[0], \

@@ -135,8 +135,8 @@ There are four deployment paths, all based on the same codebase.
 | Component | Version                                           |
 |---|---------------------------------------------------|
 | Linux (node images) | Ubuntu 24.04                                      |
-| Slurm | 26.05.6-nebius-1 (Nebius fork build with patches) |
-| CUDA | >13.0                                             |
+| Slurm | 26.05.6-nebius-1-build2 (default); 26.05.6-nebius-1 |
+| CUDA | 13.4.3 (default); 13.0.3                           |
 | NCCL | ≥2.28                                             |
 | Kubernetes | ≥ 1.35                                            |
 | Helm | ≥ 3.14                                            |

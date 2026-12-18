@@ -204,11 +204,55 @@ tests:
   - it: should build populateJail image for an explicit cudaVersion
     set:
       clusterName: test-cluster
-      cudaVersion: "12.9.0"
+      slurmVersion: "26.05.6-nebius-1"
+      cudaVersion: "13.0.3"
+      populateJailTagsBySlurmVersion:
+        "26.05.6-nebius-1":
+          "13.0.3": "test-jail-tag"
     asserts:
       - matchRegex:
           path: spec.populateJail.image
-          pattern: -cuda12\.9\.0$
+          pattern: "/populate_jail:test-jail-tag$"
+
+  - it: should reject an unsupported Slurm and CUDA combination
+    set:
+      clusterName: test-cluster
+      slurmVersion: "26.05.6-nebius-1-build2"
+      cudaVersion: "13.0.3"
+    asserts:
+      - failedTemplate:
+          errorMessage: "unsupported Slurm/CUDA combination: 26.05.6-nebius-1-build2/13.0.3"
+
+  - it: should select all default images from slurmVersion
+    set:
+      clusterName: test-cluster
+      slurmVersion: "26.05.6-nebius-1"
+      cudaVersion: "13.0.3"
+      imageTagsBySlurmVersion:
+        "26.05.6-nebius-1": "test-slurm-tag"
+    asserts:
+      - matchRegex:
+          path: spec.slurmNodes.controller.slurmctld.image
+          pattern: "/controller_slurmctld:test-slurm-tag$"
+      - matchRegex:
+          path: spec.slurmNodes.login.sshd.image
+          pattern: "/login_sshd:test-slurm-tag$"
+      - matchRegex:
+          path: spec.slurmNodes.accounting.slurmdbd.image
+          pattern: "/controller_slurmdbd:test-slurm-tag$"
+      - matchRegex:
+          path: spec.slurmNodes.rest.rest.image
+          pattern: "/slurmrestd:test-slurm-tag$"
+
+  - it: should preserve explicit image overrides
+    set:
+      clusterName: test-cluster
+      images:
+        slurmctld: "example.com/custom/slurmctld:test"
+    asserts:
+      - equal:
+          path: spec.slurmNodes.controller.slurmctld.image
+          value: "example.com/custom/slurmctld:test"
 
   - it: should use images.populateJail as is when set
     set:

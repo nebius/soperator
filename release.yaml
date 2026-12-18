@@ -1,21 +1,28 @@
 versions:
   soperator: "5.0.1"
   nfsServer: "1.2.3"
-  slurm: ["26.05.6-nebius-1"]
+  slurm:
+    - "26.05.6-nebius-1-build2" # default
+    - "26.05.6-nebius-1"
+  slurmDebBySlurm:
+    "26.05.6-nebius-1-build2": "26.05.6-nebius-1+build2"
+    "26.05.6-nebius-1": "26.05.6-nebius-1"
   ubuntu: ["24.04"]
-  cuda: ["13.0.3"]
+  cuda: ["13.0.3", "13.4.3"]
   libs:
     pyxis: ["0.24.0"]
     mungeByUbuntu:
       "24.04": "0.5.15-4ubuntu0.1"
     ncclTestsByCuda:
       "13.0.3": "2.20.0"
+      "13.4.3": "2.22.0"
 
 # The chart uses the default Ubuntu and its CUDA pin. Each pair must have a jail variant.
 defaults:
+  slurm: "26.05.6-nebius-1-build2"
   ubuntu: "24.04"
   cudaByUbuntu:
-    "24.04": "13.0.3"
+    "24.04": "13.4.3"
 
 registries:
   stable:
@@ -30,19 +37,22 @@ baseImages:
     variants:
       - slurm: "26.05.6-nebius-1"
         ubuntu: "24.04"
-        tag: "26.05.6-nebius-1-20261120080011"
+        tag: "26.05.6-nebius-1-doca3.3-ubuntu24.04-20261217145640"
+      - slurm: "26.05.6-nebius-1-build2"
+        ubuntu: "24.04"
+        tag: "26.05.6-nebius-1-build2-doca3.5-ubuntu24.04-20261217145640"
 
   neubuntu:
     repository: cr.nebius.cloud/ml-containers/neubuntu
     variants:
       - ubuntu: "24.04"
-        tag: "noble-20261028110508"
+        tag: "noble-20261217100820"
 
   ansibleRoles:
     repository: cr.nebius.cloud/ml-containers/ansible_roles
     variants:
       - ubuntu: "24.04"
-        tag: "noble-20261201091619"
+        tag: "noble-20261217092404"
 
   slurmTrainingDiag:
     repository: cr.nebius.cloud/ml-containers/slurm_training_diag
@@ -50,4 +60,8 @@ baseImages:
       - slurm: "26.05.6-nebius-1"
         ubuntu: "24.04"
         cuda: "13.0.3"
-        build: "20261120081120"
+        tag: "slurm26.05.6-nebius-1-cuda13.0.3-doca3.3-ubuntu24.04-20261217145653"
+      - slurm: "26.05.6-nebius-1-build2"
+        ubuntu: "24.04"
+        cuda: "13.4.3"
+        tag: "slurm26.05.6-nebius-1-build2-cuda13.4.3-doca3.5-ubuntu24.04-20261217145653"

@@ -1,3 +1,16 @@
+{{- define "slurm-cluster.slurmImageTag" -}}
+{{- $version := required "slurmVersion must be provided" .Values.slurmVersion -}}
+{{- required (printf "imageTagsBySlurmVersion must contain Slurm %s" $version) (index .Values.imageTagsBySlurmVersion $version) -}}
+{{- end -}}
+
+{{- define "slurm-cluster.slurmImage" -}}
+{{- if .override -}}
+{{- .override -}}
+{{- else -}}
+{{- printf "%s/%s:%s" (include "slurm-cluster.containerRegistry" .root) .name (include "slurm-cluster.slurmImageTag" .root) -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Name of the cluster */}}
 {{- define "slurm-cluster.name" -}}
     {{- default .Chart.Name .Values.clusterName | trunc 63 | trimSuffix "-" }}

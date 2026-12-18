@@ -1,18 +1,26 @@
 ---
 
-- name: Assert Slurm version is set
+- name: Validate versions for NCCL Inspector PreConf
   ansible.builtin.assert:
     that:
-      - slurm_version is defined
-      - slurm_version | length > 0
-    fail_msg: Set slurm_version to match the installed Slurm version.
+      - slurm_apt_version is defined
+      - slurm_apt_version | length > 0
+      - cuda_version is defined
+      - cuda_version | string in spank_nccl_inspector_preconf_deb_release_by_cuda
+    fail_msg: >-
+      Set slurm_apt_version to the installed Slurm Debian package version and use a supported CUDA version.
+      Received Slurm Debian {{ slurm_apt_version | default('undefined') }} and CUDA
+      {{ cuda_version | default('undefined') }}.
   tags:
     - spank-nccl-inspector-preconf
 
 - name: Ensure NCCL Inspector PreConf SPANK plugin is installed
   ansible.builtin.apt:
     name:
-      - "spank-nccl-inspector-preconf={{ slurm_version }}-{{ spank_nccl_inspector_preconf_deb_release }}"
+      - >-
+        spank-nccl-inspector-preconf={{ slurm_apt_version }}-{{
+        spank_nccl_inspector_preconf_deb_release_by_cuda[cuda_version | string]
+        }}
     update_cache: true
   tags:
     - spank-nccl-inspector-preconf
