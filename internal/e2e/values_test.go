@@ -387,6 +387,99 @@ func TestOverrideTestValuesLocalNVMe(t *testing.T) {
 	}
 }
 
+func TestOverrideTestValuesEphemeralCPUProfile(t *testing.T) {
+	const configYAML = `profiles:
+  KCS_CPU_EPHEMERAL:
+    nebius_project_id: project-123
+    nebius_region: us-central1
+    nebius_tenant_id: tenant-456
+    nodesets:
+      - name: worker-manual
+        platform: cpu-d3
+        preset: 16vcpu-64gb
+        size: 2
+        ephemeral: true
+      - name: worker-auto
+        platform: cpu-d3
+        preset: 16vcpu-64gb
+        size: 2
+        ephemeral: true
+        auto_resume: true
+      - name: worker
+        platform: cpu-d3
+        preset: 16vcpu-64gb
+        size: 1
+    partitions:
+      - name: manual
+        nodesets: [worker-manual]
+      - name: auto
+        nodesets: [worker-auto]
+        slurm_config: ["SuspendTime=0"]
+`
+	t.Setenv("E2E_CONFIG", configYAML)
+	config, err := LoadE2EConfig()
+	require.NoError(t, err)
+	profile := config.Profiles["KCS_CPU_EPHEMERAL"]
+	raw, err := profile.YAML()
+	require.NoError(t, err)
+	parsed, err := ParseProfile(raw)
+	require.NoError(t, err)
+	require.Equal(t, profile, parsed)
+
+	vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.1.0", Profile: parsed})
+	require.NoError(t, err)
+	data, err := json.Marshal(vars)
+	require.NoError(t, err)
+	var decoded struct {
+		Workers    []map[string]json.RawMessage `json:"slurm_nodeset_workers"`
+		Partitions []struct {
+			Name   string `json:"name"`
+			Config string `json:"config"`
+		} `json:"slurm_nodesets_partitions"`
+	}
+	require.NoError(t, json.Unmarshal(data, &decoded))
+
+	require.Len(t, decoded.Workers, 3)
+	for i, want := range []struct{ name, autoResume string }{
+		{name: `"worker-manual"`, autoResume: `false`},
+		{name: `"worker-auto"`, autoResume: `true`},
+	} {
+		worker := decoded.Workers[i]
+		assert.JSONEq(t, want.name, string(worker["name"]))
+		assert.JSONEq(t, `2`, string(worker["size"]))
+		assert.JSONEq(t, `true`, string(worker["ephemeral_nodes"]))
+		assert.JSONEq(t, `1`, string(worker["initial_number_ephemeral_nodes"]))
+		assert.JSONEq(t, want.autoResume, string(worker["auto_resume"]))
+		assert.JSONEq(t, `{"enabled":false}`, string(worker["autoscaling"]))
+	}
+	static := decoded.Workers[2]
+	assert.JSONEq(t, `"worker"`, string(static["name"]))
+	assert.JSONEq(t, `{"enabled":false}`, string(static["autoscaling"]))
+	for _, key := range []string{"ephemeral_nodes", "initial_number_ephemeral_nodes", "auto_resume"} {
+		assert.NotContains(t, static, key)
+	}
+
+	const base = "Default=NO PriorityTier=10 PreemptMode=OFF MaxTime=INFINITE State=UP OverSubscribe=YES"
+	require.Len(t, decoded.Partitions, 4)
+	assert.Equal(t, "manual", decoded.Partitions[2].Name)
+	assert.Equal(t, base, decoded.Partitions[2].Config)
+	assert.Equal(t, "auto", decoded.Partitions[3].Name)
+	assert.Equal(t, base+" SuspendTime=0", decoded.Partitions[3].Config)
+}
+
+func TestOverrideTestValuesPartitionSlurmConfig(t *testing.T) {
+	p := validProfile()
+	p.Partitions = []PartitionDef{{Name: "gpu", NodeSets: []string{"worker-gpu"}, SlurmConfig: []string{"SuspendTime=0", "ResumeTimeout=600"}}}
+	vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.1.0", Profile: p})
+	require.NoError(t, err)
+	partitions, ok := vars["slurm_nodesets_partitions"].([]interface{})
+	require.True(t, ok)
+	require.Len(t, partitions, 3)
+	assert.Equal(t,
+		"Default=NO PriorityTier=10 PreemptMode=OFF MaxTime=INFINITE State=UP OverSubscribe=YES SuspendTime=0 ResumeTimeout=600",
+		partitions[2].(map[string]interface{})["config"])
+}
+
 func TestOverrideTestValuesLoginAutoscaling(t *testing.T) {
 	for _, version := range []string{"5.0.0", "5.0.0-rabcdef", "v5.1.0", "6.0.0-rc.1"} {
 		t.Run(version, func(t *testing.T) {

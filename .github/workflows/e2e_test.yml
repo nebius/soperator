@@ -42,6 +42,7 @@ on:
           - "@auto-gpu"
           - "@auto-cpu"
           - "@auto-cpu-ubuntu-26-04"
+          - "@auto-cpu-ephemeral"
           - MAN_H100
           - MAN_H200
           - MAN_H100_H200
@@ -50,6 +51,7 @@ on:
           - UK_B300
           - KCS_CPU
           - KCS_CPU_UBUNTU_26_04
+          - KCS_CPU_EPHEMERAL
       run_unstable_tests:
         description: "Run acceptance scenarios tagged @unstable"
         required: false
