@@ -1,12 +1,35 @@
-name: "Create GitHub release with automatic changelog"
+name: "Create GitHub release"
 
 on:
   workflow_dispatch:  # Manual trigger via GitHub UI
 
 jobs:
-  # First, build the stable release
+  # The file is the description of the release. The check runs before the build and the tag,
+  # because a pushed tag is never overwritten: a release that fails later cannot be repeated with a fixed file.
+  check-release-notes:
+    name: Check release notes
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check that the release notes are written
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOTES_FILE="release-notes/$(cat VERSION).md"
+          # `make sync-version` creates the file with the title only, such a file counts as empty
+          if ! awk '!/^# / && NF { found = 1 } END { exit !found }' "${NOTES_FILE}" 2>/dev/null; then
+            echo "::error file=${NOTES_FILE}::${NOTES_FILE} does not exist or has no text. It is the description of the GitHub release, write it before the release."
+            exit 1
+          fi
+
+  # Then build the stable release
   build:
     name: Build stable release
+    needs: check-release-notes
     permissions:
       contents: read
       packages: write
@@ -30,22 +53,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-
-      - name: Get previous tag from current branch
-        id: get-previous-tag
-        run: |
-          # Get the latest release tag (semantic version) that's reachable from the current commit
-          # Match tags like: 1.2.3 (without 'v' prefix)
-          # Exclude the current release version from the previous-tag calculation
-          CURRENT_VERSION="$(cat VERSION)"
-          PREV_TAG=$(git tag --merged HEAD^ | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | grep -v "^${CURRENT_VERSION}$" | sort -V | tail -1)
-          if [ -z "$PREV_TAG" ]; then
-            echo "Error: No previous release tag found in current branch history"
-            echo "This is unexpected - there should be previous releases in the history"
-            exit 1
-          fi
-          echo "tag=${PREV_TAG}" >> "${GITHUB_OUTPUT}"
-          echo "Found previous tag: ${PREV_TAG}"
 
       - name: Get version
         id: get-version
@@ -81,7 +88,6 @@ jobs:
           git push origin "refs/tags/${VERSION}"
 
     outputs:
-      previous-tag: ${{ steps.get-previous-tag.outputs.tag }}
       new-tag: ${{ steps.get-version.outputs.version }}
 
   release:
@@ -99,83 +105,25 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Generate changelog
-        id: changelog
-        uses: mikepenz/release-changelog-builder-action@b0db9d18b53447ef9f940a46c8f31653c4d9f621 # v6.5.0
-        with:
-          mode: "PR"
-          fromTag: ${{ needs.tag.outputs.previous-tag }}
-          toTag: ${{ needs.tag.outputs.new-tag }}
-          configurationJson: |
-            {
-              "template": "#{{CHANGELOG}}\n\nContributors:\n#{{CONTRIBUTORS}}",
-              "categories": [
-                {
-                    "key": "features",
-                    "title": "## 🚀 Features",
-                    "labels": ["feat", "feature"]
-                },
-                {
-                    "key": "tests",
-                    "title": "## 🧪 Tests",
-                    "labels": ["test"]
-                },
-                {
-                    "key": "fixes",
-                    "title": "## 🐛 Fixes",
-                    "labels": ["fix", "bug"]
-                },
-                {
-                    "key": "dependencies",
-                    "title": "## 📦 Dependencies",
-                    "labels": ["dependencies", "deps"]
-                },
-                {
-                    "key": "docs",
-                    "title": "## 📔Docs",
-                    "labels": ["doc", "docs", "documentation"]
-                },
-                {
-                    "key": "other",
-                    "title": "## Other",
-                    "labels": []
-                }
-              ],
-              "ignore_labels": [
-                  "ignore-for-release"
-              ],
-              "label_extractor": [
-                {
-                  "pattern": "^(other|docs|doc|dependencies|deps|feat|feature|fix|bug|test|.*)",
-                  "target": "$1"
-                }
-              ]
-            }
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      # The output ends with a separator line, so it can be put right before the changelog text.
-      # Without the file the output is empty, and the release description has only the changelog.
-      - name: Read release notes
-        id: release-notes
+      # The contributors are the authors of the commits that changed the release notes file.
+      # The tag is already pushed here, so a failure to find them does not stop the release:
+      # the line is left out and can be added to the release by hand.
+      - name: Write release description
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.tag.outputs.new-tag }}
         run: |
           set -euo pipefail
-          NOTES_FILE="release-notes/${VERSION}.md"
-          if [ ! -s "${NOTES_FILE}" ]; then
-            echo "::warning file=${NOTES_FILE}::${NOTES_FILE} does not exist or is empty. The release description has only the generated changelog."
-            exit 0
+          BODY_FILE="${RUNNER_TEMP}/release-body.md"
+          cp "release-notes/${VERSION}.md" "${BODY_FILE}"
+          if CONTRIBUTORS="$(.github/workflows/scripts/release-contributors.sh "${VERSION}")" && [ -n "${CONTRIBUTORS}" ]; then
+            printf '\n\n---\n\nContributors: %s\n' "${CONTRIBUTORS}" >> "${BODY_FILE}"
+          else
+            echo "::warning::The list of contributors is not built, the release description has only the release notes."
           fi
-          DELIMITER="EOF_$(openssl rand -hex 16)"
-          {
-            echo "content<<${DELIMITER}"
-            cat "${NOTES_FILE}"
-            printf '\n\n---\n\n'
-            echo "${DELIMITER}"
-          } >> "${GITHUB_OUTPUT}"
 
-      - name: Create GitHub Release with changelog
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -184,11 +132,4 @@ jobs:
           name: ${{ needs.tag.outputs.new-tag }}
           draft: false
           prerelease: false
-          body: |
-            ${{ steps.release-notes.outputs.content }}Changes made since version `${{ steps.changelog.outputs.fromTag }}` prior to version `${{ steps.changelog.outputs.toTag }}`:
-
-            ${{ steps.changelog.outputs.changelog }}
-
-            | 📁 **Categorized PRs** | 📂 **Uncategorized PRs** | 📥 **Commits** | ➕ **Lines added** | ➖ **Lines deleted** |
-            | :---: | :---: | :---: | :---: | :---: |
-            | ${{ steps.changelog.outputs.categorized_prs }} | ${{ steps.changelog.outputs.uncategorized_prs }} | ${{ steps.changelog.outputs.commits }} | ${{ steps.changelog.outputs.additions }} | ${{ steps.changelog.outputs.deletions }} |
+          body_path: ${{ runner.temp }}/release-body.md
