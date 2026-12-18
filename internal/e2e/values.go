@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/hashicorp/hcl/v2"
@@ -17,6 +18,12 @@ const (
 	loginAutoscalingInitialSize = 2
 	loginAutoscalingMaxReplicas = 3
 	loginAutoscalingTargetCPU   = 10
+)
+
+const (
+	// One powered-up worker per ephemeral nodeset leaves the others powered down, as in the manual test runbook.
+	initialEphemeralNodes = 1
+	customPartitionConfig = "Default=NO PriorityTier=10 PreemptMode=OFF MaxTime=INFINITE State=UP OverSubscribe=YES"
 )
 
 func readTFVars(filename string) (map[string]interface{}, error) {
@@ -194,6 +201,11 @@ func overrideTestValues(tfVars map[string]interface{}, cfg Config) (map[string]i
 			}
 			entry["local_nvme"] = localNVMe
 		}
+		if ns.Ephemeral {
+			entry["ephemeral_nodes"] = true
+			entry["initial_number_ephemeral_nodes"] = initialEphemeralNodes
+			entry["auto_resume"] = ns.AutoResume
+		}
 		nodesetWorkers = append(nodesetWorkers, entry)
 	}
 	tfVars["slurm_nodeset_workers"] = nodesetWorkers
@@ -214,11 +226,12 @@ func overrideTestValues(tfVars map[string]interface{}, cfg Config) (map[string]i
 		},
 	)
 	for _, partition := range cfg.Profile.Partitions {
+		config := strings.Join(append([]string{customPartitionConfig}, partition.SlurmConfig...), " ")
 		partitions = append(partitions, map[string]interface{}{
 			"name":               partition.Name,
 			"slurm_nodeset_refs": partition.NodeSets,
 			"topology":           "flat",
-			"config":             "Default=NO PriorityTier=10 PreemptMode=OFF MaxTime=INFINITE State=UP OverSubscribe=YES",
+			"config":             config,
 		})
 	}
 	tfVars["slurm_nodesets_partitions"] = partitions

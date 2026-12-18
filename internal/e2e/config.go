@@ -20,6 +20,10 @@ type NodeSetDef struct {
 	InfinibandFabric string        `json:"infiniband_fabric"`
 	Preemptible      bool          `json:"preemptible"`
 	LocalNVMe        *LocalNVMeDef `json:"local_nvme,omitempty"`
+	// Ephemeral enables Slurm power saving: one worker starts powered up, the others powered down.
+	Ephemeral bool `json:"ephemeral,omitempty"`
+	// AutoResume lets pending jobs power up workers of an ephemeral nodeset.
+	AutoResume bool `json:"auto_resume,omitempty"`
 }
 
 // PartitionDef adds a partition spanning the named worker NodeSets.
@@ -27,6 +31,8 @@ type NodeSetDef struct {
 type PartitionDef struct {
 	Name     string   `json:"name"`
 	NodeSets []string `json:"nodesets"`
+	// SlurmConfig appends raw Slurm partition settings, for example SuspendTime=0.
+	SlurmConfig []string `json:"slurm_config,omitempty"`
 }
 
 // LocalNVMeDef configures local NVMe storage for a worker nodeset.
@@ -150,6 +156,9 @@ func (p *Profile) Validate() error {
 		if ns.Size <= 0 {
 			return fmt.Errorf("nodeset[%d] %q: size must be positive, got %d", i, ns.Name, ns.Size)
 		}
+		if ns.AutoResume && !ns.Ephemeral {
+			return fmt.Errorf("nodeset[%d] %q: auto_resume requires ephemeral", i, ns.Name)
+		}
 		if nvme := ns.LocalNVMe; nvme != nil {
 			if nvme.Enabled && nvme.MountPath != "" && !localNVMEMountPathRe.MatchString(nvme.MountPath) {
 				return fmt.Errorf("nodeset[%d] %q: local_nvme.mount_path must be an absolute path containing only letters, digits, '/', '.', '_', and '-'", i, ns.Name)
@@ -194,6 +203,11 @@ func (p *Profile) Validate() error {
 				return fmt.Errorf("partition[%d] %q: duplicate nodeset %q", i, partition.Name, name)
 			}
 			refs[name] = struct{}{}
+		}
+		for j, setting := range partition.SlurmConfig {
+			if strings.TrimSpace(setting) == "" {
+				return fmt.Errorf("partition[%d] %q: slurm_config[%d] must not be empty", i, partition.Name, j)
+			}
 		}
 	}
 

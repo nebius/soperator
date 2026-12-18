@@ -96,6 +96,17 @@ func TestValidate_Partitions(t *testing.T) {
 			},
 			wantErr: `duplicate or generated partition name "gpu"`,
 		},
+		{
+			name: "slurm config", partitions: []PartitionDef{
+				{Name: "gpu", NodeSets: []string{"worker-gpu"}, SlurmConfig: []string{"SuspendTime=0"}},
+			},
+		},
+		{
+			name: "blank slurm config", partitions: []PartitionDef{
+				{Name: "gpu", NodeSets: []string{"worker-gpu"}, SlurmConfig: []string{"SuspendTime=0", " "}},
+			},
+			wantErr: `partition[0] "gpu": slurm_config[1] must not be empty`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := validProfile()
@@ -124,6 +135,31 @@ func validProfile() Profile {
 				InfinibandFabric: "cuda",
 			},
 		},
+	}
+}
+
+func TestValidate_EphemeralNodeSets(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		ephemeral, autoResume bool
+		wantErr               string
+	}{
+		{name: "static"},
+		{name: "ephemeral without auto resume", ephemeral: true},
+		{name: "ephemeral with auto resume", ephemeral: true, autoResume: true},
+		{name: "auto resume on a static nodeset", autoResume: true, wantErr: `nodeset[0] "worker-gpu": auto_resume requires ephemeral`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := validProfile()
+			p.NodeSets[0].Ephemeral = tc.ephemeral
+			p.NodeSets[0].AutoResume = tc.autoResume
+			err := p.Validate()
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
 	}
 }
 
