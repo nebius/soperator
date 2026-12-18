@@ -120,9 +120,6 @@ jobs:
                     "labels": []
                 }
               ],
-              "ignore_labels": [
-                  "ignore-for-release"
-              ],
               "label_extractor": [
                 {
                   "pattern": "^(other|docs|doc|dependencies|deps|feat|feature|fix|bug|test|.*)",
