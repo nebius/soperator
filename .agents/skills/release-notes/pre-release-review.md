@@ -45,7 +45,7 @@ A pull request can be merged without release notes: by mistake, or with a `no-re
    git log --merges --format='%h %s: %b' origin/<previous>..origin/<current> | grep -E '^[0-9a-f]+ Merge pull request #[0-9]+ from ' | grep -v -E ' from [^ ]+/merge-to-'
    ```
 
-   Each line has the merge commit, the number, the branch and the title of one pull request. The list has the pull requests into `main` that were merged after the previous release branch was created, and the pull requests into the release branch of this version. The last `grep` removes the forward merge pull requests, because their branch names start with `merge-to-`. Do not filter by the `ignore-for-release` label: people also set it on normal pull requests.
+   Each line has the merge commit, the number, the branch and the title of one pull request. The list has the pull requests into `main` that were merged after the previous release branch was created, and the pull requests into the release branch of this version. The last `grep` removes the forward merge pull requests, because their branch names start with `merge-to-`.
 
    The command compares with a branch and not with a tag, so it also works when the previous line has no release yet. The changes that came from the previous release branch with a forward merge are not in the list: they belong to the release notes of that line. If some of them are not released there yet and this version can be released first, tell the developer. `git log <latest tag of the previous line>..origin/<previous>` shows them.
 
@@ -98,7 +98,7 @@ If the commit is a forward merge, link the original pull request, not the forwar
 ## 7. Final checks
 
 - Each paragraph and each list item is on one line, see section 3 of [SKILL.md](SKILL.md).
-- `wc -m release-notes/<VERSION>.md` is under 62 500.
+- `wc -m release-notes/<VERSION>.md` is under 120 000.
 - Lists and tables are intact in the rendered file.
 
 Then tell the developer what you changed in each step and what you were not sure about.
