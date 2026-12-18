@@ -18,8 +18,8 @@ const (
 	ubuntuDockerImage    = "cr.nebius.cloud/" + ubuntuImageRef
 
 	// Cluster-supported GPU diagnostic image; includes nvidia-smi for container GPU visibility.
-	// https://github.com/nebius/ml-containers/pull/127
-	gpuSmokeImageRef    = "ml-containers/training_diag:13.0.3-ubuntu24.04-20261116102346"
+	// https://github.com/nebius/ml-containers/pull/145
+	gpuSmokeImageRef    = "ml-containers/training_diag:13.4.3-ubuntu24.04-20261217145711"
 	gpuSmokeDockerImage = "cr.nebius.cloud/" + gpuSmokeImageRef
 	gpuSmokeEnrootImage = "docker://cr.nebius.cloud#" + gpuSmokeImageRef
 )

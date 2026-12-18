@@ -204,11 +204,50 @@ tests:
   - it: should build populateJail image for an explicit cudaVersion
     set:
       clusterName: test-cluster
-      cudaVersion: "12.9.0"
+      slurmVersion: "26.05.6-nebius-1"
+      cudaVersion: "13.0.3"
     asserts:
-      - matchRegex:
+      - equal:
           path: spec.populateJail.image
-          pattern: -cuda12\.9\.0$
+          value: "cr.nebius.cloud/soperator/populate_jail:5.0.1-slurm26.05.6-nebius-1-cuda13.0.3"
+
+  - it: should reject an unsupported Slurm and CUDA combination
+    set:
+      clusterName: test-cluster
+      slurmVersion: "26.05.6-nebius-1-build2"
+      cudaVersion: "13.0.3"
+    asserts:
+      - failedTemplate:
+          errorMessage: "unsupported Slurm/CUDA combination: 26.05.6-nebius-1-build2/13.0.3"
+
+  - it: should select all default images from slurmVersion
+    set:
+      clusterName: test-cluster
+      slurmVersion: "26.05.6-nebius-1"
+      cudaVersion: "13.0.3"
+    asserts:
+      - equal:
+          path: spec.slurmNodes.controller.slurmctld.image
+          value: "cr.nebius.cloud/soperator/controller_slurmctld:5.0.1-slurm26.05.6-nebius-1"
+      - equal:
+          path: spec.slurmNodes.login.sshd.image
+          value: "cr.nebius.cloud/soperator/login_sshd:5.0.1-slurm26.05.6-nebius-1"
+      - equal:
+          path: spec.slurmNodes.accounting.slurmdbd.image
+          value: "cr.nebius.cloud/soperator/controller_slurmdbd:5.0.1-slurm26.05.6-nebius-1"
+      - equal:
+          path: spec.slurmNodes.rest.rest.image
+          value: "cr.nebius.cloud/soperator/slurmrestd:5.0.1-slurm26.05.6-nebius-1"
+
+  - it: should preserve explicit image overrides
+    set:
+      clusterName: test-cluster
+      images:
+        slurmctld: "example.com/custom/slurmctld:test"
+    asserts:
+      - equal:
+          path: spec.slurmNodes.controller.slurmctld.image
+          value: "example.com/custom/slurmctld:test"
 
   - it: should use images.populateJail as is when set
     set:

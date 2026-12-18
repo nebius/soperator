@@ -3,6 +3,7 @@
 ARG JAIL_BASE_IMAGE
 # https://github.com/nebius/ml-containers/pull/129
 FROM ${JAIL_BASE_IMAGE} AS jail
+ARG CUDA_VERSION
 
 # Create directory for pivoting host's root
 RUN mkdir -m 555 /mnt/host
