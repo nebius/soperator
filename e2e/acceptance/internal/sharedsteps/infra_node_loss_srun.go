@@ -140,7 +140,7 @@ func parseSrunAttempts(output string) ([]srunAttempt, error) {
 			return nil, fmt.Errorf("parse short srun job report %q: output is missing", line)
 		}
 		values := map[string]string{}
-		for _, field := range strings.Fields(fields) {
+		for field := range strings.FieldsSeq(fields) {
 			key, value, _ := strings.Cut(field, "=")
 			values[key] = value
 		}
