@@ -1,5 +1,5 @@
 # ENVTEST_K8S_VERSION refers to the version of kubebuilder assets to be downloaded by envtest binary.
-ENVTEST_K8S_VERSION ?= 1.36.2
+ENVTEST_K8S_VERSION ?= 1.37.0
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -38,6 +38,8 @@ CHART_STORAGECLASSES						= $(CHART_PATH)/storageclasses
 CHART_BACKUP_CONFIG							= $(CHART_PATH)/soperator-backup-config
 
 SLURM_DEB_VERSION	= $(SLURM_VERSION)
+# Chart.yaml annotation that publishes SLURM_VERSION; helm push copies it to the OCI manifest of the chart.
+CHART_SLURM_VERSION_ANNOTATION	= slurm.nebius.ai/slurm-version
 
 NFS_VERSION	= $(NFS_VERSION_BASE)
 VERSION		= $(VERSION_BASE)
@@ -49,7 +51,7 @@ RELEASE_NOTES_FILE		= release-notes/$(VERSION_BASE).md
 IMAGE_REPO				= $(NEBIUS_REPO)
 
 # For version sync test
-VALUES_VERSION		= $(shell $(YQ) '.images.slurmctld' helm/slurm-cluster/values.yaml | awk -F':' '{print $$2}' | awk -F'-' '{print $$1}')
+VALUES_VERSION		= $(shell $(YQ) '.tag' helm/slurm-cluster/image-release.yaml | awk -F'-' '{print $$1}')
 NFS_CHART_VERSION	= $(shell $(YQ) '.version' helm/nfs-server/Chart.yaml)
 NFS_IMAGE_TAG		= $(shell $(YQ) '.image.tag' helm/nfs-server/values.yaml)
 
@@ -104,7 +106,7 @@ help: ## Display this help.
 manifests: controller-gen ## Generate WebhookConfiguration, ClusterRole and CustomResourceDefinition objects.
 	$(CONTROLLER_GEN) crd webhook paths=$(GENPATH) output:crd:artifacts:config=config/crd/bases
 	$(CONTROLLER_GEN) rbac:roleName=nodeconfigurator-role paths="./internal/rebooter/..." output:artifacts:config=config/rbac/nodeconfigurator/
-	$(CONTROLLER_GEN) rbac:roleName=manager-role paths="./internal/controller/clustercontroller/...;  ./internal/controller/topologyconfcontroller/...; ./internal/controller/nodeconfigurator/...; ./internal/controller/nodesetcontroller/...; ./internal/controller/updatecontroller/..." output:artifacts:config=config/rbac/clustercontroller/
+	$(CONTROLLER_GEN) rbac:roleName=manager-role paths="./internal/controller/clustercontroller/...;  ./internal/controller/topologyconfcontroller/...; ./internal/controller/nodeconfigurator/...; ./internal/controller/nodesetcontroller/...; ./internal/controller/updatecontroller/...; ./internal/controller/loginupdatecontroller/..." output:artifacts:config=config/rbac/clustercontroller/
 	$(CONTROLLER_GEN) rbac:roleName=soperator-checks-role paths="./internal/controller/soperatorchecks/..." output:artifacts:config=config/rbac/soperatorchecks/
 .PHONY: generate
 generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, and DeepCopyObject method implementations.
@@ -144,10 +146,12 @@ test-coverage: manifests generate fmt vet envtest ## Run tests and generate test
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter & yamllint
 	$(GOLANGCI_LINT) run
+	cd e2e && $(GOLANGCI_LINT) run --config=../.golangci.yaml
 
 .PHONY: lint-fix
 lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 	$(GOLANGCI_LINT) run --fix
+	cd e2e && $(GOLANGCI_LINT) run --config=../.golangci.yaml --fix
 
 .PHONY: helm
 helm: generate manifests kustomize helmify ## Update soperator Helm chart
@@ -221,7 +225,11 @@ get-operator-tag-version:
 get-image-version:
 	@echo '$(IMAGE_VERSION)'
 
-jail_base_image = ((strenv(CUDA_VERSION) | select(length > 0)) // .defaults.cudaByUbuntu[strenv(UBUNTU_VERSION)]) as $$cuda \
+# cudaByUbuntu accepts a version or an ordered list whose first entry is the default.
+cuda_versions = [.] | flatten(1)
+default_cuda = $(cuda_versions) | .[0]
+
+jail_base_image = ((strenv(CUDA_VERSION) | select(length > 0)) // (.defaults.cudaByUbuntu[strenv(UBUNTU_VERSION)] | $(default_cuda))) as $$cuda \
 	| select($$cuda | tag == "!!str" and length > 0) // error("missing default CUDA for Ubuntu \(strenv(UBUNTU_VERSION))") \
 	| .baseImages.slurmTrainingDiag \
 	| select(.repository | tag == "!!str" and length > 0) // error("missing jail base repository") \
@@ -263,8 +271,11 @@ get-pyxis-version: yq
 	@$(read_pyxis_version)
 
 validate_chart_defaults = . as $$r | (.versions.ubuntu | select(any_c(. == $$r.defaults.ubuntu)) // error("unsupported default Ubuntu: \($$r.defaults.ubuntu)")) \
-	| $$r.versions.ubuntu[] as $$os | $$r.defaults.cudaByUbuntu[$$os] as $$cuda \
-	| ($$r.versions.cuda | select(any_c(. == $$cuda)) // error("unsupported default CUDA \($$cuda) for Ubuntu \($$os)")) \
+	| $$r.versions.ubuntu[] as $$os | $$r.defaults.cudaByUbuntu[$$os] | $(cuda_versions) \
+	| select(length > 0 and length == (unique | length) and all_c(tag == "!!str" and length > 0)) \
+	  // error("expected a CUDA version or a non-empty list of distinct versions for Ubuntu \($$os)") \
+	| .[] as $$cuda \
+	| ($$r.versions.cuda | select(any_c(. == $$cuda)) // error("unsupported CUDA \($$cuda) for Ubuntu \($$os)")) \
 	| [$$r.baseImages.slurmTrainingDiag.variants[] | select(.slurm == $$r.versions.slurm[0] and .ubuntu == $$os and .cuda == $$cuda)] \
 	| select(length == 1) // error("expected one jail variant for Slurm \($$r.versions.slurm[0]), Ubuntu \($$os), CUDA \($$cuda)")
 
@@ -356,17 +367,20 @@ sync-version: validate-release ## Sync versions from file
 	@$(YQ) -i ".version = \"$(NFS_VERSION)\"" "$(CHART_NFS_SERVER_PATH)/Chart.yaml"
 	@$(YQ) -i ".appVersion = \"$(NFS_VERSION)\"" "$(CHART_NFS_SERVER_PATH)/Chart.yaml"
 	@# endregion helm chart versions
+
+	@# region helm chart Slurm version annotation
+	@echo 'Syncing Slurm version annotation of helm charts'
+	@# Double quotes keep the value a string even for a version like 26.05, annotations must be strings.
+	@$(YQ) -i ".annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" = \"$(SLURM_VERSION)\" | .annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" style=\"double\"" "$(CHART_CLUSTER_PATH)/Chart.yaml"
+	@$(YQ) -i ".annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" = \"$(SLURM_VERSION)\" | .annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" style=\"double\"" "$(CHART_FLUXCD_PATH)/Chart.yaml"
+	@# endregion helm chart Slurm version annotation
 #
+	@for chart in slurm-cluster nodesets soperator-activechecks; do \
+		cp hack/helm/_image-variant.tpl "helm/$$chart/templates/_image-variant.tpl" && \
+		$(YQ) '{"defaultUbuntu": .defaults.ubuntu, "cudaByUbuntu": (.defaults.cudaByUbuntu | .[] |= ($(default_cuda))), "variants": [.baseImages.slurmTrainingDiag.variants[] | select(.slurm == "$(SLURM_VERSION)") | {"ubuntu": .ubuntu, "cuda": .cuda}], "pyxis": .versions.libs.pyxis[0], "registry": "$(IMAGE_REPO)", "tag": "$(IMAGE_VERSION)"}' release.yaml > "helm/$$chart/image-release.yaml" || exit 1; \
+	done
 	@# region helm/slurm-cluster/values.yaml
 	@echo 'Syncing helm/slurm-cluster/values.yaml'
-	@$(YQ) -i '.cudaVersion = "$(DEFAULT_CUDA_VERSION)" | .cudaVersion style=""' helm/slurm-cluster/values.yaml
-	@$(SED_COMMAND) 's/\(\$$cudaVersion := default "\)[^"]*\(" .Values.cudaVersion\)/\1$(DEFAULT_CUDA_VERSION)\2/' helm/slurm-cluster/templates/slurm-cluster-cr.yaml
-	@$(YQ) -i ".images.slurmctld = \"$(IMAGE_REPO)/controller_slurmctld:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.slurmrestd = \"$(IMAGE_REPO)/slurmrestd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.slurmdbd = \"$(IMAGE_REPO)/controller_slurmdbd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.slurmd = \"$(IMAGE_REPO)/worker_slurmd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.sshd = \"$(IMAGE_REPO)/login_sshd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.munge = \"$(IMAGE_REPO)/munge:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.populateJailRepository = \"$(IMAGE_REPO)/populate_jail\"" "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.populateJailTag = \"$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.soperatorExporter = \"$(IMAGE_REPO)/soperator-exporter:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
@@ -377,22 +391,12 @@ sync-version: validate-release ## Sync versions from file
 	@# region helm/nodesets/values.yaml
 	@echo 'Syncing helm/nodesets/values.yaml'
 	@$(YQ) -i ".images.munge.repository = \"$(IMAGE_REPO)/munge\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".images.munge.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
 	@$(YQ) -i ".images.slurmd.repository = \"$(IMAGE_REPO)/worker_slurmd\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".images.slurmd.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].slurmd.image.repository = \"$(IMAGE_REPO)/worker_slurmd\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].slurmd.image.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].munge.image.repository = \"$(IMAGE_REPO)/munge\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].munge.image.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
 	@# endregion helm/nodesets/values.yaml
 
 	@# region helm/soperator-activechecks/values.yaml
+	@$(YQ) -i '.ncclTestsVersions = load("release.yaml").versions.libs.ncclTestsByCuda' helm/soperator-activechecks/values.yaml
 	@echo 'Syncing helm/soperator-activechecks/values.yaml'
-	@$(YQ) -i '.cudaVersion = "$(DEFAULT_CUDA_VERSION)" | .cudaVersion style="" | .ncclTestsVersions = load("release.yaml").versions.libs.ncclTestsByCuda' helm/soperator-activechecks/values.yaml
-	@$(YQ) -i ".images.munge = \"$(IMAGE_REPO)/munge:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
-	@$(YQ) -i ".images.k8sJob = \"$(IMAGE_REPO)/k8s_check_job:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
-	@$(YQ) -i ".images.sansible = \"$(IMAGE_REPO)/sansible:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
-	@$(YQ) -i ".images.slurmJob = \"$(IMAGE_REPO)/slurm_check_job:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
 	@# endregion helm/soperator-activechecks/values.yaml
 
 	@# region helm/nodeconfigurator/values.yaml
@@ -454,19 +458,6 @@ sync-version: validate-release ## Sync versions from file
 	@$(YQ) -i ".helmRelease.chart.version = \"$(OPERATOR_IMAGE_TAG)\"" "helm/soperator-fluxcd-bootstrap/values.yaml"
 	@# endregion helm/soperator-fluxcd-bootstrap/values.yaml
 
-	@# region fluxcd/environment/local
-	@echo 'Syncing fluxcd/environment/local/helmrelease.yaml'
-	@$(YQ) -i ".spec.chart.spec.chart = \"helm-soperator-fluxcd\"" "fluxcd/environment/local/helmrelease.yaml"
-	@$(YQ) -i ".spec.chart.spec.version = \"$(OPERATOR_IMAGE_TAG)\"" "fluxcd/environment/local/helmrelease.yaml"
-	@echo 'Syncing fluxcd/environment/local/values.yaml'
-	@$(YQ) -i ".soperator.version = \"$(OPERATOR_IMAGE_TAG)\"" "fluxcd/environment/local/values.yaml"
-	@$(YQ) -i ".slurmCluster.version = \"$(OPERATOR_IMAGE_TAG)\"" "fluxcd/environment/local/values.yaml"
-	@$(YQ) -i ".nfsServer.version = \"$(NFS_VERSION)\"" "fluxcd/environment/local/values.yaml"
-	@$(YQ) -i ".nfsServer.overrideValues.image.tag = \"$(NFS_VERSION)\"" "fluxcd/environment/local/values.yaml"
-	@echo 'Syncing fluxcd/environment/local/slurmCluster.yml'
-	@$(YQ) -i ".slurmCluster.version = \"$(OPERATOR_IMAGE_TAG)\"" "fluxcd/environment/local/slurmCluster.yml"
-	@# endregion fluxcd/environment/local
-
 	@# region internal/consts
 	@echo "Syncing $(GO_CONST_VERSION_FILE)"
 	@echo '// This file is generated by make sync-version.' >  $(GO_CONST_VERSION_FILE)
@@ -498,6 +489,8 @@ build: manifests generate fmt vet ## Build manager binary with native toolchain.
 run: manifests generate fmt vet ## Run a controller from your host with native toolchain.
 	IS_PROMETHEUS_CRD_INSTALLED=true IS_MARIADB_CRD_INSTALLED=true ENABLE_WEBHOOKS=false go run cmd/main.go \
 	 -log-level=debug -leader-elect=true -operator-namespace=soperator-system
+
+summarize_pushed_image = if [[ -n "$${GITHUB_STEP_SUMMARY:-}" ]]; then printf -- '- Pushed `%s`\n' "$(1)" >> "$$GITHUB_STEP_SUMMARY"; fi
 
 .PHONY: docker-build-and-push
 docker-build-and-push: ## Build and push docker images
@@ -547,10 +540,11 @@ endif
 	else \
 		CACHE_REF="$(IMAGE_REPO)/$(IMAGE_NAME):$(VERSION_BASE)-slurm$(SLURM_VERSION)-cache-$(ARCH)"; \
 	fi; \
+	image_ref="$(IMAGE_REPO)/$(IMAGE_NAME):$(IMAGE_VERSION)-$(ARCH)"; \
 	docker buildx build \
 		--platform $(PLATFORM) \
 		--target $(IMAGE_NAME) \
-		-t "$(IMAGE_REPO)/$(IMAGE_NAME):$(IMAGE_VERSION)-$(ARCH)" \
+		-t "$$image_ref" \
 		-f images/$(DOCKERFILE) \
 		--build-arg SLURM_VERSION="$(SLURM_VERSION)" \
 		--build-arg SLURM_DEB_VERSION="$(SLURM_DEB_VERSION)" \
@@ -560,7 +554,8 @@ endif
 		--cache-to=type=registry,ref=$${CACHE_REF},mode=max \
 		$(DOCKER_BUILD_ARGS) \
 		"$$@" \
-		.
+		.; \
+	$(call summarize_pushed_image,$$image_ref)
 
 .PHONY: docker-create-manifest
 docker-create-manifest: ## Create and push multi-arch manifest from per-arch tags
@@ -586,6 +581,7 @@ endif
 	done; \
 	echo "Sources:$$IMAGES"; \
 	docker buildx imagetools create -t "$$NEBIUS_MANIFEST" $$IMAGES; \
+	$(call summarize_pushed_image,$$NEBIUS_MANIFEST); \
 	if [ -n "$${REGISTRY_WARMING_FILE:-}" ]; then \
 	  printf '%s\n' "$$NEBIUS_MANIFEST" >> "$$REGISTRY_WARMING_FILE" || echo "::warning::Cannot record image for warming"; \
 	else \
@@ -601,6 +597,7 @@ endif
 	    GITHUB_MANIFEST="$$GITHUB_REPO:$(IMAGE_VERSION)"; \
 	    echo "Creating GitHub manifest: $$GITHUB_MANIFEST"; \
 	    docker buildx imagetools create -t "$$GITHUB_MANIFEST" $$IMAGES; \
+	    $(call summarize_pushed_image,$$GITHUB_MANIFEST); \
 	    docker buildx imagetools inspect "$$GITHUB_MANIFEST"; \
 	  fi; \
 	fi
@@ -631,67 +628,9 @@ deploy: manifests kustomize ## Deploy controller to the K8s cluster specified in
 	cd config/manager && $(KUSTOMIZE) edit set image controller=$(IMAGE_REPO)/slurm-operator:$(OPERATOR_IMAGE_TAG)
 	$(KUSTOMIZE) build config/default | $(KUBECTL) apply -f -
 
-.PHONY: deploy-flux
-# Match the bootstrap chart: Flux waits for each child release independently of the parent.
-deploy-flux: install-flux kustomize yq ## Deploy soperator via Flux CD to kind cluster (for local development)
-	@test "$(FLUX_VERSION)" = "2.9.6" || { echo "Update config/flux image overrides before using another Flux version." >&2; exit 1; }
-	@echo "Step 1: Installing Flux CD..."
-	@echo "Checking cluster connectivity..."
-	@if ! $(KUBECTL_CTX) cluster-info > /dev/null 2>&1; then \
-		echo "❌ Cannot connect to cluster '$(KIND_CONTEXT)'. Please ensure the cluster is running."; \
-		exit 1; \
-	fi
-	@echo "✅ Cluster is accessible"
-	@$(KUBECTL_CTX) wait --for=condition=Ready nodes --all --timeout=2m
-	@flux_work_dir="$$(mktemp -d)"; \
-	trap 'rm -rf -- "$$flux_work_dir"' EXIT; \
-	cp config/flux/kustomization.yaml "$$flux_work_dir/kustomization.yaml"; \
-	$(FLUX) install --export > "$$flux_work_dir/install.yaml"; \
-	if $(KUBECTL_CTX) get crd kustomizations.kustomize.toolkit.fluxcd.io >/dev/null 2>&1; then \
-		$(FLUX) migrate --context $(KIND_CONTEXT); \
-	fi; \
-	$(KUBECTL_CTX) apply -k "$$flux_work_dir"; \
-	$(KUBECTL_CTX) rollout status --namespace flux-system \
-		deployment/source-controller deployment/kustomize-controller \
-		deployment/helm-controller deployment/notification-controller --timeout=2m
-	@echo ""
-	@echo "Step 2: Determining OCI registry based on version..."
-	@OCI_REPO="oci://$(IMAGE_REPO)"; \
-	echo "Using OCI repository: $$OCI_REPO"; \
-	echo ""; \
-	echo "Step 3: Deploying Flux configuration for local environment..."; \
-	$(KUSTOMIZE) build fluxcd/environment/local | \
-		$(YQ) '(select(.kind == "HelmRelease" and .metadata.name == "soperator-fluxcd") | .spec) |= (.install.disableWait = true | .upgrade.disableWait = true)' - | \
-		sed "s|url: oci://cr.nebius.cloud/soperator.*|url: $$OCI_REPO|g" | \
-		$(KUBECTL_CTX) apply -f -; \
-	echo ""; \
-	echo "Step 4: Patching soperator-fluxcd-values ConfigMap with OCI repository..."; \
-	$(KUBECTL_CTX) get configmap soperator-fluxcd-values -n flux-system -o yaml | \
-		$(YQ) eval ".data.\"values.yaml\" |= (. | from_yaml | .helmRepository.soperator.url = \"$$OCI_REPO\" | to_yaml)" - | \
-		$(KUBECTL_CTX) apply -f -; \
-	echo ""; \
-	ARCH=$$(uname -m); \
-	if [ "$$ARCH" = "arm64" ] || [ "$$ARCH" = "aarch64" ]; then \
-		echo "ARM architecture detected, applying ARM-specific patch..."; \
-		$(KUBECTL_CTX) apply -f fluxcd/environment/local/arm-patch.yaml; \
-	fi
-	@echo ""
-	@echo "✅ Flux deployment completed!"
-	@echo ""
-	@echo "To check status, run:"
-	@echo "  kubectl --context $(KIND_CONTEXT) get helmreleases -n flux-system"
-	@echo "  kubectl --context $(KIND_CONTEXT) get helmrepositories -n flux-system"
-	@echo "  flux --context $(KIND_CONTEXT) get all -n flux-system"
-
 .PHONY: undeploy
 undeploy: ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
 	$(KUSTOMIZE) build config/default | $(KUBECTL) delete --ignore-not-found=$(ignore-not-found) -f -
-
-.PHONY: undeploy-flux
-undeploy-flux: install-flux kustomize ## Undeploy soperator from Flux CD
-	@echo "Removing Flux configuration..."
-	$(KUSTOMIZE) build fluxcd/environment/local | $(KUBECTL_CTX) delete --ignore-not-found=true -f -
-	@echo "✅ Flux configuration removed"
 
 ##@ Dependencies
 
@@ -714,13 +653,14 @@ FLUX			?= $(LOCALBIN)/flux
 
 ## Tool Versions
 KUSTOMIZE_VERSION			?= v5.8.1
-CONTROLLER_TOOLS_VERSION	?= v0.21.0
-ENVTEST_VERSION				?= v0.24.2-0.20260713111223-0f529e22d5c0
+CONTROLLER_TOOLS_VERSION	?= v0.22.0
+ENVTEST_VERSION				?= v0.25.3
 # Read by the GitHub CI workflow.
 GOLANGCI_LINT_VERSION		?= v2.14.0
 HELMIFY_VERSION				?= 0.4.20
 HELM_VERSION				?= v3.22.0
 HELM_UNITTEST_VERSION		?= 1.1.2
+OTEL_RELAY_HELM_VERSION		:= v4.2.4
 YQ_VERSION					?= 4.53.6
 MOCKERY_VERSION				?= 2.53.8
 KIND_VERSION				?= v0.33.0
@@ -777,7 +717,7 @@ release_fields = { \
     "VERSION_BASE": .versions.soperator, \
     "NFS_VERSION_BASE": .versions.nfsServer, \
     "SLURM_VERSION": .versions.slurm[0], \
-    "DEFAULT_CUDA_VERSION": (.defaults as $$d | $$d.cudaByUbuntu[$$d.ubuntu] // error("missing default CUDA for Ubuntu \($$d.ubuntu)")), \
+    "DEFAULT_CUDA_VERSION": (.defaults as $$d | ($$d.cudaByUbuntu[$$d.ubuntu] | $(default_cuda)) // error("missing default CUDA for Ubuntu \($$d.ubuntu)")), \
     "DEFAULT_UBUNTU_VERSION": .defaults.ubuntu, \
     "DEFAULT_PYXIS_VERSION": .versions.libs.pyxis[0], \
     "GITHUB_REPO": .registries.stable.github, \
@@ -830,9 +770,37 @@ install-flux: | $(LOCALBIN) ## Download flux CLI locally if necessary.
 .PHONY: helmtest check-helm install-helm install-unittest
 
 ## helm unittest: Run helm unittest for all charts
-helmtest: check-helm
+helmtest: check-helm yq
 	@echo "Running helm unittest"
-	@helm unittest $(CHART_PATH)/*/
+	@PATH="$(dir $(YQ)):$$PATH" helm unittest $(CHART_PATH)/*/
+
+.PHONY: test-helm-api
+test-helm-api: envtest install-flux ## Apply the rendered Flux charts to an isolated Kubernetes API server.
+	@if ! command -v helm >/dev/null 2>&1; then $(MAKE) install-helm; fi
+	KUBEBUILDER_ASSETS="$$($(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)"; \
+	export KUBEBUILDER_ASSETS; \
+	FLUX="$(FLUX)" go test -tags=helmapi -count=1 -v ./test/helmapi
+
+.PHONY: test-otel-relay
+test-otel-relay: ## Render the collector relays with the chart versions requested by the umbrella.
+	@set -e; \
+	platform="$$(go env GOHOSTOS)-$$(go env GOHOSTARCH)"; \
+	case "$$platform" in \
+		linux-amd64)  helm_sha=c306b46f719b0a4da32d0f78ee21bf90ce8d602f15b22ab753f0674d1670a7f3 ;; \
+		linux-arm64)  helm_sha=564de2191b881e9f71b5606b25345821ea1682f06ab90499d3ab22b530176da1 ;; \
+		darwin-amd64) helm_sha=6c163d687ca03c3b5c01928e53bbbcf9518278f47ce7a2f249a5a08e8bdaa2bc ;; \
+		darwin-arm64) helm_sha=d747eb4e28bd2727173d15b759fa0a17822291ec09db7ced3d55af290a3661a2 ;; \
+		*) echo "Unsupported Helm platform: $$platform" >&2; exit 1 ;; \
+	esac; \
+	tools_dir=$$(mktemp -d); \
+	trap 'rm -rf "$$tools_dir"' EXIT; \
+	( cd "$$tools_dir"; \
+		curl --retry 3 -fsSLo helm.tar.gz "https://get.helm.sh/helm-$(OTEL_RELAY_HELM_VERSION)-$$platform.tar.gz"; \
+		printf '%s  helm.tar.gz\n' "$$helm_sha" | shasum -a 256 -c -; \
+		tar -xzf helm.tar.gz "$$platform/helm"; \
+	); \
+	PATH="$$tools_dir/$$platform:$$PATH" OTEL_RELAY_PULL=1 \
+		go test -tags=helmapi -run '^TestOTelCollectorRelay$$' -count=1 -v ./test/helmapi
 
 check-helm:
 	@echo "Checking Helm installation..."

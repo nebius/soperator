@@ -95,12 +95,7 @@ func (s *TopologyLegacy) scontrolTopologyIsParsedIntoASwitchTree(ctx context.Con
 	}
 	workerNames := framework.WorkerNames(workers)
 
-	hostlists := make(map[string][]string)
-	expand := func(hostlist string) ([]string, error) {
-		return expandSlurmHostlist(ctx, s.runtime, hostlist, hostlists)
-	}
-
-	graph, err := parseTopology(raw, workerNames, expand)
+	graph, err := parseTopology(raw, workerNames, newCachedHostlistExpander(s.runtime).bind(ctx))
 	if err != nil {
 		return fmt.Errorf("parse topology: %w", err)
 	}
@@ -158,7 +153,7 @@ func (s *TopologyLegacy) aJobRunsOnAllAvailableWorkers(ctx context.Context) erro
 	}
 
 	s.reportedAddrs = make(map[string]string, len(names))
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -195,11 +190,6 @@ func (s *TopologyLegacy) eachTaskAddrMatchesTheTree() error {
 	return nil
 }
 
-// hostlistExpander turns a Slurm hostlist value that contains `[` into the
-// concrete list of hostnames. Production wires it to `scontrol show hostnames`;
-// tests with plain comma-separated values can pass nil.
-type hostlistExpander func(value string) ([]string, error)
-
 // parseTopology turns `scontrol show topology` output into a topologyGraph.
 // `allWorkers` is consulted only when a switch declares `Nodes=ALL`. `expand`
 // is only called for values containing `[`; plain comma-separated lists are
@@ -234,7 +224,7 @@ func parseTopology(raw string, allWorkers []string, expand hostlistExpander) (*t
 			return expand(value)
 		}
 		var out []string
-		for _, part := range strings.Split(value, ",") {
+		for part := range strings.SplitSeq(value, ",") {
 			part = strings.TrimSpace(part)
 			if part != "" {
 				out = append(out, part)
@@ -243,7 +233,7 @@ func parseTopology(raw string, allWorkers []string, expand hostlistExpander) (*t
 		return out, nil
 	}
 
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue

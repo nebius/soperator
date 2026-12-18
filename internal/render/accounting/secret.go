@@ -3,6 +3,7 @@ package accounting
 import (
 	"cmp"
 	"errors"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -203,9 +204,7 @@ func generateSlurmdbdConfig(
 
 func generateSlurmdbdConfigStorageParameters(accounting *values.SlurmAccounting) string {
 	spValues := map[string]string{}
-	for k, v := range accounting.ExternalDB.StorageParameters {
-		spValues[k] = v
-	}
+	maps.Copy(spValues, accounting.ExternalDB.StorageParameters)
 
 	if accounting.ExternalDB.TLS.ServerCASecretRef != "" {
 		spValues[StorageParameterSSLCACert] = consts.VolumeMountPathSlurmdbdSSLCACertificate + "/" +

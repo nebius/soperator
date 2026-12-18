@@ -11,7 +11,7 @@ Read the file from the start to the end as a reader who administers a cluster.
 - The preamble says what the release is about, and it is still true.
 - Each change is described once. Merge the texts of one feature that were added by several pull requests.
 - The text has no bugs that were added and fixed inside this version, and no changes that were reverted.
-- Each ⚠️ sentence says what to do. The preamble explains the markers that the file uses.
+- Each ⚠️ sentence about a change where the reader must act, or about an important change, says what to do. A small change of behavior can have the marker without it. The preamble explains the markers that the file uses.
 - The language is simple, and the options and commands are named exactly.
 - The file has no internal names.
 - If a section is too long to read, ask the developer if it should be split into subsections. Do not split it yourself.
@@ -38,7 +38,7 @@ After the change this command finds nothing. Check that the file of each link ex
 
 A pull request can be merged without release notes: by mistake, or with a `no-release-notes` label that was set wrongly. This step finds such changes.
 
-1. List the pull requests that are in this version and not in the previous release branch. `<previous>` is the release branch of the previous line, for example `soperator-release-5.0` for the version 5.1.0. `<current>` is the release branch of this version, or `main` if the branch is not created yet.
+1. List the pull requests that are in this version and not in the previous release branch. `<previous>` is the release branch of the previous line, for example `soperator-release-5.0` for the version 6.0.0. `<current>` is the release branch of this version, or `main` if the branch is not created yet.
 
    ```bash
    git fetch origin <previous> <current>

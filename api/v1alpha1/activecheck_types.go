@@ -59,6 +59,16 @@ type ActiveCheckSpec struct {
 	// +kubebuilder:default=true
 	RunAfterCreation *bool `json:"runAfterCreation,omitempty"`
 
+	// UpdateStrategy defines what should happen to ActiveCheck during its update.
+	// Current supported strategies are:
+	// - runOnJobSpecChange: starts a Job when the rendered CronJob's jobTemplate.spec changes
+	// - none: do nothing on update
+	//
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Enum=runOnJobSpecChange;none
+	// +kubebuilder:default="none"
+	UpdateStrategy ActiveCheckUpdateStrategy `json:"updateStrategy,omitempty"`
+
 	// NodeSelector defines the desired selector for the K8s nodes to place Slurm workers on
 	//
 	// NOTE: NodeSelector could not be set if Affinity is specified
@@ -111,6 +121,14 @@ type ActiveCheckSpec struct {
 	// +kubebuilder:validation:Optional
 	FailureReactions *Reactions `json:"failureReactions,omitempty"`
 }
+
+// ActiveCheckUpdateStrategy defines how an ActiveCheck runs after an update.
+type ActiveCheckUpdateStrategy string
+
+const (
+	ActiveCheckUpdateStrategyRunOnJobSpecChange ActiveCheckUpdateStrategy = "runOnJobSpecChange"
+	ActiveCheckUpdateStrategyNone               ActiveCheckUpdateStrategy = "none"
+)
 
 type Reactions struct {
 	// DrainSlurmNode enabling slurm node draining
@@ -226,6 +244,10 @@ type ActiveCheckStatus struct {
 	StatusMetadata  `json:",inline"`
 	K8sJobsStatus   ActiveCheckK8sJobsStatus   `json:"k8sJobsStatus,omitempty"`
 	SlurmJobsStatus ActiveCheckSlurmJobsStatus `json:"slurmJobsStatus,omitempty"`
+
+	// JobSpecHash identifies the last rendered job specification processed by the controller.
+	// +kubebuilder:validation:Optional
+	JobSpecHash string `json:"jobSpecHash,omitempty"`
 }
 
 type JobAndReason struct {

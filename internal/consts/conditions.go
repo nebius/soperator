@@ -13,9 +13,10 @@ const (
 
 	// ComputeMaintenanceConditionType is set by the platform while Compute maintenance is scheduled for the node.
 	ComputeMaintenanceConditionType corev1.NodeConditionType = "NebiusComputeMaintenanceScheduled"
-	// DeprecatedMaintenanceConditionType is the legacy condition that the platform deprecated in favor of
-	// ComputeMaintenanceConditionType. It is still read because clusters created before the platform enabled
-	// the new condition only get this one.
+	// DeprecatedMaintenanceConditionType is the legacy condition of the platform. Without
+	// ComputeMaintenanceConditionType next to it, it only reports maintenance of a single instance.
+	// Soperator deprecates reading it, but still does because clusters created before the platform
+	// enabled the new condition only get this one.
 	DeprecatedMaintenanceConditionType corev1.NodeConditionType = "NebiusMaintenanceScheduled"
 )
 

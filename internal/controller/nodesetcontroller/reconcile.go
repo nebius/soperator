@@ -595,7 +595,6 @@ func (r NodeSetReconciler) executeReconciliation(
 				desired, err := worker.RenderNodeSetStatefulSet(
 					nodeSetValues,
 					&secrets,
-					cluster.Spec.CgroupVersion,
 					clusterWithGPU,
 					topologyEnabled,
 				)

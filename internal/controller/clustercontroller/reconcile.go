@@ -573,6 +573,7 @@ type statusPatcher func(status *slurmv1.SlurmClusterStatus) bool
 const (
 	podTemplateField                             = ".spec.slurmNodes.exporter.exporter.podTemplateNameRef"
 	sshdLoginConfigMapField                      = ".spec.slurmNodes.login.sshdConfigMapRefName"
+	namespaceConfigMapField                      = ".spec.namespaceConfig.configMapRef.name"
 	accountingExternalDBPasswordSecretKeyField   = ".spec.slurmNodes.accounting.externalDB.passwordSecretKeyRef.Name"
 	accountingExternalDBTLSServerCASecretField   = ".spec.slurmNodes.accounting.externalDB.tls.serverCASecretRef"
 	accountingExternalDBTLSClientCertSecretField = ".spec.slurmNodes.accounting.externalDB.tls.clientCertSecretRef"
@@ -638,6 +639,14 @@ func (r *SlurmClusterReconciler) setupConfigMapIndexer(mgr ctrl.Manager) error {
 	indexers := map[string]func(*slurmv1.SlurmCluster) string{
 		sshdLoginConfigMapField: func(sc *slurmv1.SlurmCluster) string {
 			return sc.Spec.SlurmNodes.Login.SSHDConfigMapRefName
+		},
+		// A user-owned namespace.yaml ConfigMap gets its reconfigure key from this controller, so its
+		// edits have to reach it.
+		namespaceConfigMapField: func(sc *slurmv1.SlurmCluster) string {
+			if sc.Spec.NamespaceConfig == nil || sc.Spec.NamespaceConfig.ConfigMapRef == nil {
+				return ""
+			}
+			return sc.Spec.NamespaceConfig.ConfigMapRef.Name
 		},
 	}
 
@@ -729,6 +738,7 @@ func (r *SlurmClusterReconciler) findObjectsForConfigMap(
 	attachedSlurmClusters := &slurmv1.SlurmClusterList{}
 	matchingFields := []string{
 		sshdLoginConfigMapField,
+		namespaceConfigMapField,
 	}
 
 	var requests []reconcile.Request

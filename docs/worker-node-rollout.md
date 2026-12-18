@@ -150,8 +150,9 @@ sequenceDiagram
 ```
 
 The recognized node failure reasons are `Kill task failed`, `[compute_maintenance] node replacement process`,
-`[compute_maintenance] node reboot process`, `[node_problem]`, and `[hardware_problem]`. Reason matching uses the
-same precedence as the maintenance controller. A `[user_problem]` drain, a `[software_problem]` drain (for example
+`[compute_maintenance] node reboot process`, `[node_problem]`, and `[hardware_problem]`. A reason matches when it
+contains one of them, so `[compute_maintenance] node replacement process: nvlgroup maintenance` counts as well.
+Reason matching uses the same precedence as the maintenance controller. A `[user_problem]` drain, a `[software_problem]` drain (for example
 broken NVIDIA driver libraries in the jail) or a manual drain can remain in place while the worker is updated.
 
 The maintenance controller owns node replacement or reboot. For a health check failure it cordons the node

@@ -87,6 +87,10 @@ CronJobs create Kubernetes Jobs on schedule, which either run the check directly
 - **`spec.successfulJobsHistoryLimit`** *(int32)* — How many successful Job objects to retain.
 - **`spec.failedJobsHistoryLimit`** *(int32)* — How many failed Job objects to retain.
 - **`spec.runAfterCreation`** *(bool)* — Run once immediately after the CronJob is created.
+- **`spec.updateStrategy`** *(enum: `none`|`runOnJobSpecChange`, default: `none`)* — What to do when CronJob spec is updated.  
+  - `none` - do nothing  
+  - `runOnJobSpecChange` - trigger new job execution when the rendered Job template changes (schedule, suspend and history limits are ignored).
+    A script-only edit that keeps the same ConfigMap name leaves the rendered Job spec unchanged. This includes inline `slurmJobSpec.sbatchScript`, which the controller stores in a ConfigMap.
 - **`spec.dependsOn`** *(string[])* — Names of other ActiveChecks (same namespace) that must complete before this one runs.  
   A check will not run until dependencies with `runAfterCreation: true` have reached **Complete** status. For Slurm checks, **Skipped** is also treated as ready.
 
@@ -119,6 +123,9 @@ Affected nodes are derived from the Slurm job’s node list (`GetNodeList()`).
 
 ### `status` fields
 
+- `observedGeneration` — ActiveCheck generation last processed by the controller, including submission of any update-triggered Job.
+- `jobSpecHash` — Hash of the last processed rendered Job specification.
+
 #### `status.k8sJobsStatus`
 - **`lastTransitionTime`** *(time)* — Last status change.
 - **`lastJobScheduleTime`** *(time)* — Last CronJob schedule event.
@@ -142,7 +149,7 @@ Affected nodes are derived from the Slurm job’s node list (`GetNodeList()`).
     - `Failed` — Check failed (**failure reactions may apply**).
     - `Error` — Error in job submission or check implementation.
     - `Cancelled` — Check was cancelled.
-    - `Skipped` — Check intentionally did not submit a Slurm job (currently used for GPU-required checks on clusters without GPU nodes).
+    - `Skipped` — Check intentionally did not submit a Slurm job: a per-worker check found no eligible node, for example a GPU-required check on a cluster without available GPU nodes.
 - **`lastRunFailJobsAndReasons`** *(array)* — List of `{ jobID, reason }` for failed jobs in the last run.
 - **`lastRunErrorJobsAndReasons`** *(array)* — List of `{ jobID, reason }` for error jobs in the last run.
 - **`lastRunCancelledJobs`** *(array)* — List of job IDs for cancelled jobs in the last run.
@@ -169,7 +176,8 @@ In both cases, the Active Check Controller creates a CronJob (1:1 with CR) which
 - The CronJob spawns a Kubernetes Job that **submits a Slurm batch job**.
 - Batch may contain one or many Slurm jobs.
 - Logs are written under `/opt/soperator-outputs/local/slurm_jobs/` — node-local on the worker that ran the job.
-- GPU-required Slurm checks are skipped before `sbatch` when the Slurm base config exists and declares no GPU nodes.
+- A per-worker check (`eachWorkerJobs`) that requests GPUs must set the `ACTIVE_CHECK_REQUIRES_GPU=true` environment variable in its job container, however it requests them (for example through `SBATCH_GPUS_PER_NODE`). It is then submitted to GPU nodes only. Nothing is inferred from the sbatch script.
+- A per-worker check is skipped when no node is eligible to run it: all candidate nodes are down, drained, reserved or powered down, or a GPU-required check runs on a cluster without GPU nodes.
 - After the run completes, the Jobs Controller may apply success/failure reactions (see [Reactions fields (spec)](#reactions-fields-spec)); affected nodes come from Slurm’s `GetNodeList()`.
 
 #### Slurm job submission modes
@@ -239,6 +247,7 @@ Active Checks are primarily managed by three controllers. Together they implemen
     - Requeues reconciliation until Slurm cluster is available, not in maintenance, and all required checks from `dependsOn` have finished successfully.
     - Render and reconcile the CronJob (and ConfigMap if needed).
     - Optionally trigger an immediate run if `runAfterCreation` is set and no prior transition exists.
+    - If `updateStrategy` is `runOnJobSpecChange`, trigger a new run when the rendered Job specification changes, using the freshly rendered template.
 2. On delete:
     - Clean up the CronJob and inline-script ConfigMap (if any).
     - Remove the finalizer.

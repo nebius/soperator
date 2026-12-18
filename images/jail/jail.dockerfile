@@ -1,7 +1,7 @@
 # syntax=docker.io/docker/dockerfile-upstream:1.20.0
 
 ARG JAIL_BASE_IMAGE
-# https://github.com/nebius/ml-containers/pull/129
+
 FROM ${JAIL_BASE_IMAGE} AS jail
 
 # Create directory for pivoting host's root

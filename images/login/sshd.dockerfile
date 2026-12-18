@@ -15,7 +15,6 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux \
     go build -trimpath -ldflags='-s -w' -o soperator-docker-proxy ./cmd/soperator-docker-proxy
 
-# https://github.com/nebius/ml-containers/pull/124
 FROM ${NEUBUNTU_BASE_IMAGE} AS login_pam_builder
 
 RUN apt-get update && \
@@ -31,7 +30,6 @@ RUN /bin/bash /usr/src/pam-soperator-jail/build_pam_soperator_jail.sh \
     /usr/src/pam-soperator-jail/pam_soperator_jail.c \
     /out
 
-# https://github.com/nebius/ml-containers/pull/129
 FROM ${SLURM_BASE_IMAGE} AS login_sshd
 
 ARG SLURM_VERSION

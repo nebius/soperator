@@ -41,6 +41,7 @@ on:
         options:
           - "@auto-gpu"
           - "@auto-cpu"
+          - "@auto-cpu-ubuntu-26-04"
           - MAN_H100
           - MAN_H200
           - MAN_H100_H200
@@ -48,6 +49,7 @@ on:
           - MDC_B200
           - UK_B300
           - KCS_CPU
+          - KCS_CPU_UBUNTU_26_04
       run_unstable_tests:
         description: "Run acceptance scenarios tagged @unstable"
         required: false
@@ -180,6 +182,7 @@ jobs:
     outputs:
       profile_name: ${{ steps.resolve.outputs.profile_name }}
       profile_yaml: ${{ steps.resolve.outputs.profile_yaml }}
+      ubuntu_version: ${{ steps.resolve.outputs.ubuntu_version }}
       nebius_project_id: ${{ steps.resolve.outputs.nebius_project_id }}
       nebius_region: ${{ steps.resolve.outputs.nebius_region }}
       nebius_tenant_id: ${{ steps.resolve.outputs.nebius_tenant_id }}
@@ -196,7 +199,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install GO
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: "go.mod"
           cache: false
@@ -340,7 +343,7 @@ jobs:
             --input - <<<"$payload"
 
       - name: Install GO
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: "go.mod"
           cache: false
@@ -607,6 +610,8 @@ jobs:
 
       - name: Acceptance Tests
         id: acceptance
+        env:
+          E2E_EXPECTED_UBUNTU_VERSION: ${{ needs.resolve-profile.outputs.ubuntu_version }}
         timeout-minutes: 300
         shell: bash
         run: |

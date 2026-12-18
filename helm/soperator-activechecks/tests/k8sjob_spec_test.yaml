@@ -293,7 +293,7 @@ tests:
             name: SLURM_CLUSTER_REF_NAME
             value: test-cluster
 
-  - it: should fail when CUDA version is not in ncclTestsVersions map
+  - it: should reject an undeclared Ubuntu and CUDA pair
     set:
       slurmClusterRefName: test-cluster
       cudaVersion: "99.0.0"
@@ -322,4 +322,4 @@ tests:
               command: ["echo", "test"]
     asserts:
       - failedTemplate:
-          errorMessage: "ncclTestsVersions must contain an entry for CUDA 99.0.0, or set ncclTestsVersion explicitly"
+          errorMessage: "unsupported Ubuntu 24.04 / CUDA 99.0.0"

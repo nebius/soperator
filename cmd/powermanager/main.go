@@ -508,8 +508,8 @@ func parseNodeRange(nodeRange string) ([]NodeRef, error) {
 func parseRangeSpec(spec string) ([]int32, error) {
 	var result []int32
 
-	parts := strings.Split(spec, ",")
-	for _, part := range parts {
+	parts := strings.SplitSeq(spec, ",")
+	for part := range parts {
 		part = strings.TrimSpace(part)
 		if strings.Contains(part, "-") {
 			rangeParts := strings.SplitN(part, "-", 2)

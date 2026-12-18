@@ -169,7 +169,7 @@ func TestWorkerMK8sDedicatedPods(t *testing.T) {
 
 func readyWorkerMK8sHost(name, group string) corev1.Node {
 	return corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(name + "-uid"), Labels: map[string]string{workerMK8sGroupLabel: group}},
+		ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(name + "-uid"), Labels: map[string]string{mk8sNodeGroupLabel: group}},
 		Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}},
 	}
 }
@@ -443,6 +443,10 @@ func (r *workerMK8sTestRuntime) WaitFor(ctx context.Context, _ string, _, _ time
 	for range 5 {
 		r.polls++
 		done, err := condition(ctx)
+		var permanent *framework.PermanentError
+		if errors.As(err, &permanent) {
+			return err
+		}
 		if done && err == nil {
 			return nil
 		}

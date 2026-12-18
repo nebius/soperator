@@ -1,5 +1,6 @@
 Feature: Login autoscaling
-  @heavy @soperator_version_>=5.0.0
+  # Sequential: Changes shared login scaling and loads the login endpoint used by other scenarios.
+  @heavy @soperator_version_>=5.0.0 @sequential
   Scenario: Login pods scale up without automatic pod scale-down
     Given login autoscaling is configured but disabled
     When login autoscaling is enabled through Helm values

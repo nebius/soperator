@@ -22,7 +22,8 @@ type NodeSetDef struct {
 	LocalNVMe        *LocalNVMeDef `json:"local_nvme,omitempty"`
 }
 
-// PartitionDef adds a partition referencing worker NodeSets in the profile.
+// PartitionDef adds a partition spanning the named worker NodeSets.
+// The main, hidden, and per-NodeSet partitions are generated independently.
 type PartitionDef struct {
 	Name     string   `json:"name"`
 	NodeSets []string `json:"nodesets"`
@@ -52,6 +53,7 @@ const LabelPrefix = "@"
 
 var (
 	labelRe              = regexp.MustCompile(`^[a-z][a-z0-9._-]*$`)
+	partitionNameRe      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 	localNVMEMountPathRe = regexp.MustCompile(`^/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
 )
 
@@ -66,6 +68,7 @@ func NormalizeLabel(label string) string {
 // JSON tags are required by sigs.k8s.io/yaml.
 type Profile struct {
 	AllowedBranches  []string         `json:"allowed_branches,omitempty"`
+	UbuntuVersion    string           `json:"ubuntu_version,omitempty"`
 	NebiusProjectID  string           `json:"nebius_project_id"`
 	NebiusRegion     string           `json:"nebius_region"`
 	NebiusTenantID   string           `json:"nebius_tenant_id"`
@@ -138,6 +141,9 @@ func (p *Profile) Validate() error {
 		if ns.Platform == "" {
 			return fmt.Errorf("nodeset[%d] %q: platform is required", i, ns.Name)
 		}
+		if p.UbuntuVersion == "26.04" && !strings.HasPrefix(ns.Platform, "cpu-") {
+			return fmt.Errorf("Ubuntu 26.04 requires CPU-only nodesets, %q uses %q", ns.Name, ns.Platform)
+		}
 		if ns.Preset == "" {
 			return fmt.Errorf("nodeset[%d] %q: preset is required", i, ns.Name)
 		}
@@ -163,19 +169,17 @@ func (p *Profile) Validate() error {
 		}
 		seen[ns.Name] = struct{}{}
 	}
-	partitionNames := make(map[string]struct{}, len(p.Partitions))
+
+	partitionNames := map[string]struct{}{"main": {}, "hidden": {}}
+	for name := range seen {
+		partitionNames[name] = struct{}{}
+	}
 	for i, partition := range p.Partitions {
-		if partition.Name == "" {
-			return fmt.Errorf("partition[%d]: name is required", i)
+		if !partitionNameRe.MatchString(partition.Name) {
+			return fmt.Errorf("partition[%d]: name %q must match %s", i, partition.Name, partitionNameRe)
 		}
-		if strings.EqualFold(partition.Name, "main") || strings.EqualFold(partition.Name, "hidden") {
-			return fmt.Errorf("partition[%d]: name %q is reserved", i, partition.Name)
-		}
-		if _, ok := partitionNames[partition.Name]; ok {
-			return fmt.Errorf("partition[%d]: duplicate name %q", i, partition.Name)
-		}
-		if _, ok := seen[partition.Name]; ok {
-			return fmt.Errorf("partition[%d]: name %q conflicts with a worker partition", i, partition.Name)
+		if _, exists := partitionNames[partition.Name]; exists {
+			return fmt.Errorf("partition[%d]: duplicate or generated partition name %q", i, partition.Name)
 		}
 		partitionNames[partition.Name] = struct{}{}
 		if len(partition.NodeSets) == 0 {
@@ -183,10 +187,10 @@ func (p *Profile) Validate() error {
 		}
 		refs := make(map[string]struct{}, len(partition.NodeSets))
 		for _, name := range partition.NodeSets {
-			if _, ok := seen[name]; !ok {
+			if _, exists := seen[name]; !exists {
 				return fmt.Errorf("partition[%d] %q: unknown nodeset %q", i, partition.Name, name)
 			}
-			if _, ok := refs[name]; ok {
+			if _, exists := refs[name]; exists {
 				return fmt.Errorf("partition[%d] %q: duplicate nodeset %q", i, partition.Name, name)
 			}
 			refs[name] = struct{}{}

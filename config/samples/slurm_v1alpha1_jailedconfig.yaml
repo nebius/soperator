@@ -4,6 +4,16 @@ metadata:
   labels:
     app.kubernetes.io/name: slurm-operator
     app.kubernetes.io/managed-by: kustomize
+    # The name of the SlurmCluster whose sconfigcontroller writes the files.
+    app.kubernetes.io/instance: soperator
   name: jailedconfig-sample
 spec:
-  # TODO(user): Add fields here
+  # The listed keys of the ConfigMap are written into the jail at their paths.
+  # Slurm is reconfigured when the ConfigMap carries the annotations
+  # slurm.nebius.ai/reconfigure-immediate-key or slurm.nebius.ai/reconfigure-deferred-key
+  # and their values change; without them the files are only written.
+  configMap:
+    name: jailedconfig-sample
+  items:
+    - key: example.conf
+      path: /etc/slurm/example.conf

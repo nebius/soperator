@@ -55,6 +55,8 @@ logger: logging.Logger = logging.getLogger(__name__)
 # Constants
 SLURM_CONFIG_LINK_SOURCE: Path = Path("/mnt/jail/etc/slurm")
 SLURM_CONFIG_LINK_TARGET: Path = Path("/etc/slurm")
+JAIL_ETC_PATH: Path = Path("/mnt/jail/etc")
+ETC_PATH: Path = Path("/etc")
 SLURM_CONFIG_PATH: Path = Path("/etc/slurm/slurm_base.conf.noedit")
 SLURM_TOPOLOGY_YAML_PATH: Path = Path("/etc/slurm/topology.yaml")
 
@@ -121,6 +123,21 @@ def get_from_env_required(name: str) -> str:
 # region Controller readiness functions
 
 
+def create_nss_symlinks() -> None:
+    """Use the jail's user and group database before running Slurm commands."""
+    for name in ("passwd", "group"):
+        source = JAIL_ETC_PATH / name
+        if not source.is_file():
+            raise FileNotFoundError(f"Missing jail account file: {source}")
+
+    for name in ("passwd", "group"):
+        source = JAIL_ETC_PATH / name
+        target = ETC_PATH / name
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+        target.symlink_to(source)
+
+
 def create_slurm_config_symlink() -> None:
     """Create symlink to Slurm configs from jail mount."""
     source: Path = Path(SLURM_CONFIG_LINK_SOURCE)
@@ -158,6 +175,7 @@ def wait_for_controller() -> None:
     logger.info("Waiting for Slurm controller to be ready...")
     logger.info("Max attempts: %d, Poll interval: %ds", max_attempts, poll_interval)
 
+    create_nss_symlinks()
     create_slurm_config_symlink()
 
     logger.info("Checking slurmctld readiness...")

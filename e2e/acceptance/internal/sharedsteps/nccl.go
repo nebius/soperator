@@ -5,8 +5,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -67,12 +65,7 @@ func (s *NCCL) CleanupAndReset(context.Context) {
 }
 
 func (s *NCCL) selectIdleGPUWorkers(ctx context.Context) error {
-	snapshot, err := s.selector.Snapshot(ctx)
-	if err != nil {
-		return fmt.Errorf("inspect workers for NCCL validation: %w", err)
-	}
-
-	workers, err := pickIdleGPUWorkers(snapshot, ncclWorkerCount)
+	workers, err := selectIdleGPUWorkers(ctx, s.selector, ncclWorkerCount, true)
 	if err != nil {
 		return framework.SkipIfInsufficientWorkers(s.runtime, err)
 	}
@@ -87,7 +80,7 @@ func (s *NCCL) runNCCLTest(ctx context.Context) error {
 	}
 
 	command := ncclTestCommand(s.workers)
-	s.output, s.runErr = s.runtime.Jail().Run(ctx, command)
+	s.output, s.runErr = framework.NewSlurmClient(s.runtime).RunReservationUtility(ctx, "", "bash", "-c", command)
 	if err := writeNCCLOutputArtifact(ctx, s.output); err != nil {
 		return err
 	}
@@ -132,9 +125,8 @@ func writeNCCLOutputArtifact(ctx context.Context, output string) error {
 	if !ok {
 		return nil
 	}
-	artifactPath := filepath.Join(artifacts.RunnerDir, ncclOutputFilename)
-	if err := os.WriteFile(artifactPath, []byte(output), 0o644); err != nil {
-		return fmt.Errorf("write NCCL output artifact %q: %w", artifactPath, err)
+	if err := artifacts.WriteRunnerFile(ncclOutputFilename, output); err != nil {
+		return fmt.Errorf("write NCCL output artifact: %w", err)
 	}
 	return nil
 }

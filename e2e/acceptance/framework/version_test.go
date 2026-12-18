@@ -21,7 +21,7 @@ func TestSoperatorVersionBeforeFive(t *testing.T) {
 	assert.True(t, SoperatorVersionBeforeFive("4.0.2"))
 	assert.True(t, SoperatorVersionBeforeFive("4.1.5"))
 	assert.False(t, SoperatorVersionBeforeFive("5.0.0"))
-	assert.False(t, SoperatorVersionBeforeFive("5.1.0"))
+	assert.False(t, SoperatorVersionBeforeFive("6.0.0"))
 	assert.False(t, SoperatorVersionBeforeFive(""))
 	assert.True(t, SoperatorVersionBeforeFive("4.1.5-reb85d0e5"))
 }

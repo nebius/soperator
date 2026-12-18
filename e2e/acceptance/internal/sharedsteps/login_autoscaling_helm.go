@@ -84,8 +84,12 @@ func (s *LoginAutoscaling) updateLoginHelmValues(ctx context.Context, size int32
 			values = make(map[string]any)
 		}
 
-		sizePath := []string{"slurmCluster", "overrideValues", "slurmNodes", "login", "size"}
-		enabledPath := []string{"slurmCluster", "overrideValues", "slurmNodes", "login", "autoscaling", "enabled"}
+		valuesKey := "values"
+		if strings.HasPrefix(s.info.TargetSoperatorVersion, "5.0.") {
+			valuesKey = "overrideValues"
+		}
+		sizePath := []string{"slurmCluster", valuesKey, "slurmNodes", "login", "size"}
+		enabledPath := []string{"slurmCluster", valuesKey, "slurmNodes", "login", "autoscaling", "enabled"}
 		if restore {
 			restoreLoginHelmValue(values, s.initialHelmValues, sizePath)
 			restoreLoginHelmValue(values, s.initialHelmValues, enabledPath)
@@ -204,7 +208,7 @@ func (s *LoginAutoscaling) waitForLoginConfig(ctx context.Context, size int32, e
 	return s.runtime.WaitFor(ctx, "SlurmCluster login configuration from Helm",
 		loginAutoscalingTimeout, framework.DefaultPollInterval,
 		func(waitCtx context.Context) (bool, error) {
-			var cluster kubeobjects.LoginAutoscalingCluster
+			var cluster kubeobjects.SlurmCluster
 			if err := s.kubectl.GetJSON(waitCtx, &cluster, "get", "slurmcluster", s.info.SlurmClusterName,
 				"-n", framework.SoperatorNamespace, "-o", "json"); err != nil {
 				return false, err
@@ -214,7 +218,7 @@ func (s *LoginAutoscaling) waitForLoginConfig(ctx context.Context, size int32, e
 		})
 }
 
-func (s *LoginAutoscaling) validateLoginAutoscalingConfig(cluster kubeobjects.LoginAutoscalingCluster, size int32, enabled bool) error {
+func (s *LoginAutoscaling) validateLoginAutoscalingConfig(cluster kubeobjects.SlurmCluster, size int32, enabled bool) error {
 	login := cluster.Spec.SlurmNodes.Login
 	var autoscaling struct {
 		Enabled   *bool `json:"enabled"`

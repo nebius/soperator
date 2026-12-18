@@ -87,9 +87,7 @@ func (s *EnrootContainers) RegisterSteps(sc *godog.ScenarioContext) {
 }
 
 func (s *EnrootContainers) CleanupAndReset(ctx context.Context) {
-	if cleanupErr := s.cancelCurrentJob(ctx); cleanupErr != nil {
-		s.runtime.Logf("cleanup: cancel enroot job: %v", cleanupErr)
-	}
+	cancelUnreservedJob(ctx, s.runtime, s.slurm, s.job.ID, enrootStopTimeout)
 	s.workers = nil
 	s.connectionWorker = framework.WorkerInfo{}
 	s.job = framework.SbatchJob{}
@@ -101,7 +99,7 @@ func (s *EnrootContainers) CleanupAndReset(ctx context.Context) {
 	s.enrootDataPath = ""
 	if s.sshEnrootImagePath != "" {
 		if cleanupErr := s.removeEnrootSSHImage(ctx); cleanupErr != nil {
-			s.runtime.Logf("cleanup: remove imported Enroot SSH image: %v", cleanupErr)
+			reportCleanupErrorf(ctx, s.runtime, "remove imported Enroot SSH image: %w", cleanupErr)
 		}
 	}
 	if s.sshIdentitySet {
@@ -112,7 +110,7 @@ func (s *EnrootContainers) CleanupAndReset(ctx context.Context) {
 			enrootSSHKeyName,
 			enrootSSHKeyComment,
 		); cleanupErr != nil {
-			s.runtime.Logf("cleanup: remove Enroot SSH test identity: %v", cleanupErr)
+			reportCleanupErrorf(ctx, s.runtime, "remove Enroot SSH test identity: %w", cleanupErr)
 		}
 	}
 	s.sshEnrootOutput = ""
@@ -163,7 +161,7 @@ func (s *EnrootContainers) theUserImportsAnEnrootImageOverSSH(ctx context.Contex
 		"install -d -m 0700 %s && enroot import --output %s %s",
 		framework.ShellQuote(path.Dir(s.sshEnrootImagePath)),
 		framework.ShellQuote(s.sshEnrootImagePath),
-		framework.ShellQuote(enrootLifecycleImage),
+		framework.ShellQuote(imagesForRun(ctx).enroot),
 	)
 	if _, err := s.runEnrootSSHCommand(ctx, remoteCommand); err != nil {
 		return fmt.Errorf("import Enroot image over SSH on %s node: %w", target, err)
@@ -287,6 +285,9 @@ func (s *EnrootContainers) anEnrootImageArtifactIsPresentOnAWorker(ctx context.C
 			s.runtime.Logf("enroot containers: tracked squashfs path=%s", s.squashPath)
 			return true, nil
 		})
+	if err != nil {
+		collectWorkerDiagnostics(ctx, s.runtime, s.workers, enrootFailureDiagnostics(s.job))
+	}
 	return framework.AnnotateWithJobLog(ctx, s.runtime, s.slurm, s.job, err)
 }
 
@@ -367,7 +368,7 @@ func (s *EnrootContainers) anEnrootGPUSmokeJobIsSubmittedOnOneGPUWorker(ctx cont
 	s.connectionWorker = workers[0]
 
 	wrap := fmt.Sprintf("NVIDIA_DRIVER_CAPABILITIES=utility srun --container-image=%s nvidia-smi -L",
-		framework.ShellQuote(gpuSmokeEnrootImage),
+		framework.ShellQuote(imagesForRun(ctx).gpuEnroot),
 	)
 	job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
 		JobName:      "e2e-enroot-gpu-smoke",
@@ -410,7 +411,7 @@ func (s *EnrootContainers) submitEnrootLifecycleJob(ctx context.Context, jobName
 	}
 
 	wrap := fmt.Sprintf("srun --container-image=%s %s",
-		framework.ShellQuote(enrootLifecycleImage),
+		framework.ShellQuote(imagesForRun(ctx).enroot),
 		framework.BashLC(containerLifecycleCommand),
 	)
 	job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
@@ -606,7 +607,7 @@ func (s *EnrootContainers) expectedSquashArtifactExists(ctx context.Context) (bo
 }
 
 func (s *EnrootContainers) expectedLifecycleSquashPath(ctx context.Context) (string, error) {
-	digest, err := s.enrootImageDigest(ctx, enrootLifecycleImage)
+	digest, err := s.enrootImageDigest(ctx, imagesForRun(ctx).enroot)
 	if err != nil {
 		return "", err
 	}
@@ -623,7 +624,7 @@ func (s *EnrootContainers) enrootImageDigest(ctx context.Context, image string) 
 	if err != nil {
 		return "", err
 	}
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		candidate := strings.TrimSpace(line)
 		if strings.HasPrefix(candidate, "sha256:") {
 			return candidate, nil

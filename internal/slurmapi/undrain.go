@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 
 	api "github.com/SlinkyProject/slurm-client/api/v0044"
 )
@@ -16,10 +17,8 @@ func (c *client) UndrainNodes(ctx context.Context, nodeNames []string) error {
 	if len(nodeNames) == 0 {
 		return fmt.Errorf("undrain nodes: node names are required")
 	}
-	for _, name := range nodeNames {
-		if name == "" {
-			return fmt.Errorf("undrain nodes: node name is empty")
-		}
+	if slices.Contains(nodeNames, "") {
+		return fmt.Errorf("undrain nodes: node name is empty")
 	}
 
 	states := []api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateUNDRAIN}

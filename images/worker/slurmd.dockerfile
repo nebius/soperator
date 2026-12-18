@@ -15,7 +15,6 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux \
     go build -trimpath -ldflags='-s -w' -o soperator-docker-proxy ./cmd/soperator-docker-proxy
 
-# https://github.com/nebius/ml-containers/pull/124
 FROM ${NEUBUNTU_BASE_IMAGE} AS worker_pam_builder
 
 RUN apt-get update && \
@@ -31,7 +30,6 @@ RUN /bin/bash /usr/src/pam-soperator-jail/build_pam_soperator_jail.sh \
     /usr/src/pam-soperator-jail/pam_soperator_jail.c \
     /out
 
-# https://github.com/nebius/ml-containers/pull/129
 FROM ${SLURM_BASE_IMAGE} AS worker_slurmd
 
 ARG SLURM_VERSION
@@ -167,6 +165,9 @@ RUN rm -rf /home
 
 # Delete SSH "message of the day" scripts because they aren't needed on worker nodes
 RUN rm -rf /etc/update-motd.d
+
+# Apply the mounted worker limits after distribution defaults such as 10-coredump-debian.conf.
+RUN ln -s /etc/security/limits.conf /etc/security/limits.d/99-soperator-worker.conf
 
 # Install the native PAM module that places each SSH session in its own mount
 # namespace and pivots it into /mnt/jail. Worker SSH sessions intentionally do

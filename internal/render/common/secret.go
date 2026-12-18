@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"maps"
 
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
@@ -149,15 +150,9 @@ func collectSshdKeyPairsData() (map[string][]byte, error) {
 	}
 
 	allKeys := make(map[string][]byte)
-	for k, v := range ecdsaKeys {
-		allKeys[k] = v
-	}
-	for k, v := range ed25519Keys {
-		allKeys[k] = v
-	}
-	for k, v := range rsaKeys {
-		allKeys[k] = v
-	}
+	maps.Copy(allKeys, ecdsaKeys)
+	maps.Copy(allKeys, ed25519Keys)
+	maps.Copy(allKeys, rsaKeys)
 	return allKeys, nil
 }
 

@@ -6,24 +6,19 @@ import check_patch_nfs
 
 
 class NFSInputsTest(unittest.TestCase):
-    def test_explicit_empty_overrides_are_valid(self):
-        for value in (None, {}):
-            with self.subTest(value=value):
-                umbrella = {"nfsServer": {"overrideValues": value, "values": {"storage": {"size": "721Gi"}}}}
-                with patch.object(check_patch_nfs, "read_yaml", return_value=[umbrella]):
-                    self.assertEqual(check_patch_nfs.nfs_overrides(b"", "ref:values.yaml"), {})
+    def test_reads_nfs_server_values(self):
+        for value in (None, {}, {"storage": {"size": "100Gi"}}):
+            umbrella = {"nfsServer": {"valuesFrom": [], "values": value}}
+            with self.subTest(value=value), patch.object(check_patch_nfs, "read_yaml", return_value=[umbrella]):
+                self.assertEqual(check_patch_nfs.nfs_overrides(b"", "ref:values.yaml"), value or {})
 
-    def test_reads_only_override_values(self):
-        overrides = {"storage": {"size": "100Gi"}}
-        umbrella = {"nfsServer": {"overrideValues": overrides, "values": False}}
-        with patch.object(check_patch_nfs, "read_yaml", return_value=[umbrella]):
-            self.assertEqual(check_patch_nfs.nfs_overrides(b"", "ref:values.yaml"), overrides)
-
-    def test_missing_or_unrecognized_override_values_fail(self):
+    def test_missing_or_unsupported_nfs_inputs_fail(self):
         for values, expected in (
             ({"relocatedNfs": {}}, "expected an nfsServer mapping"),
-            ({"nfsServer": {"values": {}}}, "expected nfsServer.overrideValues"),
-            ({"nfsServer": {"overrideValues": False}}, "expected nfsServer.overrideValues to be a mapping or null"),
+            ({"nfsServer": {"valuesFrom": []}}, "expected nfsServer.values"),
+            ({"nfsServer": {"valuesFrom": [], "values": False}}, "expected nfsServer.values to be a mapping or null"),
+            ({"nfsServer": {"values": {}}}, "expected an empty nfsServer.valuesFrom"),
+            ({"nfsServer": {"valuesFrom": [{"name": "extra"}], "values": {}}}, "expected an empty nfsServer.valuesFrom"),
         ):
             with self.subTest(values=values):
                 with patch.object(check_patch_nfs, "read_yaml", return_value=[values]):

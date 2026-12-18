@@ -91,9 +91,7 @@ func (s *Topology) blockNodeRanksFollowConfig(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		selected, blockByWorker, err := pickBlockRankWorkers(entry, base, idle, func(value string) ([]string, error) {
-			return s.expandHostlist(ctx, value)
-		})
+		selected, blockByWorker, err := pickBlockRankWorkers(entry, base, idle, s.hostlists.bind(ctx))
 		if err != nil {
 			return err
 		}
@@ -120,16 +118,18 @@ func (s *Topology) blockNodeRanksFollowConfig(ctx context.Context) error {
 const maxBlockRankNodes = 64
 
 func (s *Topology) idleWorkers(ctx context.Context, partition string) (map[string]bool, error) {
-	out, err := s.runtime.Controller().RunWithDefaultRetry(ctx,
-		"sinfo --Node --noheader --partition="+framework.ShellQuote(partition)+" --format='%N %T'")
+	out, err := s.runtime.Controller().RunWithDefaultRetry(ctx, partitionNodesCommand(partition))
 	if err != nil {
 		return nil, fmt.Errorf("read idle workers of partition %s: %w", partition, err)
 	}
+	nodes, err := parsePartitionNodes(out)
+	if err != nil {
+		return nil, fmt.Errorf("parse idle workers of partition %s: %w", partition, err)
+	}
 	idle := make(map[string]bool)
-	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[1] == "idle" {
-			idle[fields[0]] = true
+	for _, node := range nodes {
+		if node.State == "idle" {
+			idle[node.Name] = true
 		}
 	}
 	return idle, nil
@@ -283,7 +283,7 @@ func validateBlockNodeRanks(output string, blockByWorker map[string]int) error {
 	blockByRank := make([]int, len(blockByWorker))
 	seenRanks := make(map[int]bool, len(blockByWorker))
 	seenWorkers := make(map[string]bool, len(blockByWorker))
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		record, ok := strings.CutPrefix(strings.TrimSpace(line), "SOPERATOR_NODE_RANK=")
 		if !ok {
 			continue
@@ -382,7 +382,7 @@ func blockNames(blocks []topologyUnit) []string {
 // parseNodeTierLabels reads "<node>\t<labels as JSON>" lines into tier numbers and switch names.
 func parseNodeTierLabels(out string) (map[string]map[int]string, error) {
 	tiersByNode := make(map[string]map[int]string)
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		node, rawLabels, ok := strings.Cut(strings.TrimSpace(line), "\t")
 		if !ok {
 			continue

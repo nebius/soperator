@@ -80,12 +80,16 @@ func TestValidateWorkersOperationalTargetsEachWorkerThroughScopedRuntime(t *test
 			workers := []framework.WorkerInfo{{Name: "worker-cpu-0"}, {Name: "worker-gpu-0", HasGPU: true}}
 			var err error
 			if throughStep {
-				steps := NodeReplacement{runtime: runtime, slurm: slurm, preExistingWorkers: workers}
-				err = steps.allPreExistingWorkerNodesAreOperational(t.Context())
+				steps := NodeReplacement{runtime: runtime, slurm: slurm, replacementWorker: workers[0]}
+				err = steps.theReplacementCPUWorkerIsOperational(t.Context())
 			} else {
 				err = validateWorkersOperational(t.Context(), runtime, slurm, workers)
 			}
 			require.NoError(t, err)
+			if throughStep {
+				assert.Equal(t, []string{"jail: timeout 180 srun -w 'worker-cpu-0' hostname"}, calls)
+				return
+			}
 			assert.Equal(t, []string{
 				"controller: scontrol show node 'worker-cpu-0'",
 				"jail: timeout 180 srun -w 'worker-cpu-0' hostname",

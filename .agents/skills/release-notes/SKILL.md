@@ -108,8 +108,8 @@ The file is a document that a person reads from the start to the end. It is not 
 - The readers are people who administer one cluster or a fleet of clusters, open source users of Soperator, and developers of Soperator. Say what changed for the reader and what they must do, not how the code changed.
 - Use simple language and short sentences. Many readers are not native English speakers.
 - Name the exact options, values and commands that changed, in backticks, so that the reader can search for them.
-- Keep technical details in the documentation. The release notes say shortly what changed and link to the documentation page. If the page does not exist or is outdated, update it in the same pull request. The documentation can say in which version something appeared or changed, like "available since 5.1", so the release notes do not need to repeat the details.
-- Start a sentence with ⚠️ when the change can affect an existing cluster or its configuration, and say what to do.
+- Keep technical details in the documentation. The release notes say shortly what changed and link to the documentation page. If the page does not exist or is outdated, update it in the same pull request. The documentation can say in which version something appeared or changed, like "available since 6.0", so the release notes do not need to repeat the details.
+- Start a sentence with ⚠️ when the change can affect an existing cluster or its configuration. Say what to do when the reader must act, for example change a value before the upgrade, or when the change is important. A small change of behavior needs no such sentence: do not explain how to get the old behavior back only to have an action in the text. This belongs in the documentation.
 - Start a sentence with 🔧 when it says how the Nebius Terraform recipe sets up new clusters.
 - The preamble of the file explains these two markers. If you use a marker in a file that does not explain it yet, add the explanation to the preamble.
 - Do not use commit hashes. Important changes get a link to their pull request, see section 6. Leave the links that are already in the file.
@@ -197,7 +197,7 @@ Merge conflict in a release notes file. Resolve it in the same way as in code: k
 
 Released files. The file of a released version changes only to fix a mistake, or when the Terraform recipe is released again without a new Soperator version. Such a change does not update the GitHub release, so tell the developer to edit the GitHub release by hand. The pull request gets the `no-release-notes` label, because it does not change the file of the next version.
 
-Soperator version bump. Include the generated `release-notes/<version>.md` in the version-bump PR. When renaming an unreleased version, use `git mv` to rename its notes and update the title before regenerating.
+Soperator version bump. Include the generated `release-notes/<version>.md` in the version-bump PR. When renaming an unreleased version, use `git mv` to rename its notes and update the title before regenerating. Then search the whole repository and the Terraform recipe for the old version and update every mention: the text of the notes, "since X.Y" in `docs/`, E2E version tags and tests. Search for both forms, `X.Y` and `X.Y.0`, and check that the search finds a known mention before you trust an empty result.
 
 ## 11. Labels
 

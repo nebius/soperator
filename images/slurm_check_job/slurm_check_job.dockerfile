@@ -2,7 +2,6 @@
 
 ARG SLURM_BASE_IMAGE
 
-# https://github.com/nebius/ml-containers/pull/129
 FROM ${SLURM_BASE_IMAGE} AS slurm_check_job
 
 ARG SLURM_VERSION

@@ -1,6 +1,7 @@
 package common
 
 import (
+	"slices"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -134,14 +135,7 @@ func TestRenderContainerMunge_SecurityContext(t *testing.T) {
 	}
 
 	expectedCap := corev1.Capability(consts.ContainerSecurityContextCapabilitySysAdmin)
-	found := false
-	for _, cap := range result.SecurityContext.Capabilities.Add {
-		if cap == expectedCap {
-			found = true
-			break
-		}
-	}
-	if !found {
+	if !slices.Contains(result.SecurityContext.Capabilities.Add, expectedCap) {
 		t.Errorf("Expected capability %s to be added", expectedCap)
 	}
 

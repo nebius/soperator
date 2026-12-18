@@ -8,16 +8,13 @@ import (
 	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
-	"nebius.ai/slurm-operator/internal/consts"
 	"nebius.ai/slurm-operator/internal/render/common"
 	"nebius.ai/slurm-operator/internal/values"
 )
 
 func main() {
 	fixtures := map[string]values.SlurmCluster{
-		"default":   {},
-		"cgroup-v1": {CgroupVersion: consts.CGroupV1},
-		"cgroup-v2": {CgroupVersion: consts.CGroupV2},
+		"default": {},
 		"enabled-components": {
 			NamespaceConfig: values.NamespaceConfig{Enabled: true},
 			NodeAccounting: values.SlurmAccounting{

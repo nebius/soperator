@@ -124,7 +124,7 @@ def main(base=PR_BASE):
     for error in errors:
         print(f"::error::{error}")
     if not errors:
-        print(f"Component version checks passed against PR base {base}.")
+        print(f"Component version checks passed against {base}.")
     return int(bool(errors))
 
 

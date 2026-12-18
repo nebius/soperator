@@ -34,19 +34,17 @@ mount --bind /opt/bin/sbatch.sh /mnt/jail/opt/bin/sbatch.sh
 echo "Set HOME to soperatorchecks' home directory"
 export HOME=~soperatorchecks
 
-# Auto-detect GPU requirement from the sbatch script's #SBATCH directives and
-# export it, so downstream steps (the skip gate below and the per-node
-# submission in slurm_submit_jobs.sh) can target GPU nodes only.
-if grep -qE '#SBATCH\s+.*(--gpus-per-node|--gpus\b|--gres=gpu|-G\s)' /opt/bin/sbatch.sh; then
-    export ACTIVE_CHECK_REQUIRES_GPU=true
-fi
-
-# If the script requires GPU resources but the cluster has no GPU workers at all,
-# skip the check. Missing Slurm base config is fail-open (surface the real problem).
-if [[ "${ACTIVE_CHECK_REQUIRES_GPU:-}" == "true" ]]; then
-    SLURM_BASE_CONFIG="/etc/slurm/slurm_base.conf.noedit"
-    if [[ -f "$SLURM_BASE_CONFIG" ]] && ! grep -q '^[^#]*Gres=gpu' "$SLURM_BASE_CONFIG"; then
-        SKIP_REASON="script requires GPU but no GPU nodes in slurm_base.conf.noedit"
+if [[ "${EACH_WORKER_JOBS:-}" == "true" ]]; then
+    echo "Submitting job using slurm_submit_jobs.sh..."
+    # Must match EXIT_NO_ELIGIBLE_NODES in slurm_submit_jobs.sh.
+    EXIT_NO_ELIGIBLE_NODES=75
+    SCRIPT_STATUS=0
+    SUBMIT_OUTPUT=$(/opt/bin/slurm/slurm_submit_jobs.sh) || SCRIPT_STATUS=$?
+    if [[ $SCRIPT_STATUS -eq $EXIT_NO_ELIGIBLE_NODES ]]; then
+        # Nothing to check right now. The controller maps the Job annotation to the
+        # Skipped status, and the Job itself completes successfully.
+        echo "$SUBMIT_OUTPUT"
+        SKIP_REASON="no eligible nodes to run the check on"
         echo "$SKIP_REASON — marking check '$ACTIVE_CHECK_NAME' as Skipped"
 
         K8S_JOB_NAME=$(kubectl get pod "$K8S_POD_NAME" -n "$K8S_POD_NAMESPACE" \
@@ -63,12 +61,6 @@ if [[ "${ACTIVE_CHECK_REQUIRES_GPU:-}" == "true" ]]; then
         }
         exit 0
     fi
-fi
-
-if [[ "${EACH_WORKER_JOBS:-}" == "true" ]]; then
-    echo "Submitting job using slurm_submit_jobs.sh..."
-    SUBMIT_OUTPUT=$(/opt/bin/slurm/slurm_submit_jobs.sh)
-    SCRIPT_STATUS=$?
     if [[ $SCRIPT_STATUS -ne 0 ]]; then
         echo "Job submission script failed with exit code $SCRIPT_STATUS"
         echo "$SUBMIT_OUTPUT"
