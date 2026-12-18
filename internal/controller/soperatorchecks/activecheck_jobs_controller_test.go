@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	api "github.com/SlinkyProject/slurm-client/api/v0041"
+	api "github.com/SlinkyProject/slurm-client/api/v0044"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -77,7 +77,8 @@ func TestActiveCheckJobReconciler_Reconcile_DoesNotFinalizeUntilAllSlurmJobsFini
 				consts.LabelComponentKey: consts.ComponentTypeSoperatorChecks.String(),
 			},
 			Annotations: map[string]string{
-				"slurm-job-id": firstSlurmJobID + "," + nextSlurmJobID,
+				"unhandled-slurm-job-id": firstSlurmJobID + "," + nextSlurmJobID,
+				"slurm-job-id":           firstSlurmJobID + "," + nextSlurmJobID,
 			},
 		},
 	}
@@ -104,20 +105,20 @@ func TestActiveCheckJobReconciler_Reconcile_DoesNotFinalizeUntilAllSlurmJobsFini
 	reconcileRound := 1
 
 	mockClient.EXPECT().
-		GetJobsByID(mock.Anything, firstSlurmJobID).
+		GetJobsByIDFromAccounting(mock.Anything, firstSlurmJobID).
 		RunAndReturn(func(context.Context, string) ([]slurmapi.Job, error) {
 			return []slurmapi.Job{{
 				ID:         101,
 				Name:       activeCheckName,
-				State:      string(api.V0041JobInfoJobStateCOMPLETED),
+				State:      string(api.V0044JobInfoJobStateCOMPLETED),
 				SubmitTime: &submitTime,
 				EndTime:    &firstEndTime,
 			}}, nil
 		}).
-		Twice()
+		Once()
 
 	mockClient.EXPECT().
-		GetJobsByID(mock.Anything, nextSlurmJobID).
+		GetJobsByIDFromAccounting(mock.Anything, nextSlurmJobID).
 		RunAndReturn(func(context.Context, string) ([]slurmapi.Job, error) {
 			if reconcileRound == 1 {
 				return []slurmapi.Job{{
@@ -132,7 +133,7 @@ func TestActiveCheckJobReconciler_Reconcile_DoesNotFinalizeUntilAllSlurmJobsFini
 			return []slurmapi.Job{{
 				ID:          102,
 				Name:        activeCheckName,
-				State:       string(api.V0041JobInfoJobStateFAILED),
+				State:       string(api.V0044JobInfoJobStateFAILED),
 				StateReason: "node lost",
 				SubmitTime:  &submitTime,
 				EndTime:     &secondEndTime,
@@ -140,7 +141,7 @@ func TestActiveCheckJobReconciler_Reconcile_DoesNotFinalizeUntilAllSlurmJobsFini
 		}).
 		Twice()
 
-	slurmClients := slurmapi.NewClientSet()
+	slurmClients := slurmapi.NewClientSet(context.Background())
 	slurmClients.AddClient(types.NamespacedName{
 		Namespace: namespace,
 		Name:      activeCheck.Spec.SlurmClusterRefName,
@@ -161,7 +162,7 @@ func TestActiveCheckJobReconciler_Reconcile_DoesNotFinalizeUntilAllSlurmJobsFini
 
 	firstResult, err := reconciler.Reconcile(ctx, req)
 	require.NoError(t, err)
-	assert.True(t, firstResult.Requeue)
+	assert.Equal(t, time.Minute, firstResult.RequeueAfter)
 
 	updatedJob := &batchv1.Job{}
 	require.NoError(t, fakeClient.Get(ctx, req.NamespacedName, updatedJob))
@@ -183,7 +184,7 @@ func TestActiveCheckJobReconciler_Reconcile_DoesNotFinalizeUntilAllSlurmJobsFini
 
 	secondResult, err := reconciler.Reconcile(ctx, req)
 	require.NoError(t, err)
-	assert.False(t, secondResult.Requeue)
+	assert.Zero(t, secondResult.RequeueAfter)
 
 	require.NoError(t, fakeClient.Get(ctx, types.NamespacedName{
 		Namespace: namespace,
@@ -274,7 +275,9 @@ func TestActiveCheckJobReconciler_Reconcile_SlurmJobSubmissionFailureSetsErrorSt
 
 	activeCheck, cronJob, k8sJob, pod := newActiveCheckJobTestObjects("gpu-check", "gpu-check-123", "slurmJob")
 	cronScheduleTime := metav1.NewTime(time.Date(2026, time.April, 13, 9, 59, 0, 0, time.UTC))
+	jobCreationTime := metav1.NewTime(time.Date(2026, time.April, 13, 9, 58, 0, 0, time.UTC))
 	cronJob.Status.LastScheduleTime = &cronScheduleTime
+	k8sJob.CreationTimestamp = jobCreationTime
 	k8sJob.Status.Conditions = []batchv1.JobCondition{{
 		Type:   batchv1.JobFailed,
 		Status: corev1.ConditionTrue,
@@ -284,7 +287,7 @@ func TestActiveCheckJobReconciler_Reconcile_SlurmJobSubmissionFailureSetsErrorSt
 
 	result, err := reconciler.Reconcile(ctx, newActiveCheckJobRequest(k8sJob))
 	require.NoError(t, err)
-	assert.False(t, result.Requeue)
+	assert.Zero(t, result.RequeueAfter)
 
 	updatedCheck := &slurmv1alpha1.ActiveCheck{}
 	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(activeCheck), updatedCheck))
@@ -292,8 +295,172 @@ func TestActiveCheckJobReconciler_Reconcile_SlurmJobSubmissionFailureSetsErrorSt
 	assert.Equal(t, k8sJob.Name, updatedCheck.Status.SlurmJobsStatus.LastRunName)
 	assert.Equal(t, consts.ActiveCheckSlurmRunStatusError, updatedCheck.Status.SlurmJobsStatus.LastRunStatus)
 	require.NotNil(t, updatedCheck.Status.SlurmJobsStatus.LastRunSubmitTime)
-	assert.Equal(t, cronJob.Status.LastScheduleTime.Unix(), updatedCheck.Status.SlurmJobsStatus.LastRunSubmitTime.Unix())
+	assert.Equal(t, jobCreationTime.Unix(), updatedCheck.Status.SlurmJobsStatus.LastRunSubmitTime.Unix())
 	assert.False(t, updatedCheck.Status.SlurmJobsStatus.LastTransitionTime.IsZero())
+
+	updatedJob := &batchv1.Job{}
+	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(k8sJob), updatedJob))
+	assert.NotEmpty(t, updatedJob.Annotations[K8sAnnotationSoperatorChecksFinalStateTime])
+
+	lastTransitionTime := updatedCheck.Status.SlurmJobsStatus.LastTransitionTime
+	result, err = reconciler.Reconcile(ctx, newActiveCheckJobRequest(k8sJob))
+	require.NoError(t, err)
+	assert.Zero(t, result.RequeueAfter)
+	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(activeCheck), updatedCheck))
+	assert.Equal(t, lastTransitionTime, updatedCheck.Status.SlurmJobsStatus.LastTransitionTime)
+}
+
+func TestActiveCheckJobReconciler_Reconcile_OlderFailedK8sJobDoesNotOverwriteStatus(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	scheme := newActiveCheckJobTestScheme(t)
+	activeCheck, cronJob, oldJob, pod := newActiveCheckJobTestObjects("gpu-check", "gpu-check-100", "slurmJob")
+
+	transitionTime := metav1.NewTime(time.Date(2026, time.April, 13, 11, 0, 0, 0, time.UTC))
+	activeCheck.Status.SlurmJobsStatus = slurmv1alpha1.ActiveCheckSlurmJobsStatus{
+		LastRunId:          "200",
+		LastRunStatus:      consts.ActiveCheckSlurmRunStatusComplete,
+		LastTransitionTime: transitionTime,
+	}
+	oldJob.CreationTimestamp = metav1.NewTime(transitionTime.Add(-2 * time.Hour))
+	oldJob.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobFailed,
+		Status: corev1.ConditionTrue,
+	}}
+
+	newJob := oldJob.DeepCopy()
+	newJob.Name = "gpu-check-200"
+	newJob.ResourceVersion = ""
+	newJob.UID = ""
+	newJob.CreationTimestamp = metav1.NewTime(transitionTime.Add(-time.Hour))
+	newJob.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobComplete,
+		Status: corev1.ConditionTrue,
+	}}
+
+	reconciler, fakeClient := newActiveCheckJobTestReconciler(
+		t,
+		scheme,
+		activeCheck,
+		cronJob,
+		oldJob,
+		pod,
+		nil,
+		newJob,
+	)
+
+	result, err := reconciler.Reconcile(ctx, newActiveCheckJobRequest(oldJob))
+	require.NoError(t, err)
+	assert.Zero(t, result.RequeueAfter)
+
+	updatedCheck := &slurmv1alpha1.ActiveCheck{}
+	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(activeCheck), updatedCheck))
+	assert.Equal(t, consts.ActiveCheckSlurmRunStatusComplete, updatedCheck.Status.SlurmJobsStatus.LastRunStatus)
+	assert.Equal(t, transitionTime.Unix(), updatedCheck.Status.SlurmJobsStatus.LastTransitionTime.Unix())
+
+	updatedOldJob := &batchv1.Job{}
+	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(oldJob), updatedOldJob))
+	assert.Empty(t, updatedOldJob.Annotations[K8sAnnotationSoperatorChecksFinalStateTime])
+}
+
+func TestActiveCheckJobReconciler_Reconcile_NewerJobForAnotherActiveCheckDoesNotBlockStatusUpdate(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	scheme := newActiveCheckJobTestScheme(t)
+	activeCheck, cronJob, currentJob, pod := newActiveCheckJobTestObjects("gpu-check", "gpu-check-100", "slurmJob")
+
+	jobCreationTime := metav1.NewTime(time.Date(2026, time.April, 13, 9, 0, 0, 0, time.UTC))
+	currentJob.CreationTimestamp = jobCreationTime
+	currentJob.Status.Conditions = []batchv1.JobCondition{{
+		Type:   batchv1.JobFailed,
+		Status: corev1.ConditionTrue,
+	}}
+
+	otherCheckJob := currentJob.DeepCopy()
+	otherCheckJob.Name = "network-check-200"
+	otherCheckJob.ResourceVersion = ""
+	otherCheckJob.UID = ""
+	otherCheckJob.CreationTimestamp = metav1.NewTime(jobCreationTime.Add(time.Hour))
+	otherCheckJob.Spec.Template.Annotations = map[string]string{
+		consts.AnnotationActiveCheckName: "network-check",
+	}
+
+	reconciler, fakeClient := newActiveCheckJobTestReconciler(
+		t,
+		scheme,
+		activeCheck,
+		cronJob,
+		currentJob,
+		pod,
+		nil,
+		otherCheckJob,
+	)
+
+	result, err := reconciler.Reconcile(ctx, newActiveCheckJobRequest(currentJob))
+	require.NoError(t, err)
+	assert.Zero(t, result.RequeueAfter)
+
+	updatedCheck := &slurmv1alpha1.ActiveCheck{}
+	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(activeCheck), updatedCheck))
+	assert.Equal(t, currentJob.Name, updatedCheck.Status.SlurmJobsStatus.LastRunName)
+	assert.Equal(t, consts.ActiveCheckSlurmRunStatusError, updatedCheck.Status.SlurmJobsStatus.LastRunStatus)
+	require.NotNil(t, updatedCheck.Status.SlurmJobsStatus.LastRunSubmitTime)
+	assert.Equal(t, jobCreationTime.Unix(), updatedCheck.Status.SlurmJobsStatus.LastRunSubmitTime.Unix())
+
+	updatedCurrentJob := &batchv1.Job{}
+	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(currentJob), updatedCurrentJob))
+	assert.NotEmpty(t, updatedCurrentJob.Annotations[K8sAnnotationSoperatorChecksFinalStateTime])
+}
+
+func TestActiveCheckJobReconciler_Reconcile_OlderSlurmJobDoesNotOverwriteStatus(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	scheme := newActiveCheckJobTestScheme(t)
+	activeCheck, cronJob, oldJob, pod := newActiveCheckJobTestObjects("gpu-check", "gpu-check-100", "slurmJob")
+
+	transitionTime := metav1.NewTime(time.Date(2026, time.April, 13, 11, 0, 0, 0, time.UTC))
+	activeCheck.Status.SlurmJobsStatus = slurmv1alpha1.ActiveCheckSlurmJobsStatus{
+		LastRunId:          "200",
+		LastRunStatus:      consts.ActiveCheckSlurmRunStatusFailed,
+		LastTransitionTime: transitionTime,
+	}
+	oldJob.CreationTimestamp = metav1.NewTime(transitionTime.Add(-2 * time.Hour))
+	oldJob.Annotations["slurm-job-id"] = "100"
+	oldJob.Annotations["unhandled-slurm-job-id"] = ""
+	oldJob.Annotations[K8sAnnotationSoperatorChecksFinalStateTime] = "1234567890"
+
+	newJob := oldJob.DeepCopy()
+	newJob.Name = "gpu-check-200"
+	newJob.ResourceVersion = ""
+	newJob.UID = ""
+	newJob.CreationTimestamp = metav1.NewTime(transitionTime.Add(-time.Hour))
+	newJob.Annotations = map[string]string{}
+	newJob.Spec.Template.Annotations = map[string]string{
+		consts.AnnotationActiveCheckName: activeCheck.Name,
+	}
+
+	reconciler, fakeClient := newActiveCheckJobTestReconciler(
+		t,
+		scheme,
+		activeCheck,
+		cronJob,
+		oldJob,
+		pod,
+		nil,
+		newJob,
+	)
+
+	result, err := reconciler.Reconcile(ctx, newActiveCheckJobRequest(oldJob))
+	require.NoError(t, err)
+	assert.Zero(t, result.RequeueAfter)
+
+	updatedCheck := &slurmv1alpha1.ActiveCheck{}
+	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(activeCheck), updatedCheck))
+	assert.Equal(t, consts.ActiveCheckSlurmRunStatusFailed, updatedCheck.Status.SlurmJobsStatus.LastRunStatus)
+	assert.Equal(t, transitionTime.Unix(), updatedCheck.Status.SlurmJobsStatus.LastTransitionTime.Unix())
 }
 
 func TestActiveCheckJobReconciler_Reconcile_SlurmJobAggregatesTerminalResultsInSingleReconcile(t *testing.T) {
@@ -303,6 +470,7 @@ func TestActiveCheckJobReconciler_Reconcile_SlurmJobAggregatesTerminalResultsInS
 	scheme := newActiveCheckJobTestScheme(t)
 
 	activeCheck, cronJob, k8sJob, pod := newActiveCheckJobTestObjects("gpu-check", "gpu-check-123", "slurmJob")
+	k8sJob.Annotations["unhandled-slurm-job-id"] = "101,102,103,104"
 	k8sJob.Annotations["slurm-job-id"] = "101,102,103,104"
 
 	submitTime := metav1.NewTime(time.Date(2026, time.April, 13, 10, 0, 0, 0, time.UTC))
@@ -312,32 +480,32 @@ func TestActiveCheckJobReconciler_Reconcile_SlurmJobAggregatesTerminalResultsInS
 	errorEndTime := metav1.NewTime(submitTime.Add(4 * time.Minute))
 
 	mockClient := slurmapifake.NewMockClient(t)
-	mockClient.EXPECT().GetJobsByID(mock.Anything, "101").Return([]slurmapi.Job{{
+	mockClient.EXPECT().GetJobsByIDFromAccounting(mock.Anything, "101").Return([]slurmapi.Job{{
 		ID:          101,
 		Name:        activeCheck.Name,
-		State:       string(api.V0041JobInfoJobStateFAILED),
+		State:       string(api.V0044JobInfoJobStateFAILED),
 		StateReason: "boom",
 		SubmitTime:  &submitTime,
 		EndTime:     &failedEndTime,
 	}}, nil).Once()
-	mockClient.EXPECT().GetJobsByID(mock.Anything, "102").Return([]slurmapi.Job{{
+	mockClient.EXPECT().GetJobsByIDFromAccounting(mock.Anything, "102").Return([]slurmapi.Job{{
 		ID:         102,
 		Name:       activeCheck.Name,
-		State:      string(api.V0041JobInfoJobStateCANCELLED),
+		State:      string(api.V0044JobInfoJobStateCANCELLED),
 		SubmitTime: &submitTime,
 		EndTime:    &cancelledEndTime,
 	}}, nil).Once()
-	mockClient.EXPECT().GetJobsByID(mock.Anything, "103").Return([]slurmapi.Job{{
+	mockClient.EXPECT().GetJobsByIDFromAccounting(mock.Anything, "103").Return([]slurmapi.Job{{
 		ID:         103,
 		Name:       activeCheck.Name,
-		State:      string(api.V0041JobInfoJobStateCOMPLETED),
+		State:      string(api.V0044JobInfoJobStateCOMPLETED),
 		SubmitTime: &submitTime,
 		EndTime:    &completedEndTime,
 	}}, nil).Once()
-	mockClient.EXPECT().GetJobsByID(mock.Anything, "104").Return([]slurmapi.Job{{
+	mockClient.EXPECT().GetJobsByIDFromAccounting(mock.Anything, "104").Return([]slurmapi.Job{{
 		ID:          104,
 		Name:        activeCheck.Name,
-		State:       string(api.V0041JobInfoJobStateTIMEOUT),
+		State:       string(api.V0044JobInfoJobStateTIMEOUT),
 		StateReason: "timeout",
 		SubmitTime:  &submitTime,
 		EndTime:     &errorEndTime,
@@ -347,7 +515,7 @@ func TestActiveCheckJobReconciler_Reconcile_SlurmJobAggregatesTerminalResultsInS
 
 	result, err := reconciler.Reconcile(ctx, newActiveCheckJobRequest(k8sJob))
 	require.NoError(t, err)
-	assert.False(t, result.Requeue)
+	assert.Zero(t, result.RequeueAfter)
 
 	updatedCheck := &slurmv1alpha1.ActiveCheck{}
 	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(activeCheck), updatedCheck))
@@ -378,6 +546,7 @@ func TestActiveCheckJobReconciler_Reconcile_SlurmJobAccumulatesTerminalResultsAc
 	scheme := newActiveCheckJobTestScheme(t)
 
 	activeCheck, cronJob, k8sJob, pod := newActiveCheckJobTestObjects("gpu-check", "gpu-check-123", "slurmJob")
+	k8sJob.Annotations["unhandled-slurm-job-id"] = "101,102"
 	k8sJob.Annotations["slurm-job-id"] = "101,102"
 
 	submitTime := metav1.NewTime(time.Date(2026, time.April, 13, 10, 0, 0, 0, time.UTC))
@@ -388,21 +557,21 @@ func TestActiveCheckJobReconciler_Reconcile_SlurmJobAccumulatesTerminalResultsAc
 	reconcileRound := 1
 
 	mockClient.EXPECT().
-		GetJobsByID(mock.Anything, "101").
+		GetJobsByIDFromAccounting(mock.Anything, "101").
 		RunAndReturn(func(context.Context, string) ([]slurmapi.Job, error) {
 			return []slurmapi.Job{{
 				ID:          101,
 				Name:        activeCheck.Name,
-				State:       string(api.V0041JobInfoJobStateFAILED),
+				State:       string(api.V0044JobInfoJobStateFAILED),
 				StateReason: "boom",
 				SubmitTime:  &submitTime,
 				EndTime:     &failedEndTime,
 			}}, nil
 		}).
-		Twice()
+		Once()
 
 	mockClient.EXPECT().
-		GetJobsByID(mock.Anything, "102").
+		GetJobsByIDFromAccounting(mock.Anything, "102").
 		RunAndReturn(func(context.Context, string) ([]slurmapi.Job, error) {
 			if reconcileRound == 1 {
 				return []slurmapi.Job{{
@@ -416,7 +585,7 @@ func TestActiveCheckJobReconciler_Reconcile_SlurmJobAccumulatesTerminalResultsAc
 			return []slurmapi.Job{{
 				ID:         102,
 				Name:       activeCheck.Name,
-				State:      string(api.V0041JobInfoJobStateCANCELLED),
+				State:      string(api.V0044JobInfoJobStateCANCELLED),
 				SubmitTime: &submitTime,
 				EndTime:    &cancelledEndTime,
 			}}, nil
@@ -428,7 +597,7 @@ func TestActiveCheckJobReconciler_Reconcile_SlurmJobAccumulatesTerminalResultsAc
 
 	firstResult, err := reconciler.Reconcile(ctx, req)
 	require.NoError(t, err)
-	assert.True(t, firstResult.Requeue)
+	assert.Equal(t, time.Minute, firstResult.RequeueAfter)
 
 	updatedCheck := &slurmv1alpha1.ActiveCheck{}
 	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(activeCheck), updatedCheck))
@@ -442,7 +611,7 @@ func TestActiveCheckJobReconciler_Reconcile_SlurmJobAccumulatesTerminalResultsAc
 
 	secondResult, err := reconciler.Reconcile(ctx, req)
 	require.NoError(t, err)
-	assert.False(t, secondResult.Requeue)
+	assert.Zero(t, secondResult.RequeueAfter)
 
 	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(activeCheck), updatedCheck))
 	assert.Equal(t, consts.ActiveCheckSlurmRunStatusFailed, updatedCheck.Status.SlurmJobsStatus.LastRunStatus)
@@ -464,16 +633,17 @@ func TestActiveCheckJobReconciler_Reconcile_FailedSlurmJobWithoutReactionsOnlyUp
 	scheme := newActiveCheckJobTestScheme(t)
 
 	activeCheck, cronJob, k8sJob, pod := newActiveCheckJobTestObjects("gpu-check", "gpu-check-123", "slurmJob")
+	k8sJob.Annotations["unhandled-slurm-job-id"] = "101"
 	k8sJob.Annotations["slurm-job-id"] = "101"
 
 	submitTime := metav1.NewTime(time.Date(2026, time.April, 13, 10, 0, 0, 0, time.UTC))
 	failedEndTime := metav1.NewTime(submitTime.Add(1 * time.Minute))
 
 	mockClient := slurmapifake.NewMockClient(t)
-	mockClient.EXPECT().GetJobsByID(mock.Anything, "101").Return([]slurmapi.Job{{
+	mockClient.EXPECT().GetJobsByIDFromAccounting(mock.Anything, "101").Return([]slurmapi.Job{{
 		ID:          101,
 		Name:        activeCheck.Name,
-		State:       string(api.V0041JobInfoJobStateFAILED),
+		State:       string(api.V0044JobInfoJobStateFAILED),
 		StateReason: "boom",
 		SubmitTime:  &submitTime,
 		EndTime:     &failedEndTime,
@@ -484,7 +654,7 @@ func TestActiveCheckJobReconciler_Reconcile_FailedSlurmJobWithoutReactionsOnlyUp
 
 	result, err := reconciler.Reconcile(ctx, newActiveCheckJobRequest(k8sJob))
 	require.NoError(t, err)
-	assert.False(t, result.Requeue)
+	assert.Zero(t, result.RequeueAfter)
 
 	updatedCheck := &slurmv1alpha1.ActiveCheck{}
 	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(activeCheck), updatedCheck))
@@ -493,6 +663,41 @@ func TestActiveCheckJobReconciler_Reconcile_FailedSlurmJobWithoutReactionsOnlyUp
 		JobID:  "101",
 		Reason: "boom",
 	}}, updatedCheck.Status.SlurmJobsStatus.LastRunFailJobsAndReasons)
+}
+
+// Slurmdbd lags slurmctld by some interval after sbatch — the just-submitted job ID may not yet
+// resolve on `/slurmdb/.../job/{id}`. The reconciler must requeue in that case rather than treat
+// "no rows" as success and finalize the run as Complete.
+func TestActiveCheckJobReconciler_Reconcile_SlurmJobNotYetVisibleInAccountingRequeues(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	scheme := newActiveCheckJobTestScheme(t)
+
+	activeCheck, cronJob, k8sJob, pod := newActiveCheckJobTestObjects("gpu-check", "gpu-check-123", "slurmJob")
+	k8sJob.Annotations["unhandled-slurm-job-id"] = "101"
+	k8sJob.Annotations["slurm-job-id"] = "101"
+
+	mockClient := slurmapifake.NewMockClient(t)
+	mockClient.EXPECT().GetJobsByIDFromAccounting(mock.Anything, "101").Return([]slurmapi.Job{}, nil).Once()
+
+	reconciler, fakeClient := newActiveCheckJobTestReconciler(t, scheme, activeCheck, cronJob, k8sJob, pod, mockClient)
+
+	result, err := reconciler.Reconcile(ctx, newActiveCheckJobRequest(k8sJob))
+	require.NoError(t, err)
+	assert.Equal(t, time.Minute, result.RequeueAfter)
+
+	updatedCheck := &slurmv1alpha1.ActiveCheck{}
+	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(activeCheck), updatedCheck))
+	assert.Equal(t, consts.ActiveCheckSlurmRunStatusInProgress, updatedCheck.Status.SlurmJobsStatus.LastRunStatus)
+	assert.Empty(t, updatedCheck.Status.SlurmJobsStatus.LastRunFailJobsAndReasons)
+	assert.Empty(t, updatedCheck.Status.SlurmJobsStatus.LastRunErrorJobsAndReasons)
+	assert.Empty(t, updatedCheck.Status.SlurmJobsStatus.LastRunCancelledJobs)
+
+	updatedJob := &batchv1.Job{}
+	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(k8sJob), updatedJob))
+	assert.Empty(t, updatedJob.Annotations[K8sAnnotationSoperatorChecksFinalStateTime],
+		"watermark must not advance until the job is observed in slurmdbd")
 }
 
 func TestActiveCheckJobReconciler_Reconcile_FailedSlurmJobExecutesCommentReaction(t *testing.T) {
@@ -507,33 +712,34 @@ func TestActiveCheckJobReconciler_Reconcile_FailedSlurmJobExecutesCommentReactio
 			CommentPrefix: "[node_problem]",
 		},
 	}
+	k8sJob.Annotations["unhandled-slurm-job-id"] = "101"
 	k8sJob.Annotations["slurm-job-id"] = "101"
 
 	submitTime := metav1.NewTime(time.Date(2026, time.April, 13, 10, 0, 0, 0, time.UTC))
 	failedEndTime := metav1.NewTime(submitTime.Add(1 * time.Minute))
 
 	mockClient := slurmapifake.NewMockClient(t)
-	mockClient.EXPECT().GetJobsByID(mock.Anything, "101").Return([]slurmapi.Job{{
+	mockClient.EXPECT().GetJobsByIDFromAccounting(mock.Anything, "101").Return([]slurmapi.Job{{
 		ID:          101,
 		Name:        activeCheck.Name,
-		State:       string(api.V0041JobInfoJobStateFAILED),
+		State:       string(api.V0044JobInfoJobStateFAILED),
 		StateReason: "boom",
 		SubmitTime:  &submitTime,
 		EndTime:     &failedEndTime,
 		Nodes:       "worker-0",
 	}}, nil).Once()
 	mockClient.EXPECT().
-		SlurmV0041PostNodeWithResponse(
+		SlurmV0044PostNodeWithResponse(
 			mock.Anything,
 			"worker-0",
-			mock.MatchedBy(func(body api.SlurmV0041PostNodeJSONRequestBody) bool {
+			mock.MatchedBy(func(body api.SlurmV0044PostNodeJSONRequestBody) bool {
 				expectedComment := "[node_problem] gpu-check: job 101 [slurm_job]"
 				return body.Comment != nil && *body.Comment == expectedComment && body.State == nil
 			}),
 		).
-		Return(&api.SlurmV0041PostNodeResponse{
-			JSON200: &api.V0041OpenapiResp{
-				Errors: &[]api.V0041OpenapiError{},
+		Return(&api.SlurmV0044PostNodeResponse{
+			JSON200: &api.V0044OpenapiResp{
+				Errors: &[]api.V0044OpenapiError{},
 			},
 		}, nil).
 		Once()
@@ -542,7 +748,7 @@ func TestActiveCheckJobReconciler_Reconcile_FailedSlurmJobExecutesCommentReactio
 
 	result, err := reconciler.Reconcile(ctx, newActiveCheckJobRequest(k8sJob))
 	require.NoError(t, err)
-	assert.False(t, result.Requeue)
+	assert.Zero(t, result.RequeueAfter)
 
 	updatedCheck := &slurmv1alpha1.ActiveCheck{}
 	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(activeCheck), updatedCheck))
@@ -573,7 +779,7 @@ func TestActiveCheckJobReconciler_Reconcile_K8sJobUpdatesStatus(t *testing.T) {
 
 	result, err := reconciler.Reconcile(ctx, newActiveCheckJobRequest(k8sJob))
 	require.NoError(t, err)
-	assert.False(t, result.Requeue)
+	assert.Zero(t, result.RequeueAfter)
 
 	updatedCheck := &slurmv1alpha1.ActiveCheck{}
 	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(activeCheck), updatedCheck))
@@ -604,7 +810,7 @@ func TestActiveCheckJobReconciler_Reconcile_K8sJobNoopWhenStatusDidNotChange(t *
 
 	result, err := reconciler.Reconcile(ctx, newActiveCheckJobRequest(k8sJob))
 	require.NoError(t, err)
-	assert.False(t, result.Requeue)
+	assert.Zero(t, result.RequeueAfter)
 
 	updatedCheck := &slurmv1alpha1.ActiveCheck{}
 	require.NoError(t, fakeClient.Get(ctx, client.ObjectKeyFromObject(activeCheck), updatedCheck))
@@ -661,6 +867,15 @@ func newActiveCheckJobTestObjects(
 			},
 			Annotations: map[string]string{},
 		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{
+					Annotations: map[string]string{
+						consts.AnnotationActiveCheckName: activeCheckName,
+					},
+				},
+			},
+		},
 	}
 
 	pod := &corev1.Pod{
@@ -687,16 +902,20 @@ func newActiveCheckJobTestReconciler(
 	k8sJob *batchv1.Job,
 	pod *corev1.Pod,
 	slurmClient slurmapi.Client,
+	extraObjects ...client.Object,
 ) (*ActiveCheckJobReconciler, client.Client) {
 	t.Helper()
+
+	objects := []client.Object{activeCheck, cronJob, k8sJob, pod}
+	objects = append(objects, extraObjects...)
 
 	fakeClient := clientfake.NewClientBuilder().
 		WithScheme(scheme).
 		WithStatusSubresource(activeCheck).
-		WithObjects(activeCheck, cronJob, k8sJob, pod).
+		WithObjects(objects...).
 		Build()
 
-	slurmClients := slurmapi.NewClientSet()
+	slurmClients := slurmapi.NewClientSet(context.Background())
 	if slurmClient != nil {
 		slurmClients.AddClient(types.NamespacedName{
 			Namespace: activeCheck.Namespace,

@@ -11,7 +11,7 @@ endif
 TARGET_COMPILATION_MODE ?= release
 
 # https://github.com/SchedMD/slurm/tags
-SLURM_VERSION ?= 25.11.2.1
+SLURM_VERSION ?= 26.05.6.1
 # Replace underscores and dashes with dots
 SLURM_VERSION_BRANCH = $(subst _,-,$(subst .,-,$(SLURM_VERSION)))
 
@@ -81,10 +81,14 @@ redeploy:
 	$(foreach \
 		i, \
 		$(NODE_RANGE_WORKER), \
+		kubectl -n soperator cp ../enroot/30-nccl-debug.sh worker-$(i):/etc/enroot/hooks.d/30-nccl-debug.sh && \
+		kubectl -n soperator exec worker-$(i) -- chmod 0755 /etc/enroot/hooks.d/30-nccl-debug.sh && \
 		kubectl -n soperator cp ./build/spanknccldebug.so worker-$(i):/usr/lib/x86_64-linux-gnu/slurm/ ; \
 	)
 	$(foreach \
 		i, \
 		$(NODE_RANGE_LOGIN), \
+		kubectl -n soperator cp ../enroot/30-nccl-debug.sh login-$(i):/etc/enroot/hooks.d/30-nccl-debug.sh && \
+		kubectl -n soperator exec login-$(i) -- chmod 0755 /etc/enroot/hooks.d/30-nccl-debug.sh && \
 		kubectl -n soperator cp ./build/spanknccldebug.so login-$(i):/usr/lib/x86_64-linux-gnu/slurm/ ; \
 	)

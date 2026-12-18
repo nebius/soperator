@@ -2,5 +2,5 @@
 package consts
 
 const (
-	VersionCR = "4.1.18"
+	VersionCR = "5.0.1"
 )

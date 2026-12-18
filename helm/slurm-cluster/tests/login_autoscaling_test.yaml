@@ -1,0 +1,69 @@
+suite: test login autoscaling rendering
+templates:
+  - templates/slurm-cluster-cr.yaml
+tests:
+  - it: should disable login autoscaling with default bounds and CPU target
+    asserts:
+      - equal:
+          path: spec.slurmNodes.login.autoscaling
+          value:
+            enabled: false
+            minReplicas: 1
+            maxReplicas: 10
+            targetCPUUtilizationPercentage: 70
+
+  - it: should enable login autoscaling with default bounds and CPU target
+    set:
+      slurmNodes.login.autoscaling.enabled: true
+    asserts:
+      - equal:
+          path: spec.slurmNodes.login.autoscaling
+          value:
+            enabled: true
+            minReplicas: 1
+            maxReplicas: 10
+            targetCPUUtilizationPercentage: 70
+
+  - it: should omit explicitly null login autoscaling
+    set:
+      slurmNodes.login.autoscaling: null
+    asserts:
+      - notExists:
+          path: spec.slurmNodes.login.autoscaling
+
+  - it: should render explicit login autoscaling settings
+    set:
+      slurmNodes:
+        login:
+          autoscaling:
+            enabled: true
+            minReplicas: 2
+            maxReplicas: 6
+            targetCPUUtilizationPercentage: 80
+    asserts:
+      - equal:
+          path: spec.slurmNodes.login.autoscaling.enabled
+          value: true
+      - equal:
+          path: spec.slurmNodes.login.autoscaling.minReplicas
+          value: 2
+      - equal:
+          path: spec.slurmNodes.login.autoscaling.maxReplicas
+          value: 6
+      - equal:
+          path: spec.slurmNodes.login.autoscaling.targetCPUUtilizationPercentage
+          value: 80
+
+  - it: should preserve an explicit zero utilization target for API validation
+    set:
+      slurmNodes:
+        login:
+          autoscaling:
+            enabled: true
+            minReplicas: 2
+            maxReplicas: 6
+            targetCPUUtilizationPercentage: 0
+    asserts:
+      - equal:
+          path: spec.slurmNodes.login.autoscaling.targetCPUUtilizationPercentage
+          value: 0

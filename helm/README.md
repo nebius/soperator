@@ -160,7 +160,6 @@ Sends notifications about cluster events and alerts to external services.
 Deploys custom configuration files as Kubernetes ConfigMaps that are mounted into cluster nodes.
 
 **Configurations**:
-- `supervisord.conf` - Process management for slurmd, sshd, dockerd
 - `daemon.json` - Docker daemon configuration with NVIDIA runtime
 - `enroot.conf` - Enroot container runtime configuration
 - `95-nebius-o11y` - MOTD (Message of the Day) for observability
@@ -282,16 +281,8 @@ helm install soperator-bootstrap \
 
 ## Version Management
 
-All chart versions are synchronized automatically via `make sync-version` which reads from the `VERSION` file in the repository root.
-
-To update versions:
-```bash
-# Update VERSION file
-echo "1.24.0" > VERSION
-
-# Sync all chart versions
-make sync-version
-```
+Version sync applies the Soperator release version to the Soperator charts and
+the NFS server version to the NFS chart. See [Release versions](../docs/release-flow.md#release-versions).
 
 ## Development
 

@@ -69,6 +69,9 @@ func BuildServiceFQDN(svcName, namespace string) string {
 	return fmt.Sprintf("%s.%s.svc.cluster.local", svcName, namespace)
 }
 
+// BuildNodeSetUmbrellaServiceFQDN returns the domain all worker pods resolve under.
+// The jail SSH client config (ansible/roles/ssh_client/files/soperator-workers.conf)
+// recognizes workers by its "-nodeset-svc.<namespace>.svc.cluster.local" ending.
 func BuildNodeSetUmbrellaServiceFQDN(
 	namespace,
 	clusterName string,
@@ -76,17 +79,10 @@ func BuildNodeSetUmbrellaServiceFQDN(
 	return BuildServiceFQDN(BuildServiceName(consts.ComponentTypeNodeSet, clusterName), namespace)
 }
 
-func BuildAppArmorProfileName(clusterName, namespace string) string {
-	return namedEntity{
-		clusterName: fmt.Sprintf("soperator-cluster-%s", clusterName),
-		entity:      fmt.Sprintf("ns-%s", namespace),
-	}.String()
-}
-
-func BuildStatefulSetName(componentType consts.ComponentType) string {
+func BuildStatefulSetName(componentType consts.ComponentType, clusterName string) string {
 	return namedEntity{
 		componentType: &componentType,
-		clusterName:   "",
+		clusterName:   clusterName,
 		entity:        "",
 	}.String()
 }
@@ -99,17 +95,18 @@ func BuildNodeSetStatefulSetName(nodeSetName string) string {
 	}.String()
 }
 
-func BuildDaemonSetName(componentType consts.ComponentType) string {
+func BuildDaemonSetName(componentType consts.ComponentType, clusterName string) string {
 	return namedEntity{
 		componentType: &componentType,
-		clusterName:   "",
+		clusterName:   clusterName,
 		entity:        "",
 	}.String()
 }
 
-func BuildDeploymentName(componentType consts.ComponentType) string {
+func BuildDeploymentName(componentType consts.ComponentType, clusterName string) string {
 	return namedEntity{
 		componentType: &componentType,
+		clusterName:   clusterName,
 		entity:        "",
 	}.String()
 }
@@ -118,6 +115,13 @@ func BuildConfigMapSlurmConfigsName(clusterName string) string {
 	return namedEntity{
 		clusterName: clusterName,
 		entity:      consts.ConfigMapNameSlurmConfigs,
+	}.String()
+}
+
+func BuildJailedConfigNamespaceName(clusterName string) string {
+	return namedEntity{
+		clusterName: clusterName,
+		entity:      "namespace-config",
 	}.String()
 }
 
@@ -175,6 +179,14 @@ func BuildConfigMapSecurityLimitsName(componentType consts.ComponentType, cluste
 	}.String()
 }
 
+func BuildConfigMapUserIsolationName(clusterName string) string {
+	return namedEntity{
+		componentType: &consts.ComponentTypeLogin,
+		clusterName:   clusterName,
+		entity:        consts.ConfigMapNameUserIsolation,
+	}.String()
+}
+
 func BuildConfigMapSecurityLimitsForNodeSetName(clusterName, nodeSetName string) string {
 	return namedEntity{
 		clusterName:        clusterName,
@@ -213,10 +225,10 @@ func BuildConfigMapSysctlName(clusterName string) string {
 	}.String()
 }
 
-func BuildConfigMapSupervisordName(clusterName string) string {
+func BuildConfigMapPAMSlurmAdoptName(clusterName string) string {
 	return namedEntity{
 		clusterName: clusterName,
-		entity:      consts.ConfigMapNameSupervisord,
+		entity:      consts.ConfigMapNamePAMSlurmAdopt,
 	}.String()
 }
 
@@ -237,12 +249,16 @@ func BuildVolumeMountSpoolPath(directory string) string {
 	return path.Join(consts.VolumeMountPathSpool, directory)
 }
 
-func BuildServiceAccountWorkerName(clusterName string) string {
-	return clusterName + "-worker-sa"
+func BuildServiceAccountNodeSetName(clusterName, nodeSetName string) string {
+	return fmt.Sprintf("%s-%s-nodeset-sa", clusterName, nodeSetName)
 }
 
-func BuildRoleWorkerName(clusterName string) string {
-	return clusterName + "-worker-events-role"
+func BuildRoleNodeSetName(clusterName, nodeSetName string) string {
+	return fmt.Sprintf("%s-%s-nodeset-role", clusterName, nodeSetName)
+}
+
+func BuildRoleBindingNodeSetName(clusterName, nodeSetName string) string {
+	return fmt.Sprintf("%s-%s-nodeset-role-binding", clusterName, nodeSetName)
 }
 
 func BuildServiceAccountActiveCheckName(clusterName string) string {

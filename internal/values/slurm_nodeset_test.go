@@ -8,6 +8,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -39,7 +40,7 @@ func TestBuildSlurmNodeSetFrom_SSSD(t *testing.T) {
 			Image: slurmv1alpha1.Image{Repository: "sssd", Tag: "latest"},
 		}
 
-		result := BuildSlurmNodeSetFrom(nodeSet, "test-cluster", nil, false)
+		result := BuildSlurmNodeSetFrom(nodeSet, "test-cluster", nil, nil)
 
 		if assert.NotNil(t, result.ContainerSSSD) {
 			assert.Equal(t, "sssd:latest", result.ContainerSSSD.Image)
@@ -56,7 +57,7 @@ func TestBuildSlurmNodeSetFrom_SSSD(t *testing.T) {
 		}
 		nodeSet.Spec.SSSDConfSecretRefName = "custom-worker-sssd"
 
-		result := BuildSlurmNodeSetFrom(nodeSet, "test-cluster", nil, false)
+		result := BuildSlurmNodeSetFrom(nodeSet, "test-cluster", nil, nil)
 
 		assert.False(t, result.IsSSSDSecretDefault)
 		assert.Equal(t, "custom-worker-sssd", result.SSSDConfSecretName)
@@ -65,12 +66,39 @@ func TestBuildSlurmNodeSetFrom_SSSD(t *testing.T) {
 	t.Run("keeps sssd disabled when container is not configured", func(t *testing.T) {
 		nodeSet := makeNodeSet()
 
-		result := BuildSlurmNodeSetFrom(nodeSet, "test-cluster", nil, false)
+		result := BuildSlurmNodeSetFrom(nodeSet, "test-cluster", nil, nil)
 
 		assert.Nil(t, result.ContainerSSSD)
 		assert.Empty(t, result.SSSDConfSecretName)
 		assert.False(t, result.IsSSSDSecretDefault)
 	})
+}
+
+func TestBuildSlurmNodeSetFrom_WorkerInitRandomDelaySeconds(t *testing.T) {
+	tests := []struct {
+		name     string
+		delay    *int32
+		expected int32
+	}{
+		{name: "unset falls back to the default", delay: nil, expected: slurmv1alpha1.DefaultWorkerInitRandomDelaySeconds},
+		{name: "explicit zero disables the delay", delay: ptr.To(int32(0)), expected: 0},
+		{name: "explicit value is kept", delay: ptr.To(int32(120)), expected: 120},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeSet := &slurmv1alpha1.NodeSet{
+				ObjectMeta: metav1ObjectMeta("worker-a", "test-ns"),
+				Spec: slurmv1alpha1.NodeSetSpec{
+					WorkerInitRandomDelaySeconds: tt.delay,
+				},
+			}
+
+			result := BuildSlurmNodeSetFrom(nodeSet, "test-cluster", nil, nil)
+
+			assert.Equal(t, tt.expected, result.WorkerInitRandomDelaySeconds)
+		})
+	}
 }
 
 func TestDefaultPersistentVolumeClaimRetentionPolicy(t *testing.T) {
