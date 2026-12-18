@@ -8,7 +8,7 @@ on:
 jobs:
   create-merge-back-pr:
     name: Create merge back PR
-    runs-on: self-hosted
+    runs-on: ubuntu-24.04
     environment: ci-bot
 
     permissions:
