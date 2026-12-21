@@ -81,6 +81,15 @@ type loginMemoryWorkload struct {
 	} `json:"allocation"`
 }
 
+type loginMemoryHardObservation struct {
+	Before         loginMemorySnapshot `json:"before"`
+	After          loginMemorySnapshot `json:"after"`
+	PID            int                 `json:"pid"`
+	Exited         bool                `json:"exited"`
+	UnexpectedExit string              `json:"unexpected_exit"`
+	SampledPeak    int64               `json:"sampled_peak"`
+}
+
 type loginMemorySample struct {
 	Current        int64   `json:"current"`
 	HighEvents     int64   `json:"high_events"`
@@ -140,7 +149,8 @@ type LoginUserIsolation struct {
 	sessions            [2]loginMemorySession
 	neighbor            loginMemorySnapshot
 	services            loginMemoryServices
-	high, hard          loginMemoryWorkload
+	high                loginMemoryWorkload
+	hard                loginMemoryHardObservation
 }
 
 func NewLoginUserIsolation(info *framework.ClusterInfo, runtime framework.Runtime, kubectl *framework.KubectlClient) *LoginUserIsolation {
@@ -436,16 +446,23 @@ func validateLoginMemoryEvents(events map[string]int64) error {
 	return nil
 }
 
+func (s *LoginUserIsolation) startMemoryProcess(ctx context.Context, user, action, directory string, args ...string) error {
+	prepare := "install -d -m 0700 -o " + framework.ShellQuote(user) + " -- " + framework.ShellQuote(directory)
+	if _, err := s.runtime.Jail().Run(ctx, prepare); err != nil {
+		return fmt.Errorf("prepare login memory directory %s: %w", directory, err)
+	}
+	command := "nohup setsid " + s.probeCommand(action, append([]string{directory}, args...)...) +
+		" >" + framework.ShellQuote(path.Join(directory, action+".log")) + " 2>&1 </dev/null &"
+	if output, err := runSSHCommand(ctx, s.runtime, user, "id_ecdsa", "localhost", loginMemoryCommand, command); err != nil {
+		return fmt.Errorf("start login memory %s probe as %s: %w; output: %s", action, user, err, output)
+	}
+	return nil
+}
+
 func (s *LoginUserIsolation) holdNeighborMemory(ctx context.Context) error {
 	directory := path.Join(s.workdir, loginMemorySecondUser)
-	prepare := "install -d -m 0700 -o " + framework.ShellQuote(loginMemorySecondUser) + " -- " + framework.ShellQuote(directory)
-	if _, err := s.runtime.Jail().Run(ctx, prepare); err != nil {
-		return fmt.Errorf("prepare neighboring login memory directory %s: %w", directory, err)
-	}
-	command := "nohup setsid " + s.probeCommand("hold", directory) +
-		" >" + framework.ShellQuote(path.Join(directory, "hold.log")) + " 2>&1 </dev/null &"
-	if _, err := runSSHCommand(ctx, s.runtime, loginMemorySecondUser, "id_ecdsa", "localhost", loginMemoryCommand, command); err != nil {
-		return fmt.Errorf("start neighboring login memory holder: %w", err)
+	if err := s.startMemoryProcess(ctx, loginMemorySecondUser, "hold", directory); err != nil {
+		return err
 	}
 	if err := s.runtime.WaitFor(ctx, "neighboring user holds 128Mi", time.Minute, framework.DefaultPollInterval,
 		func(waitCtx context.Context) (bool, error) {
@@ -481,36 +498,63 @@ func (s *LoginUserIsolation) allocateAboveHigh(ctx context.Context) error {
 
 func (s *LoginUserIsolation) checkMemoryHigh(context.Context) error {
 	s.record("high_event_deltas", loginMemoryEventDeltas(s.high.Before.Events, s.high.After.Events))
-	return validateLoginMemoryWorkload(s.high, false)
+	return validateLoginMemoryHigh(s.high)
 }
 
 func (s *LoginUserIsolation) allocateAboveMax(ctx context.Context) error {
-	return s.sshProbe(ctx, loginMemoryFirstUser, "hard", "hard", &s.hard)
+	directory := path.Join(s.workdir, loginMemoryFirstUser)
+	start := path.Join(s.workdir, "start-hard")
+	if err := s.startMemoryProcess(ctx, loginMemoryFirstUser, "allocate-hard", directory, start); err != nil {
+		return err
+	}
+	session := s.sessions[0]
+	observeCtx, cancel := context.WithTimeout(ctx, loginMemoryCommand+30*time.Second)
+	defer cancel()
+	return s.rootProbe(observeCtx, "observe-hard", "hard", &s.hard,
+		directory, start, session.Memory.Cgroup, session.Session, strconv.FormatInt(session.UID, 10))
 }
 
 func (s *LoginUserIsolation) checkMemoryOOM(context.Context) error {
 	s.record("hard_event_deltas", loginMemoryEventDeltas(s.hard.Before.Events, s.hard.After.Events))
-	return validateLoginMemoryWorkload(s.hard, true)
+	return validateLoginMemoryOOM(s.hard, s.sessions[0].Memory.Cgroup)
 }
 
-func validateLoginMemoryWorkload(result loginMemoryWorkload, hard bool) error {
-	if err := validateLoginMemoryEvents(result.Before.Events); err != nil {
+func validateLoginMemorySnapshots(before, after loginMemorySnapshot) error {
+	if err := validateLoginMemoryEvents(before.Events); err != nil {
 		return err
 	}
-	if err := validateLoginMemoryEvents(result.After.Events); err != nil {
+	if err := validateLoginMemoryEvents(after.Events); err != nil {
 		return err
 	}
-	if result.Before.Cgroup == "" || result.Before.Cgroup != result.After.Cgroup || result.TimedOut || result.Allocation.LimitBypassed {
-		return fmt.Errorf("verify login memory workload (hard=%t): %+v", hard, result)
+	if before.Cgroup == "" || before.Cgroup != after.Cgroup {
+		return fmt.Errorf("verify login memory cgroup identity: before=%q after=%q", before.Cgroup, after.Cgroup)
+	}
+	return nil
+}
+
+func validateLoginMemoryOOM(result loginMemoryHardObservation, target string) error {
+	if err := validateLoginMemorySnapshots(result.Before, result.After); err != nil {
+		return err
+	}
+	if !result.Exited {
+		return fmt.Errorf("wait for login hard-limit allocator to exit within %s: %+v", loginMemoryHardTimeout, result)
 	}
 	before, after := result.Before.Events, result.After.Events
-	if hard {
-		if result.ReturnCode != -9 || after["oom"] <= before["oom"] || after["oom_kill"] <= before["oom_kill"] {
-			return fmt.Errorf("verify user-scoped OOM kill: returncode=%d before=%v after=%v stderr=%s",
-				result.ReturnCode, before, after, result.Stderr)
-		}
-		return nil
+	if result.Before.Cgroup != target || result.PID <= 0 || result.UnexpectedExit != "" ||
+		after["oom"] <= before["oom"] || after["oom_kill"] <= before["oom_kill"] {
+		return fmt.Errorf("verify user-scoped OOM kill in %s: %+v", target, result)
 	}
+	return nil
+}
+
+func validateLoginMemoryHigh(result loginMemoryWorkload) error {
+	if err := validateLoginMemorySnapshots(result.Before, result.After); err != nil {
+		return err
+	}
+	if result.TimedOut || result.Allocation.LimitBypassed {
+		return fmt.Errorf("verify login memory workload: %+v", result)
+	}
+	before, after := result.Before.Events, result.After.Events
 	observedHigh := false
 	elapsed := float64(-1)
 	for _, sample := range result.Allocation.Samples {
@@ -715,7 +759,7 @@ func (s *LoginUserIsolation) waitRestoredMemory(ctx context.Context) error {
 
 func (s *LoginUserIsolation) probeCommand(action string, args ...string) string {
 	timeout := loginMemoryHighTimeout
-	if action == "hard" {
+	if action == "allocate-hard" || action == "observe-hard" {
 		timeout = loginMemoryHardTimeout
 	}
 	command := fmt.Sprintf("python3 %s --memory-high %d --memory-max %d --held-bytes %d --hold-seconds %.0f --workload-timeout %.0f %s",

@@ -9,6 +9,9 @@ import sys
 import time
 
 
+MIB = 1024 * 1024
+
+
 def parse_arguments(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("--memory-high", type=int, required=True)
@@ -16,7 +19,10 @@ def parse_arguments(argv):
     parser.add_argument("--held-bytes", type=int, required=True)
     parser.add_argument("--hold-seconds", type=float, required=True)
     parser.add_argument("--workload-timeout", type=float, required=True)
-    parser.add_argument("action", choices=("environment", "inspect", "services", "hold", "survivor", "allocate", "high", "hard", "smoke"))
+    parser.add_argument("action", choices=(
+        "environment", "inspect", "services", "hold", "survivor",
+        "allocate-high", "high", "allocate-hard", "observe-hard", "smoke",
+    ))
     parser.add_argument("arguments", nargs="*")
     config = parser.parse_args(argv)
     if not 0 < config.held_bytes < config.memory_high < config.memory_max or config.workload_timeout <= 0 or config.hold_seconds <= 0:
@@ -118,18 +124,23 @@ def hold(directory, held_bytes):
         time.sleep(0.2)
 
 
-def allocate(phase, config):
+def allocation_blocks(maximum):
+    for _ in range((maximum + 64 * MIB) // MIB):
+        yield bytearray(b"a") * MIB
+
+
+def allocate_high(config):
     group = user_cgroup()
     high, maximum = int((group / "memory.high").read_text()), int((group / "memory.max").read_text())
     assert (high, maximum) == (config.memory_high, config.memory_max), "unexpected per-user limits"
     initial_high = counters(group)["high"]
     blocks = []
     sampled_peak = 0
-    for _ in range((config.memory_max + 64 * 1024 * 1024) // (1024 * 1024)):
-        blocks.append(bytearray(b"a") * (1024 * 1024))
+    for block in allocation_blocks(maximum):
+        blocks.append(block)
         current = int((group / "memory.current").read_text())
         sampled_peak = max(sampled_peak, current)
-        if phase == "high" and current > high and counters(group)["high"] > initial_high:
+        if current > high and counters(group)["high"] > initial_high:
             started = time.monotonic()
             samples = [{"current": current, "high_events": counters(group)["high"], "elapsed_seconds": 0}]
             while True:
@@ -146,12 +157,12 @@ def allocate(phase, config):
     emit({"limit_bypassed": True, "sampled_peak": sampled_peak})
 
 
-def workload(phase, config):
+def workload_high(config):
     group = user_cgroup()
     before = snapshot(group)
     assert (before["high"], before["max"]) == (str(config.memory_high), str(config.memory_max)), "unexpected per-user limits"
     child = subprocess.Popen(
-        [sys.executable, __file__, *config_arguments(config), "allocate", phase],
+        [sys.executable, __file__, *config_arguments(config), "allocate-high"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     timed_out = False
@@ -181,6 +192,79 @@ def workload(phase, config):
     })
 
 
+def process_state(pid):
+    fields = pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return fields[0], fields[19]
+
+
+def process_status(pid):
+    return dict(line.split(":", 1) for line in pathlib.Path(f"/proc/{pid}/status").read_text().splitlines())
+
+
+def process_running(pid, start_time):
+    try:
+        state, current_start_time = process_state(pid)
+    except FileNotFoundError:
+        return False
+    return current_start_time == start_time and state not in ("Z", "X")
+
+
+def wait_for_file(filename, timeout):
+    deadline = time.monotonic() + timeout
+    while not filename.exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"wait for {filename}")
+        time.sleep(0.05)
+
+
+def allocate_hard(directory, start, config):
+    group = user_cgroup()
+    pid = os.getpid()
+    _, start_time = process_state(pid)
+    publish(directory / "ready", {"pid": pid, "start_time": start_time, "cgroup": str(group)})
+    wait_for_file(start, config.workload_timeout)
+    try:
+        blocks = list(allocation_blocks(config.memory_max))
+    except Exception as error:
+        publish(directory / "exit", f"{type(error).__name__}: {error}")
+        raise
+    publish(directory / "exit", f"allocator reached its {len(blocks)} MiB ceiling")
+
+
+def observe_hard(directory, start, group, session_group, uid, config):
+    observer_group = process_cgroup()
+    assert group != observer_group and group not in observer_group.parents, "observer is inside the tested cgroup"
+    ready_file = directory / "ready"
+    wait_for_file(ready_file, 30)
+    ready = json.loads(ready_file.read_text())
+    pid = ready["pid"]
+    process_uid = int(process_status(pid)["Uid"].split()[0])
+    assert (
+        ready["cgroup"] == str(group) and process_uid == uid and
+        process_cgroup(pid) == session_group and process_running(pid, ready["start_time"])
+    ), f"unexpected hard-limit allocator identity: {ready}, uid={process_uid}"
+
+    before = snapshot(group)
+    assert (before["high"], before["max"]) == (str(config.memory_high), str(config.memory_max)), "unexpected per-user limits"
+    sampled_peak = before["current"]
+    # Release the allocator only after recording the baseline outside its cgroup.
+    start.touch()
+    deadline = time.monotonic() + config.workload_timeout
+    exited = False
+    while time.monotonic() < deadline:
+        if not process_running(pid, ready["start_time"]):
+            exited = True
+            break
+        sampled_peak = max(sampled_peak, int((group / "memory.current").read_text()))
+        time.sleep(0.05)
+    exit_file = directory / "exit"
+    return {
+        "pid": pid, "before": before, "after": snapshot(group), "exited": exited,
+        "sampled_peak": sampled_peak,
+        "unexpected_exit": json.loads(exit_file.read_text()) if exit_file.exists() else "",
+    }
+
+
 def services(group, target):
     emit({
         "container_local": counters(group, "memory.events.local"),
@@ -193,7 +277,7 @@ def survivor(directory):
     ready = json.loads((directory / "ready").read_text())
     pid = ready["pid"]
     os.kill(pid, 0)
-    status = dict(line.split(":", 1) for line in pathlib.Path(f"/proc/{pid}/status").read_text().splitlines())
+    status = process_status(pid)
     assert status["State"].strip()[0] != "Z", status["State"]
     assert int(status["Uid"].split()[0]) == ready["uid"], status["Uid"]
     process_group = process_cgroup(pid)
@@ -229,10 +313,16 @@ if __name__ == "__main__":
             emit(survivor(pathlib.Path(config.arguments[0])))
         except (AssertionError, OSError, ValueError, KeyError) as error:
             emit({"error": f"{type(error).__name__}: {error}"})
-    elif action == "allocate":
-        allocate(config.arguments[0], config)
-    elif action in ("high", "hard"):
-        workload(action, config)
+    elif action == "allocate-high":
+        allocate_high(config)
+    elif action == "high":
+        workload_high(config)
+    elif action == "allocate-hard":
+        directory, start = map(pathlib.Path, config.arguments)
+        allocate_hard(directory, start, config)
+    elif action == "observe-hard":
+        directory, start, group, session_group, uid = config.arguments
+        emit(observe_hard(pathlib.Path(directory), pathlib.Path(start), pathlib.Path(group), pathlib.Path(session_group), int(uid), config))
     elif action == "smoke":
         block = bytearray(b"c") * config.held_bytes
         output = subprocess.check_output(["sinfo", "-h", "-o", "%P"], text=True)
