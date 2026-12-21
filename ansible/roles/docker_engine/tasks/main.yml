@@ -1,5 +1,15 @@
 ---
 
+- name: Ensure Ubuntu release is supported
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution_release'] in docker_engine_docker_ce_version_by_ubuntu_release
+      - ansible_facts['distribution_release'] in docker_engine_containerd_io_version_by_ubuntu_release
+    fail_msg: >-
+      Unsupported Ubuntu release {{ ansible_facts['distribution_release'] }} for Docker Engine installation
+  tags:
+    - docker-engine
+
 - name: Ensure Docker Engine packages are installed
   ansible.builtin.apt:
     name:

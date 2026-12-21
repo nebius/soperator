@@ -98,18 +98,3 @@ func TestMultiNodeGPUJobChecksEveryWorkerForTheJob(t *testing.T) {
 	steps.multiNodeGPUJob = framework.SbatchJob{}
 	require.ErrorContains(t, steps.eachWorkersEpilogGPUHealthCheckReportForTheJobIsFreshAndPassing(t.Context()), "multi-node GPU job is not captured")
 }
-
-func TestGPUNodeSetWithReplicas(t *testing.T) {
-	snapshot := framework.WorkerSnapshot{NodeSets: []framework.NodeSetInfo{
-		{Name: "cpu", Replicas: 4},
-		{Name: "gpu-small", HasGPU: true, Replicas: 1},
-		{Name: "gpu-b", HasGPU: true, Replicas: 2},
-		{Name: "gpu-a", HasGPU: true, Replicas: 3},
-	}}
-	nodeSet, err := gpuNodeSetWithReplicas(snapshot, 2)
-	require.NoError(t, err)
-	assert.Equal(t, "gpu-a", nodeSet)
-
-	_, err = gpuNodeSetWithReplicas(snapshot, 4)
-	require.True(t, framework.IsInsufficientWorkers(err), "a cluster without a large enough GPU NodeSet skips the scenario")
-}

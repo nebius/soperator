@@ -7,6 +7,8 @@ const (
 	dockerSSHUserName = "dockeruser"
 )
 
+const sshTestUserHome = "/home/" + sshTestUserName
+
 // Adoption checks need separate, non-exempt accounts so their jobs and cleanup
 // do not interfere with direct-SSH checks or each other.
 const (

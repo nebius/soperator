@@ -1,3 +1,6 @@
+{{- $variant := include "soperator.imageVariant" . | fromJson -}}
+{{- $repositories := dict "slurmctld" "controller_slurmctld" "slurmdbd" "controller_slurmdbd" "slurmrestd" "slurmrestd" "munge" "munge" "sshd" "login_sshd" "slurmd" "worker_slurmd" -}}
+{{- $images := include "soperator.variantImages" (dict "images" .Values.images "repositories" $repositories "variant" $variant) | fromJson -}}
 {{- include "validateAccountingConfig" . -}}
 apiVersion: slurm.nebius.ai/v1
 kind: SlurmCluster
@@ -114,13 +117,12 @@ spec:
   secrets:
     {{- toYaml .Values.secrets | nindent 4 }}
   {{ $populateJail := "" -}}
-  {{- if and .Values.images.populateJail (ne .Values.images.populateJail "") -}}
-  {{- $populateJail = .Values.images.populateJail -}}
+  {{- if and $images.populateJail (ne $images.populateJail "") -}}
+  {{- $populateJail = $images.populateJail -}}
   {{- else -}}
-  {{- $cudaVersion := default "13.0.3" .Values.cudaVersion -}}
-  {{- $populateJailRepo := required "populateJail repository must be provided." .Values.images.populateJailRepository -}}
-  {{- $populateJailTag := required "populateJail tag must be provided." .Values.images.populateJailTag -}}
-  {{- $populateJail = printf "%s:%s-cuda%s" $populateJailRepo $populateJailTag $cudaVersion -}}
+  {{- $populateJailRepo := required "populateJail repository must be provided." $images.populateJailRepository -}}
+  {{- $populateJailTag := required "populateJail tag must be provided." $images.populateJailTag -}}
+  {{- $populateJail = printf "%s:%s%s-cuda%s" $populateJailRepo $populateJailTag $variant.os $variant.cuda -}}
   {{- end -}}
   populateJail:
     image: {{ required "populateJail image" $populateJail | quote }}
@@ -160,7 +162,7 @@ spec:
         {{- toYaml .Values.slurmNodes.accounting.slurmdbdConfig | nindent 8 }}
       {{- end }}
       slurmdbd:
-        image: {{ required "slurmd image" .Values.images.slurmdbd | quote }}
+        image: {{ required "slurmd image" $images.slurmdbd | quote }}
         {{- if .Values.slurmNodes.accounting.slurmdbd.command }}
         command: {{- .Values.slurmNodes.accounting.slurmdbd.command | toYaml | nindent 8 }}
         {{- end }}
@@ -212,7 +214,7 @@ spec:
       mariadbOperator:
         enabled: {{ default false .Values.slurmNodes.accounting.mariadbOperator.enabled }}
         protectedSecret: {{ .Values.slurmNodes.accounting.mariadbOperator.protectedSecret }}
-        image: {{ required "mariadb image" .Values.images.mariaDB | quote }}
+        image: {{ required "mariadb image" $images.mariaDB | quote }}
         imagePullPolicy: {{ default .Values.imagePullPolicy .Values.slurmNodes.accounting.mariadbOperator.imagePullPolicy | quote }}
         {{- with (default .Values.imagePullSecrets .Values.slurmNodes.accounting.mariadbOperator.imagePullSecrets) }}
         imagePullSecrets: {{- toYaml . | nindent 8 }}
@@ -230,7 +232,7 @@ spec:
         priorityClassName: {{ default (printf "%s-%s" (include "slurm-cluster.name" .) "slurm-mariadb") .Values.slurmNodes.accounting.mariadbOperator.priorityClassName | quote }}
       {{- end }}
       munge:
-        image: {{ required "munge image" .Values.images.munge | quote }}
+        image: {{ required "munge image" $images.munge | quote }}
         imagePullPolicy: {{ default .Values.imagePullPolicy .Values.slurmNodes.accounting.munge.imagePullPolicy | quote }}
         {{- with (default .Values.imagePullSecrets .Values.slurmNodes.accounting.munge.imagePullSecrets) }}
         imagePullSecrets: {{- toYaml . | nindent 8 }}
@@ -263,7 +265,7 @@ spec:
       hostUsers: {{ .Values.slurmNodes.controller.hostUsers }}
       {{- end }}
       slurmctld:
-        image: {{ required "slurmctld image" .Values.images.slurmctld | quote }}
+        image: {{ required "slurmctld image" $images.slurmctld | quote }}
         imagePullPolicy: {{ default .Values.imagePullPolicy .Values.slurmNodes.controller.slurmctld.imagePullPolicy | quote }}
         {{- with (default .Values.imagePullSecrets .Values.slurmNodes.controller.slurmctld.imagePullSecrets) }}
         imagePullSecrets: {{- toYaml . | nindent 8 }}
@@ -289,7 +291,7 @@ spec:
           {{- toYaml . | nindent 10 }}
         {{- end }}
       munge:
-        image: {{ required "munge image" .Values.images.munge | quote }}
+        image: {{ required "munge image" $images.munge | quote }}
         imagePullPolicy: {{ default .Values.imagePullPolicy .Values.slurmNodes.controller.munge.imagePullPolicy | quote }}
         {{- with (default .Values.imagePullSecrets .Values.slurmNodes.controller.munge.imagePullSecrets) }}
         imagePullSecrets: {{- toYaml . | nindent 8 }}
@@ -315,7 +317,7 @@ spec:
         {{- end }}
       {{- if .Values.slurmNodes.sssd.enabled }}
       sssd:
-        image: {{ default .Values.images.sssd .Values.slurmNodes.sssd.image | quote }}
+        image: {{ default $images.sssd .Values.slurmNodes.sssd.image | quote }}
         imagePullPolicy: {{ default .Values.imagePullPolicy .Values.slurmNodes.sssd.imagePullPolicy | quote }}
         {{- with (default .Values.imagePullSecrets .Values.slurmNodes.sssd.imagePullSecrets) }}
         imagePullSecrets: {{- toYaml . | nindent 8 }}
@@ -379,7 +381,7 @@ spec:
       hostUsers: {{ .Values.slurmNodes.login.hostUsers }}
       {{- end }}
       sshd:
-        image: {{ required "sshd image" .Values.images.sshd | quote }}
+        image: {{ required "sshd image" $images.sshd | quote }}
         imagePullPolicy: {{ default .Values.imagePullPolicy .Values.slurmNodes.login.sshd.imagePullPolicy | quote }}
         {{- with (default .Values.imagePullSecrets .Values.slurmNodes.login.sshd.imagePullSecrets) }}
         imagePullSecrets: {{- toYaml . | nindent 8 }}
@@ -424,7 +426,7 @@ spec:
       sshdServiceNodePort: {{ required "slurmNodes.login.sshdServiceNodePort is required in case of slurmNodes.login.sshdServiceType == `NodePort`" .Values.slurmNodes.login.sshdServiceNodePort }}
       {{- end }}
       munge:
-        image: {{ required "sshd munge" .Values.images.munge | quote }}
+        image: {{ required "sshd munge" $images.munge | quote }}
         imagePullPolicy: {{ default .Values.imagePullPolicy .Values.slurmNodes.login.munge.imagePullPolicy | quote }}
         {{- with (default .Values.imagePullSecrets .Values.slurmNodes.login.munge.imagePullSecrets) }}
         imagePullSecrets: {{- toYaml . | nindent 8 }}
@@ -450,7 +452,7 @@ spec:
         {{- end }}
       {{- if .Values.slurmNodes.sssd.enabled }}
       sssd:
-        image: {{ default .Values.images.sssd .Values.slurmNodes.sssd.image | quote }}
+        image: {{ default $images.sssd .Values.slurmNodes.sssd.image | quote }}
         imagePullPolicy: {{ default .Values.imagePullPolicy .Values.slurmNodes.sssd.imagePullPolicy | quote }}
         {{- with (default .Values.imagePullSecrets .Values.slurmNodes.sssd.imagePullSecrets) }}
         imagePullSecrets: {{- toYaml . | nindent 8 }}
@@ -553,7 +555,7 @@ spec:
         {{- toYaml .Values.slurmNodes.exporter.podMonitorConfig | nindent 8 }}
       {{- end }}
       exporterContainer:
-        image: {{ required "soperator exporter image" .Values.images.soperatorExporter | quote }}
+        image: {{ required "soperator exporter image" $images.soperatorExporter | quote }}
         imagePullPolicy: {{ default .Values.imagePullPolicy .Values.slurmNodes.exporter.imagePullPolicy | quote }}
         {{- with (default .Values.imagePullSecrets .Values.slurmNodes.exporter.imagePullSecrets) }}
         imagePullSecrets: {{- toYaml . | nindent 8 }}
@@ -592,7 +594,7 @@ spec:
       {{- end }}
       {{- include "slurm-cluster.customInitContainers" (dict "root" . "customInitContainers" .Values.slurmNodes.rest.customInitContainers "nodeExporter" .Values.slurmNodes.rest.nodeExporter) | nindent 6 }}
       rest:
-        image: {{ required "rest image" .Values.images.slurmrestd | quote }}
+        image: {{ required "rest image" $images.slurmrestd | quote }}
         imagePullPolicy: {{ default .Values.imagePullPolicy .Values.slurmNodes.rest.rest.imagePullPolicy | quote }}
         {{- with (default .Values.imagePullSecrets .Values.slurmNodes.rest.rest.imagePullSecrets) }}
         imagePullSecrets: {{- toYaml . | nindent 8 }}
@@ -626,7 +628,7 @@ spec:
       priorityClass: {{ default (printf "%s-%s" (include "slurm-cluster.name" .) "slurm-sconfigcontroller") .Values.sConfigController.node.priorityClass | quote }}
       {{- include "slurm-cluster.customInitContainers" (dict "root" . "customInitContainers" .Values.sConfigController.node.customInitContainers "nodeExporter" .Values.sConfigController.nodeExporter) | nindent 6 }}
     container:
-      image: {{ required "sConfigController image" .Values.images.sConfigController | quote }}
+      image: {{ required "sConfigController image" $images.sConfigController | quote }}
       imagePullPolicy: {{ default .Values.imagePullPolicy .Values.sConfigController.container.imagePullPolicy | quote }}
       {{- with (default .Values.imagePullSecrets .Values.sConfigController.container.imagePullSecrets) }}
       imagePullSecrets: {{- toYaml . | nindent 6 }}

@@ -1,6 +1,7 @@
 # syntax=docker.io/docker/dockerfile-upstream:1.20.0
 
-ARG SLURM_VERSION
+ARG SLURM_BASE_IMAGE
+ARG NEUBUNTU_BASE_IMAGE
 
 FROM cr.eu-north1.nebius.cloud/soperator-proxy-docker-io/library/golang:1.27.3 AS docker_proxy_builder
 
@@ -14,8 +15,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux \
     go build -trimpath -ldflags='-s -w' -o soperator-docker-proxy ./cmd/soperator-docker-proxy
 
-# https://github.com/nebius/ml-containers/pull/124
-FROM cr.nebius.cloud/ml-containers/neubuntu:noble-20261028110508 AS worker_pam_builder
+FROM ${NEUBUNTU_BASE_IMAGE} AS worker_pam_builder
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
@@ -30,8 +30,7 @@ RUN /bin/bash /usr/src/pam-soperator-jail/build_pam_soperator_jail.sh \
     /usr/src/pam-soperator-jail/pam_soperator_jail.c \
     /out
 
-# https://github.com/nebius/ml-containers/pull/129
-FROM cr.nebius.cloud/ml-containers/slurm:${SLURM_VERSION}-20261120080011 AS worker_slurmd
+FROM ${SLURM_BASE_IMAGE} AS worker_slurmd
 
 ARG SLURM_VERSION
 
@@ -101,9 +100,14 @@ RUN chown 0:0 /etc/enroot/enroot.conf && \
 
 # Install slurm pyxis plugin
 ARG SLURM_DEB_VERSION
-ARG PYXIS_VERSION=0.24.0
-RUN apt-get update && \
-    apt -y install nvslurm-plugin-pyxis=${SLURM_DEB_VERSION}-${PYXIS_VERSION}-1 && \
+ARG PYXIS_VERSION
+COPY ansible/pyxis.yml /opt/ansible/pyxis.yml
+COPY ansible/roles/pyxis /opt/ansible/roles/pyxis
+RUN cd /opt/ansible && \
+    ansible-playbook -i inventory/ -c local \
+      -e "slurm_apt_version=${SLURM_DEB_VERSION}" \
+      -e "pyxis_version=${PYXIS_VERSION}" \
+      pyxis.yml && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
@@ -161,6 +165,9 @@ RUN rm -rf /home
 
 # Delete SSH "message of the day" scripts because they aren't needed on worker nodes
 RUN rm -rf /etc/update-motd.d
+
+# Apply the mounted worker limits after distribution defaults such as 10-coredump-debian.conf.
+RUN ln -s /etc/security/limits.conf /etc/security/limits.d/99-soperator-worker.conf
 
 # Install the native PAM module that places each SSH session in its own mount
 # namespace and pivots it into /mnt/jail. Worker SSH sessions intentionally do

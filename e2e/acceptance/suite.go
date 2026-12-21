@@ -58,8 +58,8 @@ func combineTags(left, right string) string {
 	}
 	// Godog uses comma-separated OR branches and does not support parentheses.
 	var combined []string
-	for _, a := range strings.Split(left, ",") {
-		for _, b := range strings.Split(right, ",") {
+	for a := range strings.SplitSeq(left, ",") {
+		for b := range strings.SplitSeq(right, ",") {
 			combined = append(combined, strings.TrimSpace(a)+" && "+strings.TrimSpace(b))
 		}
 	}

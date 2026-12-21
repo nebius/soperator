@@ -153,7 +153,7 @@ func expandSet(spec string) ([]string, error) {
 		return nil, fmt.Errorf("find empty brackets")
 	}
 	var numbers []string
-	for _, part := range strings.Split(spec, ",") {
+	for part := range strings.SplitSeq(spec, ",") {
 		start, end, width, err := parseRange(part)
 		if err != nil {
 			return nil, err

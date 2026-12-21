@@ -53,7 +53,7 @@ func renderNodeMetadataEnv(static string, gpuEnabled bool) ([]corev1.EnvVar, err
 // environment variables, so any change for an existing static restarts the workers or fails GPU worker rendering.
 func parseNodeStatic(static string) map[string]string {
 	fields := make(map[string]string)
-	for _, token := range strings.Fields(static) {
+	for token := range strings.FieldsSeq(static) {
 		key, value, ok := strings.Cut(token, "=")
 		if !ok {
 			continue

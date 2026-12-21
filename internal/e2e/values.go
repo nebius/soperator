@@ -69,6 +69,9 @@ func overrideTestValues(tfVars map[string]interface{}, cfg Config) (map[string]i
 		return nil, fmt.Errorf("parse SOPERATOR_VERSION %q: %w", cfg.SoperatorVersion, err)
 	}
 
+	if cfg.Profile.UbuntuVersion != "" {
+		tfVars["ubuntu_version"] = cfg.Profile.UbuntuVersion
+	}
 	tfVars["active_checks_scope"] = "testing"
 	tfVars["tailscale_enabled"] = true
 	tfVars["slurm_sssd_enabled"] = true

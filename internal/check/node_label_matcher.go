@@ -2,6 +2,7 @@ package check
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -24,8 +25,8 @@ func NewNodeLabelMatcher(maintenanceIgnoreNodeLabels string) (*NodeLabelMatcher,
 		return matcher, nil
 	}
 
-	pairs := strings.Split(maintenanceIgnoreNodeLabels, ",")
-	for _, pair := range pairs {
+	pairs := strings.SplitSeq(maintenanceIgnoreNodeLabels, ",")
+	for pair := range pairs {
 		pair = strings.TrimSpace(pair)
 		if pair == "" {
 			continue
@@ -44,14 +45,7 @@ func NewNodeLabelMatcher(maintenanceIgnoreNodeLabels string) (*NodeLabelMatcher,
 		}
 
 		values := matcher.ignoredLabels[key]
-		shouldAppend := true
-		for _, existingValue := range values {
-			if existingValue == value {
-				shouldAppend = false
-				break
-			}
-		}
-		if shouldAppend {
+		if !slices.Contains(values, value) {
 			matcher.ignoredLabels[key] = append(values, value)
 		}
 	}
@@ -71,10 +65,8 @@ func (m *NodeLabelMatcher) ShouldIgnoreNode(node *corev1.Node) bool {
 			continue
 		}
 
-		for _, expectedValue := range expectedValues {
-			if actualValue == expectedValue {
-				return true
-			}
+		if slices.Contains(expectedValues, actualValue) {
+			return true
 		}
 	}
 

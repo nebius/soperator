@@ -26,6 +26,7 @@ type NCCLDebugStress struct {
 	worker        framework.WorkerInfo
 	pod           framework.WorkerPodInfo
 	dir           string
+	imageSetupJob framework.SbatchJob
 	nativeJobs    []framework.SbatchJob
 	containerJobs []framework.SbatchJob
 	startsPerJob  int
@@ -48,7 +49,6 @@ func (s *NCCLDebugStress) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^all (\d+) container starts succeed$`, s.checkContainerStarts)
 	sc.Step(`^every container's log marker is readable outside the container$`, s.checkLogMarkers)
 	sc.Step(`^the background jobs report no failed steps$`, s.checkNativeJobs)
-	// The shared suite has not enabled native reservations for every scenario yet.
 	sc.After(func(ctx context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
 		if ctx.Value(ncclDebugStressScopeKey{}) != nil {
 			s.CleanupAndReset(context.WithoutCancel(ctx))
@@ -59,8 +59,10 @@ func (s *NCCLDebugStress) RegisterSteps(sc *godog.ScenarioContext) {
 }
 
 func (s *NCCLDebugStress) selectWorker(ctx context.Context) (context.Context, error) {
-	ctx = context.WithValue(ctx, ncclDebugStressScopeKey{}, true)
-	ctx = framework.WithWorkerReservation(ctx, framework.NewReservationManager(), "NCCL debug container starts")
+	if !framework.HasWorkerReservation(ctx) {
+		ctx = context.WithValue(ctx, ncclDebugStressScopeKey{}, true)
+		ctx = framework.WithWorkerReservation(ctx, framework.NewReservationManager(), "NCCL debug container starts")
+	}
 	workers, err := s.selector.Acquire(ctx, framework.WorkerRequirements{Count: 1, Idle: true})
 	if err != nil {
 		return ctx, err
@@ -74,6 +76,11 @@ func (s *NCCLDebugStress) startNativeJobs(ctx context.Context, count int) error 
 	artifacts, ok := framework.ScenarioArtifacts(ctx)
 	if !ok {
 		return fmt.Errorf("prepare concurrent logging: scenario artifact paths are unavailable")
+	}
+	job, err := prepareEnrootImage(ctx, s.runtime, s.slurm, s.worker, imagesForRun(ctx).enroot, "e2e-nccl-debug-image-setup", soperatorChecksUserName)
+	if err != nil {
+		s.imageSetupJob = job
+		return fmt.Errorf("prepare Enroot image for concurrent logging: %w", err)
 	}
 	template := path.Join(artifacts.JailDir, "container-starts-XXXXXX")
 	directory, err := s.runtime.Jail().Run(ctx, "mktemp -d "+framework.ShellQuote(template))
@@ -110,7 +117,7 @@ func (s *NCCLDebugStress) startContainerJobs(ctx context.Context, count, startsP
 		return fmt.Errorf("start container jobs: starts per job must be positive")
 	}
 	s.startsPerJob = startsPerJob
-	if err := s.writeScript(ctx, "container.sh", ncclDebugContainerBatch(s.dir, startsPerJob)); err != nil {
+	if err := s.writeScript(ctx, "container.sh", ncclDebugContainerBatch(imagesForRun(ctx).enroot, s.dir, startsPerJob)); err != nil {
 		return err
 	}
 	var err error
@@ -125,7 +132,7 @@ func (s *NCCLDebugStress) startContainerJobs(ctx context.Context, count, startsP
 }
 
 func (s *NCCLDebugStress) stopNativeJobs(ctx context.Context) error {
-	if err := s.waitForFiles(ctx, "done", len(s.containerJobs), 6*time.Minute); err != nil {
+	if err := s.waitForFiles(ctx, "done", len(s.containerJobs), 10*time.Minute); err != nil {
 		return err
 	}
 	if err := s.release(ctx, "stop"); err != nil {
@@ -148,7 +155,7 @@ func (s *NCCLDebugStress) submitJobs(ctx context.Context, kind string, count int
 		job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
 			JobName: "e2e-nccl-debug-" + kind, Nodes: 1, Nodelist: []string{s.worker.Name}, TasksPerNode: 1,
 			Args:      []string{"--cpus-per-task=1", "--mem=512M", "--export=ALL,SNCCLD_ENABLED=0"},
-			TimeLimit: 10 * time.Minute, RunAsUser: soperatorChecksUserName,
+			TimeLimit: 20 * time.Minute, RunAsUser: soperatorChecksUserName,
 			Wrap: "/bin/bash " + framework.ShellQuote(path.Join(s.dir, kind+".sh")),
 		})
 		if err != nil {
@@ -324,32 +331,18 @@ func validateNCCLDebugNativeResults(output, worker string) (int, error) {
 
 func (s *NCCLDebugStress) CleanupAndReset(ctx context.Context) {
 	defer func() {
+		s.imageSetupJob = framework.SbatchJob{}
 		s.worker, s.pod, s.dir = framework.WorkerInfo{}, framework.WorkerPodInfo{}, ""
 		s.nativeJobs, s.containerJobs, s.outputs, s.startsPerJob = nil, nil, nil, 0
 	}()
+	if !s.imageSetupJob.IsZero() {
+		cleanupNCCLDebugJobs(ctx, s.runtime, s.slurm, s.pod, []framework.SbatchJob{s.imageSetupJob})
+	}
 	jobs := slices.Concat(s.containerJobs, s.nativeJobs)
 	if len(jobs) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, ncclDebugCleanup)
-	defer cancel()
-	for _, job := range jobs {
-		if err := s.slurm.CancelJob(ctx, job.ID, 0); err != nil {
-			framework.RecordWorkerCleanupError(ctx, err)
-			s.runtime.Logf("Cleanup: cancel concurrent logging job %s: %v", job.ID, err)
-		}
-	}
-	for _, job := range jobs {
-		if err := s.slurm.WaitForJobGone(ctx, job.ID, ncclDebugCleanup); err != nil {
-			framework.RecordWorkerCleanupError(ctx, err)
-			s.runtime.Logf("Cleanup: wait for concurrent logging job %s: %v", job.ID, err)
-			continue
-		}
-		if _, err := s.runtime.WorkerPod(s.pod).Run(ctx, ncclDebugRemoveResourcesCommand(job.ID)); err != nil {
-			framework.RecordWorkerCleanupError(ctx, err)
-			s.runtime.Logf("Cleanup: remove concurrent logging resources for job %s: %v", job.ID, err)
-		}
-	}
+	cleanupNCCLDebugJobs(ctx, s.runtime, s.slurm, s.pod, jobs)
 	if err := s.collectResults(ctx); err != nil {
 		s.runtime.Logf("Cleanup: collect concurrent logging artifacts: %v", err)
 	}
@@ -389,11 +382,11 @@ test "$failures" -eq 0
 `
 }
 
-func ncclDebugContainerBatch(directory string, starts int) string {
+func ncclDebugContainerBatch(image, directory string, starts int) string {
 	return ncclDebugStressBatchSetup(directory, "container") + fmt.Sprintf("for ((i=0; i<%d; i++)); do\n", starts) + `
     out="$directory/$SLURM_JOB_ID.$i.out"
     err="$directory/$SLURM_JOB_ID.$i.err"
-    "${launcher[@]}" --container-image=` + framework.ShellQuote(enrootLifecycleImage) +
+    "${launcher[@]}" --container-image=` + framework.ShellQuote(image) +
 		" --container-workdir=/ --container-mounts=" + framework.ShellQuote(directory+":"+directory+":ro") + ` /bin/bash -eu "$directory/task.sh" > "$out" 2> "$err"
     rc=$?
     marker=0

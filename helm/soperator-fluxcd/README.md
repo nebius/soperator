@@ -83,6 +83,24 @@ Set `isMariadbCrdInstalled` and `isPrometheusCrdInstalled` under `soperator.valu
 Set `soperator.values.certManager.enabled` according to whether the operator uses cert-manager. The component `enabled` flags control which HelmReleases the chart creates.
 An empty `rebooter.priorityClassName` explicitly sets an empty class name. Use `null` to omit the umbrella default. An additional `valuesFrom` source can override either setting.
 
+### Ubuntu and CUDA image selection
+
+Set the same Ubuntu release on all three child charts. For Slurm 26.05.6, the following profile selects Ubuntu 26.04 with CUDA 13.5.0 and NCCL Tests 2.22.0.
+
+```yaml
+slurmCluster:
+  values:
+    ubuntuVersion: "26.04"
+nodesets:
+  values:
+    ubuntuVersion: "26.04"
+soperatorActiveChecks:
+  values:
+    ubuntuVersion: "26.04"
+```
+
+Omitting both versions selects Ubuntu 24.04 with CUDA 13.0.3. If an upgrade profile already sets `cudaVersion`, remove it to use the selected Ubuntu release's default, or set it to a CUDA version declared for that release. Explicit image and `ncclTestsVersion` overrides retain precedence.
+
 ### Storage and Slurm upgrades
 
 Before upgrading, move `overrideValues` to `values` under `csiDriverNfs`, `nfsServer`, `slurmCluster.slurmClusterStorage`, `slurmCluster`, `nodesets`, and `soperatorActiveChecks`.
@@ -105,6 +123,9 @@ For VictoriaLogs profiles using the old `values` layout, move `persistentVolume`
 Change `persistentVolume.accessMode` to the `persistentVolume.accessModes` list.
 An explicit `server.persistentVolume.enabled: false` now selects `emptyDir`. The old template omitted the persistence settings in that case, so the child chart could still create a PVC.
 Check the existing claim before changing this setting. To keep using persistent storage, set `enabled: true` and preserve the active PVC settings.
+
+VictoriaLogs drops older daily partitions when the data filesystem exceeds 80% usage by default. Time-based retention still applies independently.
+For profiles that use an absolute limit through `server.retentionDiskSpaceUsage` or `server.extraArgs["retention.maxDiskSpaceUsageBytes"]`, set `server.retentionMaxDiskUsagePercent` to `""` in the values that configure the limit. The disk limits are mutually exclusive.
 
 A legacy `overrideValues` map that set only `server.retentionPeriod` left PVC settings to `valuesFrom` or the child chart.
 Moving that map to `values` adds the umbrella's `30Gi` default for profiles where external sources omit the size. Carry over the active PVC settings explicitly. To keep the child chart's PVC defaults, omit the umbrella defaults as follows.

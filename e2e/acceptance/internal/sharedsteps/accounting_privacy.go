@@ -13,18 +13,21 @@ import (
 	"time"
 
 	"github.com/cucumber/godog"
+	"gopkg.in/yaml.v3"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/nebius/soperator/e2e/acceptance/framework"
+	"github.com/nebius/soperator/e2e/acceptance/internal/kubeobjects"
 )
 
 const (
-	accountingPrivacyRolloutTimeout = 5 * time.Minute
-	accountingPrivacyUserTimeout    = 2 * time.Minute
-	accountingPrivacyFields         = "JobIDRaw,User%64,Account%64,JobName%96,State,AssocID,WorkDir%512,SubmitLine%2048"
+	accountingPrivacyCleanupPhaseTimeout = 5 * time.Minute
+	accountingPrivacyRolloutTimeout      = 15 * time.Minute
+	accountingPrivacyUserTimeout         = 2 * time.Minute
+	accountingPrivacyFields              = "JobIDRaw,User%64,Account%64,JobName%96,State,AssocID,WorkDir%512,SubmitLine%2048"
 )
 
 type accountingPrivacyUser struct {
@@ -54,6 +57,7 @@ type accountingPrivacyState struct {
 	Users               []accountingPrivacyUser
 	Accounts            []string
 	Jobs                []accountingPrivacyJob
+	ProbeJob            framework.SbatchJob
 	Observations        []accountingPrivacyObservation
 }
 
@@ -220,8 +224,10 @@ func (s *Accounting) selectAccountingPrivacyWorker(ctx context.Context) error {
 		return err
 	}
 	var configured int
+	ephemeralNodeSets := make(map[string]bool, len(nodeSets))
 	for _, nodeSet := range nodeSets {
 		configured += nodeSet.Replicas
+		ephemeralNodeSets[nodeSet.Name] = nodeSet.Ephemeral
 	}
 	if configured == 0 {
 		return fmt.Errorf("require a configured worker for accounting privacy checks")
@@ -245,7 +251,13 @@ func (s *Accounting) selectAccountingPrivacyWorker(ctx context.Context) error {
 					if len(pods) != 1 || !pods[0].Ready {
 						continue
 					}
-					s.worker = framework.WorkerInfo{Name: node.Name}
+					nodeSetName := pods[0].NodeSetName
+					ephemeral, found := ephemeralNodeSets[nodeSetName]
+					if !found {
+						return false, fmt.Errorf("find NodeSet %q for accounting privacy worker %s", nodeSetName, node.Name)
+					}
+					s.worker = framework.WorkerInfo{Name: node.Name, NodeSetName: nodeSetName}
+					s.workerEphemeral = ephemeral
 					return true, nil
 				}
 			}
@@ -284,7 +296,7 @@ func (s *Accounting) requireUnusedAccountingPrivacyFixtures(ctx context.Context,
 	return nil
 }
 
-func (s *Accounting) checkAccountingPrivacyIdentities(ctx context.Context) error {
+func (s *Accounting) checkAccountingPrivacyIdentities(ctx context.Context) (err error) {
 	p := s.privacy
 	command := "getent passwd " + strings.Join(p.userNames(), " ")
 	output, err := s.privacyQuery(ctx, "root", command)
@@ -297,6 +309,16 @@ func (s *Accounting) checkAccountingPrivacyIdentities(ctx context.Context) error
 	}
 	for i := range p.Users {
 		p.Users[i].Identity = expected[p.Users[i].Name]
+	}
+	if s.workerEphemeral {
+		defer func() {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), accountingCleanupTimeout)
+			defer cancel()
+			err = errors.Join(err, s.cancelAccountingPrivacyProbe(cleanupCtx))
+		}()
+		if err := s.startAccountingPrivacyProbe(ctx); err != nil {
+			return err
+		}
 	}
 	accounting := framework.NewCommandScope(func(scopeCtx context.Context, cmd string) (string, error) {
 		pod, err := s.kubectl.ReadyWorkloadPodName(scopeCtx, s.info.SlurmClusterName, "accounting")
@@ -341,6 +363,35 @@ func (s *Accounting) checkAccountingPrivacyIdentities(ctx context.Context) error
 			return err
 		}
 	}
+	return nil
+}
+
+func (s *Accounting) startAccountingPrivacyProbe(ctx context.Context) error {
+	configuration, err := s.slurm.Configuration(ctx)
+	if err != nil {
+		return err
+	}
+	resumeTimeout, err := framework.ParseSlurmSeconds(configuration["ResumeTimeout"])
+	if err != nil {
+		return fmt.Errorf("read Slurm ResumeTimeout for the accounting identity probe: %w", err)
+	}
+	job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
+		JobName: s.privacy.Prefix + "-nss-probe", Nodes: 1, Nodelist: []string{s.worker.Name},
+		Args:      []string{"--partition=main", "--ntasks=1", "--cpus-per-task=1", "--mem=64M"},
+		TimeLimit: 3*accountingPrivacyUserTimeout + time.Minute, Wrap: "exec sleep infinity",
+	})
+	s.privacy.ProbeJob = job
+	if err != nil {
+		return fmt.Errorf("submit accounting identity probe on %s: %w", s.worker.Name, err)
+	}
+	return s.slurm.WaitForJobRunning(ctx, job.ID, resumeTimeout+time.Minute)
+}
+
+func (s *Accounting) cancelAccountingPrivacyProbe(ctx context.Context) error {
+	if err := s.slurm.CancelJob(ctx, s.privacy.ProbeJob.ID, accountingCleanupTimeout); err != nil {
+		return fmt.Errorf("cancel accounting identity probe: %w", err)
+	}
+	s.privacy.ProbeJob = framework.SbatchJob{}
 	return nil
 }
 
@@ -532,15 +583,6 @@ func accountingPrivacyPatch(value *string) ([]byte, error) {
 }
 
 func (s *Accounting) setAccountingPrivateData(ctx context.Context, value *string) error {
-	current, err := s.readAccountingPrivateData(ctx)
-	if err != nil {
-		return err
-	}
-	_, pod, workloadErr := s.accountingPrivacyWorkload(ctx, "")
-	if workloadErr != nil {
-		// Restoration must still patch the CR when an interrupted rollout left no Ready pod.
-		s.runtime.Logf("Accounting workload before PrivateData patch: %v", workloadErr)
-	}
 	patch, err := accountingPrivacyPatch(value)
 	if err != nil {
 		return fmt.Errorf("marshal accounting PrivateData patch: %w", err)
@@ -549,35 +591,7 @@ func (s *Accounting) setAccountingPrivateData(ctx context.Context, value *string
 		"-n", framework.SoperatorNamespace, "--type=merge", "-p", string(patch)); err != nil {
 		return fmt.Errorf("patch accounting PrivateData: %w", err)
 	}
-	var previousUID types.UID
-	if accountingPrivacyFlags(current) != accountingPrivacyFlags(value) {
-		previousUID = pod.UID
-	}
-	if err := s.waitAccountingPrivacy(ctx, value, previousUID); err != nil {
-		return err
-	}
-	return s.waitAccountingPrivacyClients(ctx)
-}
-
-func (s *Accounting) waitAccountingPrivacyClients(ctx context.Context) error {
-	return s.runtime.WaitFor(ctx, "ready accounting privacy client pods", accountingPrivacyRolloutTimeout,
-		framework.DefaultPollInterval, func(waitCtx context.Context) (bool, error) {
-			for _, component := range []string{"login", "controller"} {
-				if _, err := s.kubectl.ReadyWorkloadPodName(waitCtx, s.info.SlurmClusterName, component); err != nil {
-					return false, err
-				}
-			}
-			if s.worker.Name != "" {
-				pods, err := s.kubectl.WorkerPodsForSlurmNodes(waitCtx, []string{s.worker.Name})
-				if err != nil {
-					return false, err
-				}
-				if len(pods) != 1 || !pods[0].Ready {
-					return false, fmt.Errorf("wait for Ready worker pod %s after accounting configuration update", s.worker.Name)
-				}
-			}
-			return true, nil
-		})
+	return s.waitAccountingPrivacy(ctx, value, "")
 }
 
 func (s *Accounting) accountingPrivacyWorkload(ctx context.Context, previousUID types.UID) (appsv1.Deployment, corev1.Pod, error) {
@@ -600,7 +614,7 @@ func (s *Accounting) accountingPrivacyWorkload(ctx context.Context, previousUID 
 
 func (s *Accounting) waitAccountingPrivacy(ctx context.Context, value *string, previousUID types.UID) error {
 	expected := accountingPrivacyFlags(value)
-	return s.runtime.WaitFor(ctx, "accounting rollout with PrivateData="+expected, accountingPrivacyRolloutTimeout,
+	return s.runtime.WaitFor(ctx, "accounting and worker rollout with PrivateData="+expected, accountingPrivacyRolloutTimeout,
 		framework.DefaultPollInterval, func(waitCtx context.Context) (bool, error) {
 			_, pod, err := s.accountingPrivacyWorkload(waitCtx, previousUID)
 			if err != nil {
@@ -612,6 +626,15 @@ func (s *Accounting) waitAccountingPrivacy(ctx context.Context, value *string, p
 			}
 			if (value == nil) != (current == nil) || (value != nil && current != nil && *value != *current) {
 				return false, fmt.Errorf("wait for PrivateData field restoration: expected %v observed %v", value, current)
+			}
+			secretName := s.info.SlurmClusterName + "-slurmdbd-configs"
+			version, err := s.accountingPrivacySecretVersion(waitCtx, pod.Namespace, secretName, expected)
+			if err != nil {
+				return false, err
+			}
+			dependency := pod.Namespace + "." + secretName
+			if err := requireDependencyVersion(pod.Annotations, dependency, version); err != nil {
+				return false, fmt.Errorf("wait for accounting pod %s: %w", pod.Name, err)
 			}
 			// Slurm 26.05's show config builds PrivateData from the client's slurm.conf.
 			// Check the new pod's file here; authenticated queries below prove daemon behavior.
@@ -627,8 +650,59 @@ func (s *Accounting) waitAccountingPrivacy(ctx context.Context, value *string, p
 			if actual != expected {
 				return false, fmt.Errorf("require slurmdbd.conf PrivateData=%q on pod %s/%s, observed %q", expected, pod.Name, pod.UID, actual)
 			}
-			return true, s.privacy.record(waitCtx, "accounting", "verify slurmdbd.conf PrivateData", actual+" pod="+pod.Name+" uid="+string(pod.UID), nil)
+			if err := checkWorkerRollout(waitCtx, s.kubectl, s.slurm, s.info.SlurmClusterName, func(sts kubeobjects.KruiseStatefulSet) error {
+				if err := requireDependencyVersion(sts.Spec.Template.Metadata.Annotations, dependency, version); err != nil {
+					return fmt.Errorf("wait for worker StatefulSet %s: %w", sts.Metadata.Name, err)
+				}
+				return nil
+			}); err != nil {
+				return false, err
+			}
+			for _, component := range []string{"login", "controller"} {
+				if _, err := s.kubectl.ReadyWorkloadPodName(waitCtx, s.info.SlurmClusterName, component); err != nil {
+					return false, err
+				}
+			}
+			return true, s.privacy.record(waitCtx, "accounting", "verify slurmdbd.conf PrivateData",
+				actual+" pod="+pod.Name+" uid="+string(pod.UID)+" secretVersion="+version, nil)
 		})
+}
+
+func (s *Accounting) accountingPrivacySecretVersion(ctx context.Context, namespace, name, expected string) (string, error) {
+	var secret corev1.Secret
+	if err := s.kubectl.GetJSON(ctx, &secret, "get", "secret", name, "-n", namespace, "-o", "json"); err != nil {
+		return "", err
+	}
+	config := secret.Data["slurmdbd.conf"]
+	if secret.ResourceVersion == "" || len(config) == 0 {
+		return "", fmt.Errorf("read slurmdbd.conf and resourceVersion from Secret %s/%s", namespace, name)
+	}
+	var privateData []string
+	for line := range strings.SplitSeq(string(config), "\n") {
+		key, _, _ := strings.Cut(line, "=")
+		if strings.TrimSpace(key) == "PrivateData" {
+			privateData = append(privateData, line)
+		}
+	}
+	flags, err := accountingPrivacyConfigFlags(strings.Join(privateData, "\n"))
+	if err != nil {
+		return "", err
+	}
+	if flags != expected {
+		return "", fmt.Errorf("wait for accounting Secret %s/%s PrivateData=%q: observed %q", namespace, name, expected, flags)
+	}
+	return secret.ResourceVersion, nil
+}
+
+func requireDependencyVersion(annotations map[string]string, dependency, expected string) error {
+	var versions map[string]string
+	if err := yaml.Unmarshal([]byte(annotations["versions"]), &versions); err != nil {
+		return fmt.Errorf("read dependency versions: %w", err)
+	}
+	if observed := versions[dependency]; observed != expected {
+		return fmt.Errorf("require dependency %s version %s: observed %q", dependency, expected, observed)
+	}
+	return nil
 }
 
 func (s *Accounting) restartAccountingPrivacy(ctx context.Context) error {
@@ -665,35 +739,18 @@ func (s *Accounting) restoreAccountingPrivacy(ctx context.Context) error {
 	}
 	var failures []error
 	for _, phase := range []struct {
-		name string
-		run  func(context.Context) error
+		name    string
+		timeout time.Duration
+		run     func(context.Context) error
 	}{
-		{"cancel privacy jobs", s.cancelAccountingPrivacyJobs},
-		{"restore original PrivateData", func(phaseCtx context.Context) error {
+		{"cancel privacy jobs", accountingPrivacyCleanupPhaseTimeout, s.cancelAccountingPrivacyJobs},
+		{"restore original PrivateData", accountingPrivacyRolloutTimeout, func(phaseCtx context.Context) error {
 			return s.setAccountingPrivateData(phaseCtx, p.OriginalPrivateData)
 		}},
-		{"remove privacy DB records", s.removeAccountingPrivacyDB},
-		{"remove privacy Linux users", s.removeAccountingPrivacyUsers},
-		{"wait for Slurm workers to recover", func(phaseCtx context.Context) error {
-			if s.worker.Name == "" {
-				return nil
-			}
-			names, err := s.slurm.MainPartitionNodeNames(phaseCtx)
-			if err != nil {
-				return err
-			}
-			if len(names) == 0 {
-				return fmt.Errorf("find Slurm workers after accounting privacy cleanup")
-			}
-			for _, name := range names {
-				if err := s.slurm.WaitForNodeUsable(phaseCtx, name, accountingPrivacyRolloutTimeout); err != nil {
-					return err
-				}
-			}
-			return nil
-		}},
+		{"remove privacy DB records", accountingPrivacyCleanupPhaseTimeout, s.removeAccountingPrivacyDB},
+		{"remove privacy Linux users", accountingPrivacyCleanupPhaseTimeout, s.removeAccountingPrivacyUsers},
 	} {
-		phaseCtx, cancel := context.WithTimeout(ctx, accountingPrivacyRolloutTimeout)
+		phaseCtx, cancel := context.WithTimeout(ctx, phase.timeout)
 		err := phase.run(phaseCtx)
 		cancel()
 		if err != nil {
@@ -715,11 +772,12 @@ func (s *Accounting) cancelAccountingPrivacyJobs(ctx context.Context) error {
 	for _, user := range s.privacy.Users[:3] {
 		names = append(names, s.privacy.Prefix+"-"+user.Role)
 	}
+	names = append(names, s.privacy.Prefix+"-nss-probe")
 	output, err := s.privacyQuery(ctx, "root", "squeue -h --name="+framework.ShellQuote(strings.Join(names, ","))+" -o '%i'")
 	if err != nil {
 		return err
 	}
-	for _, id := range strings.Fields(output) {
+	for id := range strings.FieldsSeq(output) {
 		if _, err := strconv.ParseUint(id, 10, 64); err != nil {
 			return fmt.Errorf("parse privacy cleanup JobID %q: %w", id, err)
 		}

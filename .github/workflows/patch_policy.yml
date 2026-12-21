@@ -1,0 +1,150 @@
+name: Patch policy
+
+on:
+  pull_request:
+    branches:
+      - main
+      - 'soperator-release-[0-9]+.[0-9]+'
+      - '!soperator-release-4.[01]'
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: patch-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate patch
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check for patch validation bypass
+        id: bypass
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          bypass=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" |
+            jq -er 'any(.labels[]; .name == "skip-patch-validation") | tostring')
+          echo "enabled=$bypass" >> "$GITHUB_OUTPUT"
+
+          if [[ "$bypass" == true ]]; then
+            echo 'Patch validation bypassed by the `skip-patch-validation` label.' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Select patch validation baseline
+        id: baseline
+        if: steps.bypass.outputs.enabled == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          tag=
+          if [[ "$BASE_REF" =~ ^soperator-release-([0-9]+\.[0-9]+)$ ]]; then
+            release_line="${BASH_REMATCH[1]}"
+            tag=$(
+              gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" |
+                jq -r --arg prefix "${release_line}." '
+                  [ .[][]
+                    | select(.draft == false and .prerelease == false and .published_at != null)
+                    | .tag_name
+                    | select(startswith($prefix) and (ltrimstr($prefix) | test("^(0|[1-9][0-9]*)$")))
+                  ]
+                  | max_by(ltrimstr($prefix) | tonumber) // empty
+                '
+            )
+          elif [[ "$BASE_REF" != main ]]; then
+            echo "::error::Expected main or a release branch named soperator-release-MAJOR.MINOR"
+            exit 1
+          fi
+
+          if [[ -z "$tag" ]]; then
+            echo "BASELINE=HEAD" >> "$GITHUB_ENV"
+            echo "COMPONENT_BASE=HEAD" >> "$GITHUB_ENV"
+            echo "Self-validation on $BASE_REF. Checking the PR merge commit against itself without enforcing patch compatibility." |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "BASELINE=refs/tags/$tag" >> "$GITHUB_ENV"
+            echo "COMPONENT_BASE=HEAD^1" >> "$GITHUB_ENV"
+            echo "Checking patch compatibility against $tag and component versions against the PR base." |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout PR merge commit and required history
+        id: checkout
+        if: steps.baseline.outcome == 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ env.BASELINE == 'HEAD' && '1' || '0' }}
+          persist-credentials: false
+
+      - name: Check bundled Slurm and jail script paths
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        run: |
+          for ref in "$BASELINE" HEAD; do
+            slurm_scripts=$(git ls-tree -r --name-only "$ref" -- helm/slurm-cluster/slurm_scripts |
+              sed -nE '/_test\.py$/d; /\.(sh|py)$/p')
+            if [[ -z "$slurm_scripts" ]]; then
+              echo "::error::$ref: no bundled Slurm scripts found under helm/slurm-cluster/slurm_scripts."
+              exit 1
+            fi
+            jail_scripts=$(git ls-tree -r --name-only "$ref" -- ansible/roles/soperator_scripts/files)
+            if [[ -z "$jail_scripts" ]]; then
+              echo "::error::$ref: no bundled jail scripts found under ansible/roles/soperator_scripts/files."
+              exit 1
+            fi
+          done
+
+          # Treat a rename as a deletion of the original path.
+          removed=$(
+            git diff --no-renames --diff-filter=D --name-only "$BASELINE" HEAD -- \
+              ':(glob)helm/slurm-cluster/slurm_scripts/**/*.sh' \
+              ':(glob)helm/slurm-cluster/slurm_scripts/**/*.py' \
+              ':(glob)ansible/roles/soperator_scripts/files/**' \
+              ':(exclude,glob)helm/slurm-cluster/slurm_scripts/**/*_test.py'
+          )
+          if [[ -n "$removed" ]]; then
+            echo "::error::Patch releases must preserve existing bundled Slurm and jail script paths."
+            printf '%s\n' "$removed"
+            exit 1
+          fi
+          echo "All bundled Slurm and jail script paths from ${BASELINE} are present."
+
+      - name: Check shipped CRD compatibility
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        run: python3 .github/scripts/check_patch_crds.py "$BASELINE"
+
+      - name: Check component versions
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        run: python3 .github/scripts/check_patch_component_versions.py "$COMPONENT_BASE"
+
+      - name: Check Helm and Flux release compatibility
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        run: python3 .github/scripts/check_patch_helm.py "$BASELINE"
+
+      - name: Check NFS resource compatibility
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        run: python3 .github/scripts/check_patch_nfs.py "$BASELINE"
+
+      - name: Set up Go for Slurm config rendering
+        id: setup-go
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - name: Compare rendered Slurm plugin config
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
+        shell: bash
+        run: python3 .github/scripts/check_patch_slurm_config.py "$BASELINE"

@@ -25,12 +25,10 @@ const (
 // and returns the operation ID.
 func requestInstanceAction(ctx context.Context, runtime framework.Runtime, action, instanceID string) (operationID string, err error) {
 	output, err := runtime.Local().Run(ctx, "nebius", "compute", "instance", action, "--id", instanceID, "--async", "--format", "json")
+	operationID, parseErr := parseAsyncOperationID(output)
+	err = errors.Join(err, parseErr)
 	if err != nil {
-		return "", fmt.Errorf("%s Compute instance %s: %w", action, instanceID, err)
-	}
-	operationID, err = parseAsyncOperationID(output)
-	if err != nil {
-		return "", fmt.Errorf("%s Compute instance %s: %w", action, instanceID, err)
+		return operationID, fmt.Errorf("%s Compute instance %s: %w", action, instanceID, err)
 	}
 	return operationID, nil
 }
@@ -61,11 +59,20 @@ type computeOperation struct {
 	} `json:"status"`
 }
 
+// Every operation has finished; its reported failure cannot hide a late stop.
+type completedComputeOperationsError struct {
+	error
+	failedIDs []string
+}
+
+func (e completedComputeOperationsError) Unwrap() error { return e.error }
+
 // waitForInstanceOperations waits until every Compute instance operation finishes, also after one fails,
 // and returns the errors Compute reports for the failed ones.
 // Waiting for all of them leaves no operation to change an instance after the caller has moved on.
 func waitForInstanceOperations(ctx context.Context, runtime framework.Runtime, operationIDs []string, timeout time.Duration) error {
 	var failures []error
+	var failedIDs []string
 	finished := make(map[string]bool, len(operationIDs))
 	err := runtime.WaitFor(ctx, "Compute instance operations", timeout, framework.DefaultPollInterval, func(waitCtx context.Context) (bool, error) {
 		var pending []string
@@ -81,12 +88,16 @@ func waitForInstanceOperations(ctx context.Context, runtime framework.Runtime, o
 			if err := json.Unmarshal([]byte(output), &operation); err != nil {
 				return false, fmt.Errorf("decode Compute operation %s: %w", id, err)
 			}
+			if operation.ID != id {
+				return false, fmt.Errorf("read Compute operation %s: observed ID %q", id, operation.ID)
+			}
 			if operation.FinishedAt == "" {
 				pending = append(pending, id)
 				continue
 			}
 			finished[id] = true
 			if operation.Status.Code != 0 {
+				failedIDs = append(failedIDs, id)
 				failures = append(failures, fmt.Errorf("Compute operation %s (%s of %s) failed with code %d: %s",
 					id, operation.Description, operation.ResourceID, operation.Status.Code, operation.Status.Message))
 			}
@@ -96,7 +107,13 @@ func waitForInstanceOperations(ctx context.Context, runtime framework.Runtime, o
 		}
 		return true, nil
 	})
-	return errors.Join(append(failures, err)...)
+	if err != nil {
+		return errors.Join(append(failures, err)...)
+	}
+	if err := errors.Join(failures...); err != nil {
+		return completedComputeOperationsError{error: err, failedIDs: failedIDs}
+	}
+	return nil
 }
 
 // instanceState returns the status.state of a Compute instance, for example RUNNING or STOPPED.
@@ -130,15 +147,25 @@ func parseInstanceState(output string) (string, error) {
 // startStoppedInstances brings every instance back to RUNNING: it starts each instance it sees
 // STOPPED and waits out a stop in progress first, so it is safe whatever state a failure left.
 func startStoppedInstances(ctx context.Context, runtime framework.Runtime, instanceIDs []string, timeout time.Duration) error {
-	return waitForInstancesState(ctx, runtime, instanceIDs, instanceStateRunning, timeout,
+	var operations []string
+	var uncertain error
+	requested := make(map[string]bool, len(instanceIDs))
+	stateErr := waitForInstancesState(ctx, runtime, instanceIDs, instanceStateRunning, timeout,
 		func(ctx context.Context, id, state string) error {
-			if state != instanceStateStopped {
+			if state != instanceStateStopped || requested[id] {
 				return nil
 			}
 			runtime.Logf("Requesting start of Compute instance %s", id)
-			_, err := requestInstanceAction(ctx, runtime, "start", id)
-			return err
+			requested[id] = true
+			operation, err := requestInstanceAction(ctx, runtime, "start", id)
+			if operation != "" {
+				operations = append(operations, operation)
+			} else {
+				uncertain = errors.Join(uncertain, err)
+			}
+			return nil
 		})
+	return errors.Join(uncertain, stateErr, waitForInstanceOperations(ctx, runtime, operations, timeout))
 }
 
 // waitForInstancesState polls every instance until all report the state and names the instances

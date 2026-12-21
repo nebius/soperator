@@ -129,10 +129,7 @@ func (e *Exporter) Start(ctx context.Context, addr string) error {
 // collectionLoop runs in the background and periodically collects metrics
 func (e *Exporter) collectionLoop(ctx context.Context) {
 	logger := log.FromContext(ctx).WithName(ControllerName)
-	maxCollectorInflight := int32(e.params.MaxCollectorInflight)
-	if maxCollectorInflight < 1 {
-		maxCollectorInflight = 1
-	}
+	maxCollectorInflight := max(int32(e.params.MaxCollectorInflight), 1)
 	logger.Info("Starting metrics collection loop", "interval", e.params.CollectionInterval, "max_collector_inflight", maxCollectorInflight)
 
 	loopCtx, cancel := context.WithCancel(ctx)

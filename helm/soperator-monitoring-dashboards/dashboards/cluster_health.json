@@ -3405,11 +3405,11 @@
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "count by (state_base, state_is_cloud, state_is_drain, state_is_maintenance, state_is_reserved, state_is_completing, state_is_fail, state_is_planned, state_is_not_responding, state_is_invalid, state_is_power_down, state_is_power_drain, state_is_powered_down, state_is_powering_down, state_is_powering_up, state_is_power_up) (slurm_node_info{node_name=~\"$node_name\", cluster=~\"$cluster\"})",
+              "expr": "count by (state_base, state_is_cloud, state_is_drain, state_is_maintenance, state_is_reserved, state_is_completing, state_is_fail, state_is_planned, state_is_not_responding, state_is_invalid, state_is_power_down, state_is_power_drain, state_is_powered_down, state_is_powering_down, state_is_powering_up, state_is_power_up, state_is_reboot_requested, state_is_reboot_issued) (slurm_node_info{node_name=~\"$node_name\", cluster=~\"$cluster\"})",
               "format": "time_series",
               "instant": false,
               "intervalFactor": 2,
-              "legendFormat": "{{state_base}}+CLOUD={{state_is_cloud}}+DRAIN={{state_is_drain}}+MAINTENANCE={{state_is_maintenance}}+RESERVED={{state_is_reserved}}+COMPLETING={{state_is_completing}}+FAIL={{state_is_fail}}+PLANNED={{state_is_planned}}+NOT_RESPONDING={{state_is_not_responding}}+INVALID={{state_is_invalid}}+POWER_DOWN={{state_is_power_down}}+POWER_DRAIN={{state_is_power_drain}}+POWERED_DOWN={{state_is_powered_down}}+POWERING_DOWN={{state_is_powering_down}}+POWERING_UP={{state_is_powering_up}}+POWER_UP={{state_is_power_up}}",
+              "legendFormat": "{{state_base}}+CLOUD={{state_is_cloud}}+DRAIN={{state_is_drain}}+MAINTENANCE={{state_is_maintenance}}+RESERVED={{state_is_reserved}}+COMPLETING={{state_is_completing}}+FAIL={{state_is_fail}}+PLANNED={{state_is_planned}}+NOT_RESPONDING={{state_is_not_responding}}+INVALID={{state_is_invalid}}+POWER_DOWN={{state_is_power_down}}+POWER_DRAIN={{state_is_power_drain}}+POWERED_DOWN={{state_is_powered_down}}+POWERING_DOWN={{state_is_powering_down}}+POWERING_UP={{state_is_powering_up}}+POWER_UP={{state_is_power_up}}+REBOOT_REQUESTED={{state_is_reboot_requested}}+REBOOT_ISSUED={{state_is_reboot_issued}}",
               "range": true,
               "refId": "A",
               "useDashValues": false

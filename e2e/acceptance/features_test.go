@@ -93,7 +93,9 @@ func TestSharedFeaturesHaveValidVersionTags(t *testing.T) {
 // manualFeatures are embedded scenarios deliberately kept out of the default suite: they need a
 // cluster shaped a particular way, or they change the cluster while they run, so they are started
 // by hand with --scenario instead of by every e2e run.
-var manualFeatures []string
+var manualFeatures = []string{
+	"features/infra_node_loss.feature",
+}
 
 // TestEveryEmbeddedFeatureIsRegisteredOrManual keeps a new feature file from being embedded and
 // then silently never running: it either belongs to the default suite or is declared manual here.
@@ -116,7 +118,7 @@ func TestEveryEmbeddedFeatureIsRegisteredOrManual(t *testing.T) {
 // whose tag excludes the default version selects nothing there, which says nothing about
 // whether it is runnable, so it is checked at a version its tag actually covers.
 var featureTargetVersions = map[string]string{
-	"features/login_updates.feature":   "5.1.0",
+	"features/login_updates.feature":   "6.0.0",
 	"features/topology_legacy.feature": "4.0.0",
 }
 
@@ -159,7 +161,7 @@ func TestLoginUpdatesVersionAndSequentialFiltering(t *testing.T) {
 		{version: "5.0.0", cases: 0},
 		{version: "5.0.0-rabcdef", cases: 0},
 		{version: "5.0.1", cases: 0},
-		{version: "5.1.0", cases: 3},
+		{version: "6.0.0", cases: 3},
 	} {
 		t.Run(test.version, func(t *testing.T) {
 			suite := SoperatorSuite(test.version)
@@ -235,7 +237,7 @@ func registeredStepDefinitions(t *testing.T) []*regexp.Regexp {
 	ansi := regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 	var expressions []*regexp.Regexp
-	for _, line := range strings.Split(printed.String(), "\n") {
+	for line := range strings.SplitSeq(printed.String(), "\n") {
 		expr, _, found := strings.Cut(ansi.ReplaceAllString(line, ""), "# ")
 		if !found {
 			continue

@@ -22,6 +22,7 @@ type reservationAuthority struct {
 	leases       map[string]slurmReservation
 	jobs         map[string][]string
 	states       map[string]string
+	nodeSets     string
 	missingNodes map[string]bool
 	counts       map[string]int
 	calls        []string
@@ -55,7 +56,7 @@ type reservationRuntime struct {
 }
 
 func commandValue(command, key string) string {
-	for _, part := range strings.Fields(command) {
+	for part := range strings.FieldsSeq(command) {
 		part = strings.Trim(part, "'")
 		if value, ok := strings.CutPrefix(part, key+"="); ok {
 			return strings.Trim(value, "'")
@@ -210,6 +211,9 @@ func (r *reservationRuntime) Kubectl() ArgsScope {
 		slices.Sort(names)
 		switch key {
 		case "get nodesets":
+			if a.nodeSets != "" {
+				return a.nodeSets, nil
+			}
 			return fmt.Sprintf(`{"items":[{"metadata":{"name":"worker"},"spec":{"replicas":%d}}]}`, len(names)), nil
 		case "get pods":
 			if slices.Contains(args, "--ignore-not-found") {
@@ -374,7 +378,7 @@ func TestDiscoveryAndHostExpansionAreShared(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
-			_, err := selector.reservationCandidates(ctx, WorkerRequirements{Count: 1})
+			_, err := selector.reservationCandidates(ctx, WorkerRequirements{Count: 1}, false)
 			assert.NoError(t, err)
 		})
 	}
@@ -387,7 +391,7 @@ func TestDiscoveryAndHostExpansionAreShared(t *testing.T) {
 	}
 	assert.Equal(t, 1, runtime.authority.counts["scontrol show hostnames 'worker-0,worker-1'"])
 	manager.invalidate()
-	_, err := selector.reservationCandidates(ctx, WorkerRequirements{Count: 1})
+	_, err := selector.reservationCandidates(ctx, WorkerRequirements{Count: 1}, false)
 	require.NoError(t, err)
 	assert.Equal(t, 2, runtime.authority.counts["get nodesets"])
 }

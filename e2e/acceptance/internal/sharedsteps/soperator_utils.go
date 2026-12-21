@@ -162,13 +162,13 @@ func (s *SoperatorUtils) checkInstanceLoginResults() error {
 }
 
 func (s *SoperatorUtils) runTaskInfoProlog(ctx context.Context) error {
-	command := fmt.Sprintf(
-		"timeout %.0f srun -N 1 -w %s --gpus-per-node=1 --ntasks-per-node=1 --cpus-per-task=1 --task-prolog=%s true",
-		soperatorUtilsTaskTimeout.Seconds(),
-		framework.ShellQuote(s.worker.Name),
-		framework.ShellQuote(path.Join(soperatorUtilsDir, "slurm_task_info.sh")),
-	)
-	output, err := s.runtime.Jail().Run(ctx, command)
+	jobCtx, cancel := context.WithTimeout(ctx, soperatorUtilsTaskTimeout)
+	defer cancel()
+	output, err := framework.NewSlurmClient(s.runtime).RunSlurm(jobCtx, "srun", framework.SlurmCommandOptions{
+		Nodes: 1, Nodelist: []string{s.worker.Name}, TimeLimit: soperatorUtilsTaskTimeout,
+		Args: []string{"--gpus-per-node=1", "--ntasks-per-node=1", "--cpus-per-task=1",
+			"--task-prolog=" + path.Join(soperatorUtilsDir, "slurm_task_info.sh")},
+	}, "true")
 	if err != nil {
 		return fmt.Errorf("run one-GPU task with slurm_task_info prolog: %w", err)
 	}
@@ -254,7 +254,7 @@ func validateFSUsageOutputs(outputs map[string]string) error {
 
 func parseFSUsageOutput(output string) ([]string, error) {
 	var lines []string
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		if strings.TrimSpace(line) != "" {
 			lines = append(lines, line)
 		}
@@ -326,7 +326,7 @@ func validateTaskInfo(output, expectedWorker string) error {
 
 func parseTaskInfo(output string) (map[string]string, error) {
 	var result map[string]string
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "SLURM_TASK_INFO ") {
 			continue
@@ -335,7 +335,7 @@ func parseTaskInfo(output string) (map[string]string, error) {
 			return nil, fmt.Errorf("find more than one SLURM_TASK_INFO line")
 		}
 		result = make(map[string]string)
-		for _, field := range strings.Fields(strings.TrimPrefix(line, "SLURM_TASK_INFO ")) {
+		for field := range strings.FieldsSeq(strings.TrimPrefix(line, "SLURM_TASK_INFO ")) {
 			key, value, found := strings.Cut(field, "=")
 			if !found || key == "" {
 				return nil, fmt.Errorf("parse field %q", field)

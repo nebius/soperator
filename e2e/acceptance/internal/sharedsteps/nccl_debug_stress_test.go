@@ -15,6 +15,26 @@ import (
 	"github.com/nebius/soperator/e2e/acceptance/framework"
 )
 
+func TestNCCLDebugStressStopsBeforeStressJobsIfImageSetupFails(t *testing.T) {
+	runtime := &memoryStartupRuntime{setupState: "OUT_OF_MEMORY"}
+	s := NewNCCLDebugStress(runtime, framework.NewSlurmClient(runtime), nil, nil)
+	s.worker = framework.WorkerInfo{Name: "worker-cpu-1", SlurmNode: framework.SlurmNodeInfo{RealMemoryMiB: 8192}}
+	ctx, err := framework.NewArtifactsManager(t.TempDir(), runtime.Jail()).PrepareScenario(t.Context(), "test", "nccl_debug.feature", t.Name(), "1")
+	require.NoError(t, err)
+	ctx, err = WithWorkloadImages(ctx, "26.04")
+	require.NoError(t, err)
+
+	err = s.startNativeJobs(ctx, 2)
+	require.ErrorContains(t, err, "OUT_OF_MEMORY")
+	assert.Equal(t, "45", s.imageSetupJob.ID)
+	commands := strings.Join(runtime.commands, "\n")
+	assert.Contains(t, commands, "sudo -iu 'soperatorchecks' -- sbatch")
+	assert.Contains(t, commands, "--nodelist='worker-cpu-1'")
+	assert.Contains(t, commands, imagesForRun(ctx).enroot)
+	assert.Contains(t, commands, "--mem=4G")
+	assert.NotContains(t, commands, "e2e-nccl-debug-native")
+}
+
 func TestNCCLDebugStressContainerLoop(t *testing.T) {
 	for _, tc := range []struct {
 		starts  int
@@ -38,7 +58,7 @@ srun() {
 }
 export SLURM_JOB_ID=42
 `, framework.ShellQuote(tc.failure), framework.ShellQuote(dir), framework.ShellQuote(tc.failure))
-			output, err := exec.CommandContext(t.Context(), "bash", "-c", stub+ncclDebugContainerBatch(dir, tc.starts)).CombinedOutput()
+			output, err := exec.CommandContext(t.Context(), "bash", "-c", stub+ncclDebugContainerBatch(nobleWorkloadImages.enroot, dir, tc.starts)).CombinedOutput()
 			assert.Equal(t, tc.starts, strings.Count(string(output), "RESULT\t"), string(output))
 			assert.FileExists(t, filepath.Join(dir, "42.done"))
 			results, parseErr := parseNCCLDebugContainerResults(string(output), "worker-0", tc.starts)

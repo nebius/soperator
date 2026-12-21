@@ -13,11 +13,11 @@ import (
 )
 
 const (
-	accountingTestUserHome   = "/home/" + sshTestUserName
 	accountingTestAccount    = "e2e-research"
 	accountingTestJobName    = "e2e-accounting"
 	accountingSmokeTimeout   = 2 * time.Minute
 	accountingCleanupTimeout = 2 * time.Minute
+	accountingClusterQuery   = "sacctmgr show cluster format=Cluster,ControlHost,ControlPort -nP"
 )
 
 var accountingJobFields = []string{
@@ -43,10 +43,11 @@ type Accounting struct {
 	kubectl  *framework.KubectlClient
 	selector *framework.WorkerSelector
 
-	clusterName string
-	worker      framework.WorkerInfo
-	job         framework.SbatchJob
-	privacy     *accountingPrivacyState
+	clusterName     string
+	worker          framework.WorkerInfo
+	workerEphemeral bool
+	job             framework.SbatchJob
+	privacy         *accountingPrivacyState
 }
 
 type accountingClusterRecord struct {
@@ -99,7 +100,7 @@ func (s *Accounting) RegisterSteps(sc *godog.ScenarioContext) {
 
 func (s *Accounting) CleanupAndReset(ctx context.Context) {
 	if s.privacy != nil {
-		runCleanupPhase(ctx, s.runtime, "restore accounting privacy fixtures", 4*accountingPrivacyRolloutTimeout,
+		runCleanupPhase(ctx, s.runtime, "restore accounting privacy fixtures", 3*accountingPrivacyCleanupPhaseTimeout+accountingPrivacyRolloutTimeout,
 			func(cleanupCtx context.Context) error {
 				err := s.restoreAccountingPrivacy(cleanupCtx)
 				if err != nil {
@@ -109,15 +110,10 @@ func (s *Accounting) CleanupAndReset(ctx context.Context) {
 			})
 		s.privacy = nil
 	}
-	if !s.job.IsZero() {
-		cleanupCtx, cancel := context.WithTimeout(ctx, accountingCleanupTimeout)
-		defer cancel()
-		if err := s.slurm.CancelJob(cleanupCtx, s.job.ID, accountingCleanupTimeout); err != nil {
-			s.runtime.Logf("cleanup: cancel accounting job %s: %v", s.job.ID, err)
-		}
-	}
+	cancelUnreservedJob(ctx, s.runtime, s.slurm, s.job.ID, accountingCleanupTimeout)
 	s.clusterName = ""
 	s.worker = framework.WorkerInfo{}
+	s.workerEphemeral = false
 	s.job = framework.SbatchJob{}
 }
 
@@ -131,8 +127,7 @@ func (s *Accounting) slurmAccountingIsReachable(ctx context.Context) error {
 		return godog.ErrSkip
 	}
 
-	output, err := s.runtime.Jail().RunWithDefaultRetry(ctx,
-		"sacctmgr show cluster format=Cluster,ControlHost,ControlPort -nP")
+	output, err := s.runtime.Jail().RunWithDefaultRetry(ctx, accountingClusterQuery)
 	if err != nil {
 		return fmt.Errorf("query registered Slurm clusters: %w", err)
 	}
@@ -268,42 +263,24 @@ func (s *Accounting) submitAccountingSmokeJob(ctx context.Context) error {
 	if s.worker.Name == "" {
 		return fmt.Errorf("worker for accounting smoke job is not selected")
 	}
-	outputDir := accountingTestUserHome
-	prepareOutputDir := ""
+	outputDir := sshTestUserHome
 	if artifacts, ok := framework.ScenarioArtifacts(ctx); ok {
 		outputDir = artifacts.JailDir
-		prepareOutputDir = userOwnedDirCommand(sshTestUserName, outputDir) + " && "
+		if _, err := s.runtime.Jail().Run(ctx, userOwnedDirCommand(sshTestUserName, outputDir)); err != nil {
+			return fmt.Errorf("prepare accounting output directory: %w", err)
+		}
 	}
-	stdoutPath := outputDir + "/e2e-accounting.out"
-	stderrPath := outputDir + "/e2e-accounting.err"
-	command := strings.Join([]string{
-		prepareOutputDir + "sudo", "-iu", framework.ShellQuote(sshTestUserName), "--", "sbatch",
-		"--parsable",
-		"--job-name=" + framework.ShellQuote(accountingTestJobName),
-		"--account=" + framework.ShellQuote(accountingTestAccount),
-		"-N", "1",
-		"--nodelist=" + framework.ShellQuote(s.worker.Name),
-		"--output=" + framework.ShellQuote(stdoutPath),
-		"--error=" + framework.ShellQuote(stderrPath),
-		"--open-mode=truncate",
-		"--wrap=" + framework.ShellQuote("hostname; sleep 2"),
-	}, " ")
-	output, err := s.runtime.Jail().Run(ctx, command)
+	var err error
+	s.job, err = s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
+		JobName: accountingTestJobName,
+		Nodes:   1, Nodelist: []string{s.worker.Name},
+		Args: []string{"--account=" + accountingTestAccount, "--open-mode=truncate"},
+		Wrap: "hostname; sleep 2", RunAsUser: sshTestUserName, OutputDir: outputDir,
+	})
 	if err != nil {
 		return fmt.Errorf("submit accounting smoke job as %s: %w", sshTestUserName, err)
 	}
-	jobID, err := framework.ParseSbatchJobID(output)
-	if err != nil {
-		return fmt.Errorf("parse accounting smoke job ID: %w", err)
-	}
-	s.job = framework.SbatchJob{
-		ID:         jobID,
-		JobName:    accountingTestJobName,
-		StdoutPath: stdoutPath,
-		StderrPath: stderrPath,
-	}
-	s.runtime.Logf("accounting: submitted job=%s user=%s account=%s",
-		jobID, sshTestUserName, accountingTestAccount)
+	s.runtime.Logf("Accounting: submitted job=%s user=%s account=%s", s.job.ID, sshTestUserName, accountingTestAccount)
 	return nil
 }
 
@@ -446,7 +423,7 @@ func validateAccountingJobRecord(record accountingJobRecord) error {
 }
 
 func accountingTRESValue(allocTRES, name string) string {
-	for _, tres := range strings.Split(allocTRES, ",") {
+	for tres := range strings.SplitSeq(allocTRES, ",") {
 		key, value, found := strings.Cut(strings.TrimSpace(tres), "=")
 		if found && key == name {
 			return strings.TrimSpace(value)

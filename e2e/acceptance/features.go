@@ -52,6 +52,7 @@ func FeaturePaths() []string {
 		"features/memory_isolation.feature",
 		"features/tailscale.feature",
 		"features/observability.feature",
+		"features/opentelemetry_logs.feature",
 		"features/internal_ssh.feature",
 		"features/sssd.feature",
 		"features/package_installation.feature",

@@ -9,3 +9,6 @@ ALT_ARCH="$(uname -m)"
 # Compile and install chroot SPANK plugin
 gcc -fPIC -shared -o /usr/src/chroot-plugin/chroot.so /usr/src/chroot-plugin/chroot.c -I/usr/local/include/slurm -L/usr/local/lib -lslurm && \
     cp /usr/src/chroot-plugin/chroot.so /usr/lib/"${ALT_ARCH}"-linux-gnu/slurm/
+
+install -d -m 0755 /usr/lib/slurm
+ln -sfn "/usr/lib/${ALT_ARCH}-linux-gnu/slurm/chroot.so" /usr/lib/slurm/chroot.so

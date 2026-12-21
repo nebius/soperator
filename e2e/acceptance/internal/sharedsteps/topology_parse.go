@@ -243,7 +243,7 @@ func (s slurmSwitch) IsLeaf() bool {
 
 func parseSlurmSwitches(out string) ([]slurmSwitch, error) {
 	var switches []slurmSwitch
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		match := switchNamePattern.FindStringSubmatch(line)
 		if match == nil {
@@ -283,7 +283,7 @@ type slurmBlock struct {
 
 func parseSlurmBlocks(out string) ([]slurmBlock, error) {
 	var blocks []slurmBlock
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		match := blockNamePattern.FindStringSubmatch(line)
 		if match == nil {
@@ -323,7 +323,7 @@ func parseScontrolBlocks(out, leadField string) map[string]string {
 		name, current = "", nil
 	}
 
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, prefix) {
 			flush()
@@ -348,7 +348,7 @@ func parseNodeTopologies(block string) map[string]string {
 	}
 
 	units := make(map[string]string)
-	for _, spec := range strings.Split(match[1], ",") {
+	for spec := range strings.SplitSeq(match[1], ",") {
 		spec = strings.TrimSpace(spec)
 		if spec == "" {
 			continue
@@ -439,7 +439,7 @@ func splitSlurmList(value string) []string {
 		return nil
 	}
 	var out []string
-	for _, part := range strings.Split(value, ",") {
+	for part := range strings.SplitSeq(value, ",") {
 		part = strings.TrimSpace(part)
 		if part != "" {
 			out = append(out, part)

@@ -356,7 +356,7 @@ func assertLoggedCheckOutputsExist(ctx context.Context, exec framework.Exec, wor
 
 func parseHealthCheckReports(output string) ([]healthCheckReport, error) {
 	var reports []healthCheckReport
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "{") || !strings.HasSuffix(line, "}") {
 			continue
@@ -444,13 +444,7 @@ func healthCheckReportsMatchJob(reports []healthCheckReport, jobID string) bool 
 // Health-check metadata stores the environment as space-separated KEY=value fields.
 // Match whole fields so job ID "2" does not match "23".
 func environmentHasKeyValue(environment, key, value string) bool {
-	target := key + "=" + value
-	for _, field := range strings.Fields(environment) {
-		if field == target {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(strings.Fields(environment), key+"="+value)
 }
 
 func assertHealthCheckRawOutputsPresent(ctx context.Context, exec framework.Exec, worker framework.WorkerInfo, soperatorVersion string, runIDs []string) error {

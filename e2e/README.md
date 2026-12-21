@@ -25,7 +25,7 @@ and exempts the accounts that need worker SSH without a running job:
 
 | Account | Scenarios | Pro PAM policy |
 | --- | --- | --- |
-| `bob` | Internal SSH, Enroot, system settings, NCCL environment and accounting | Exempt |
+| `bob` | Internal SSH, Enroot, system settings, NCCL environment, accounting and infrastructure node loss | Exempt |
 | `dockeruser` | Docker over SSH | Exempt |
 | `soperatoradopt` | Adoption denial, cgroup and session lifecycle | Non-exempt |
 | `soperatoradoptlimits` | Resource limits of SSH sessions adopted into a job | Non-exempt |
@@ -49,9 +49,8 @@ before or after restart. It does not wait for hourly usage rollups, which would
 make the scenario too slow. Job data from `sacct` does not test `sreport` privacy.
 
 The scenario has `@sequential` because it changes shared SlurmDBD settings,
-reconfigures Slurm, and restarts accounting. The current runner already runs all
-scenarios one at a time; it does not handle this tag separately. The tag records
-the requirement for future parallel execution.
+reconfigures Slurm, and restarts accounting. It runs in the sequential suite
+before concurrent scenarios start.
 
 ## Standalone CLI
 
@@ -112,6 +111,11 @@ cannot resolve a version, the CLI fails before running scenarios and asks for
   per-scenario artifacts into this directory. Under TeamCity, scenarios are
   also reported directly through native test service messages and JUnit files
   are placed in the `junit/` subdirectory to avoid duplicate test imports.
+- `--concurrency`: optional, defaults to `8`; maximum concurrent scenarios in
+  `soperator-parallel`. The sequential suite always uses concurrency 1. Set this
+  to `1` for a baseline with the same reservation enforcement and scenario set.
+- `--worker-acquire-timeout`: optional, defaults to `60m`; maximum wait to acquire
+  a complete worker set. An earlier caller deadline still applies.
 
 Steps that need a specific worker kind query live Slurm and NodeSet state at
 scenario time. They skip when the required capacity is not configured, but fail
@@ -137,6 +141,10 @@ ignored. Feature paths must not contain these separators.
 Each selector is passed as a separate `--scenario` argument. Leave the field
 empty to run all compatible scenarios subject to the tag filters below.
 Paths refer to features in the selected **E2E repo branch**.
+The workflow's optional `scenario_concurrency` input defaults to `8`, including
+when it is empty. The resolved number is passed explicitly to the runner and
+shown in workflow logs, the summary and PR status comments. Set it to `1` for a
+baseline. PR commands use `8`.
 
 On a PR, use `/e2e [terraform-branch] --scenarios="<selectors>"` or
 `/e2e-full [terraform-branch] --scenarios="<selectors>"`. Use the same
@@ -168,17 +176,17 @@ scenario is run with a selector plus `--run-heavy` (or `/e2e-full`).
 
 The standalone CLI runs scenario-level `@sequential` exclusions in the
 `soperator` suite first, then all remaining selected cases in
-`soperator-parallel`. Both suites currently use native Godog concurrency 1,
-and native worker reservations remain disabled while workload paths are
-migrated. The second suite still runs if the first fails; the runner returns
-the combined failures after all suites finish.
+`soperator-parallel` with native Godog concurrency 8 by default and native
+worker reservations enabled. Sequential exclusions keep their existing
+ownership behavior. The second suite still runs if the first fails; the runner
+returns the combined failures after all suites finish.
 
 Each suite preserves feature-list and scenario declaration order, including
 Scenario Outline examples. Version, manual, heavy, unstable and caller tag
 filters apply to both partitions. Every `@sequential` tag has an adjacent
 `# Sequential: ...` comment naming the shared resource or assertion that
-worker reservations do not isolate. Untagged scenarios still require a
-reservation and shared-state audit before concurrency is enabled.
+worker reservations do not isolate. New untagged scenarios must acquire all
+workers they use and keep shared state independent.
 
 `@heavy` usually marks long scenarios (about four minutes or more), based on
 observed durations such as
@@ -464,10 +472,20 @@ Slurm whole-node reservations. Membership stays fixed through worker restarts
 and replacements. The target must allow Slurm administrative operations and
 Kubernetes discovery reads.
 
-Reservations are opt-in. A custom suite enables them with
+The standalone CLI enables reservations for its concurrent suite, including
+when `--concurrency=1`. Library callers opt in with
 `SuiteConfig.WorkerReservations = true`; the runner creates a scope for each
-scenario and finalizes it after scenario cleanup. The CLI and `SoperatorSuite`
-leave reservations disabled.
+scenario and finalizes it after scenario cleanup. `SoperatorSuite` leaves this
+setting disabled so existing library callers retain their configured behavior.
+
+Replacement, worker rollout, system-check, stuck-job recovery and VM stop/start
+steps create a native scope when their suite has none, and borrow an existing
+scope when provided. Ownership covers restoration and fresh worker registration.
+VM stop/start uses the framework's finite
+lease limits (8h by default) instead of a separate one-hour reservation. Unknown
+or still-pending Compute operations fail cleanup without preventing lease release
+once submissions and jobs settle and ownership is verified.
+VM stop/start does not delete reservations by name prefix.
 
 External callers can manage scopes directly. Share a `ReservationManager` across
 scenarios targeting the same cluster to reuse discovery reads:
@@ -501,8 +519,9 @@ Within a scope, `PickWorkers`, `PickCPUWorkers` and `PickGPUWorkers` acquire
 workers and wait for unavailable configured capacity. Outside a scope they
 select immediately. Snapshot selection is always read-only. Insufficient
 optional configured capacity returns `InsufficientWorkersError`, which callers
-can map to a skip with `SkipIfInsufficientWorkers`. Acquisition defaults to two
-hours, respects an earlier caller deadline, and provides best-effort fairness.
+can map to a skip with `SkipIfInsufficientWorkers`. Library acquisition defaults
+to two hours; the standalone CLI defaults to 60 minutes. Both respect an earlier
+caller deadline and provide best-effort fairness.
 
 ### Submitting work
 
@@ -536,6 +555,11 @@ Finalization closes submission admission, awaits in-flight operations, drains
 reservation jobs and epilogs, verifies recovery, and deletes the lease. It runs
 after cancellation and returns the same result on repeated calls.
 
+Leave ordinary job draining to finalization. When external cleanup needs stopped
+allocations first, stop producers and call `DrainWorkerReservation` before removing
+those resources. It uses the configured job drain budget and keeps ownership for
+the remaining cleanup and finalization.
+
 The runner also tracks cleanup errors for unleased scenarios, including
 sequential exclusions, through a lightweight `WithWorkerCleanup` scope. It
 preserves ordinary worker selection and submission behavior. External callers
@@ -546,13 +570,17 @@ scenario as skipped; TeamCity reports them as failures too.
 
 The runner also treats errors returned by registrar `After` hooks as unsafe
 restoration failures. Return an `After` error only when required cleanup or
-recovery failed; log best-effort diagnostic errors instead. With reservations
-enabled, these errors retain the lease until expiry.
+recovery failed; log best-effort diagnostic errors instead. These errors fail
+the suite even when finalization releases the reservation.
 
 Use `RequireReservedHost` before a host-wide disruption to check ownership of
 sibling workers. Report unsafe restoration with `RecordWorkerCleanupError`.
-When cleanup cannot prove recovery, it returns an error and retains the native
-lease until its finite expiry; diagnostics identify the reservation and workers.
+Restoration and recovery failures remain test failures, but do not prevent
+reservation release after submissions and jobs settle and ownership is verified.
+Waiting scenarios can reuse released workers when they pass the normal health
+checks, including after later recovery. Leftover scenario state may cause further
+test failures. Unsettled submissions or jobs, unverified ownership, and deletion
+errors still prevent release; diagnostics identify the reservation and workers.
 
 Set profile limits with `RunnerConfig.ReservationOptions` or
 `WithReservationOptions` before creating a scope:

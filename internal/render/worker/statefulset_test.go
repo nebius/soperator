@@ -1,6 +1,7 @@
 package worker_test
 
 import (
+	"slices"
 	"strconv"
 	"testing"
 
@@ -638,13 +639,7 @@ func TestRenderNodeSetStatefulSet_TopologyPlugin(t *testing.T) {
 			}
 			assert.NotNil(t, workerInitContainer, "worker-init container should be present")
 
-			var hasWaitForTopology bool
-			for _, arg := range workerInitContainer.Command {
-				if arg == "wait-topology" {
-					hasWaitForTopology = true
-					break
-				}
-			}
+			hasWaitForTopology := slices.Contains(workerInitContainer.Command, "wait-topology")
 			assert.Equal(t, tt.expectTopologyEnv, hasWaitForTopology,
 				"wait-topology command presence mismatch")
 

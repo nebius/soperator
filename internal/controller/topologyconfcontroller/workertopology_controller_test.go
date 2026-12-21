@@ -11,7 +11,6 @@ import (
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
@@ -40,11 +39,10 @@ func newTestReconciler(t *testing.T, objects ...client.Object) (*WorkerTopologyR
 		Build()
 	recorder := events.NewFakeRecorder(20)
 	r := &WorkerTopologyReconciler{
-		client:              fakeClient,
-		scheme:              scheme,
-		namespace:           testNamespace,
-		truncEventRecorder:  NewTruncateEventRecorder(recorder),
-		reconfigureDeferral: testReconfigureDeferral,
+		client:             fakeClient,
+		scheme:             scheme,
+		namespace:          testNamespace,
+		truncEventRecorder: NewTruncateEventRecorder(recorder),
 	}
 	return r, fakeClient, recorder
 }
@@ -107,16 +105,10 @@ func reconcileTestCluster(t *testing.T, r *WorkerTopologyReconciler) ctrl.Result
 	return result
 }
 
-func getTopologyConfigMap(t *testing.T, c client.Client) *corev1.ConfigMap {
+// publishedSwitchNodes maps the switches of the published "tree" topology to their node lists.
+func publishedSwitchNodes(t *testing.T, c client.Client) map[string]string {
 	t.Helper()
-	configMap := &corev1.ConfigMap{}
-	require.NoError(t, c.Get(context.Background(), testTopologyConfigKey, configMap))
-	return configMap
-}
-
-// publishedSwitchNodes maps the switches of the published tree topology to their node lists.
-func publishedSwitchNodes(t *testing.T, c client.Client, topologyName string) map[string]string {
-	t.Helper()
+	const topologyName = "tree"
 	var published topology.MultiTopology
 	require.NoError(t, yaml.Unmarshal([]byte(getTopologyConfigMap(t, c).Data[consts.ConfigMapKeyTopologyYAML]), &published))
 	for _, topo := range published {
@@ -132,29 +124,6 @@ func publishedSwitchNodes(t *testing.T, c client.Client, topologyName string) ma
 	}
 	t.Fatalf("topology %q is not published", topologyName)
 	return nil
-}
-
-func Test_loadTopologyConfig_Basic(t *testing.T) {
-	ctx := context.Background()
-	scheme := newTestScheme(t)
-
-	r := &WorkerTopologyReconciler{
-		client:              fake.NewClientBuilder().WithScheme(scheme).Build(),
-		scheme:              scheme,
-		reconfigureDeferral: testReconfigureDeferral,
-	}
-	config, err := r.loadTopologyConfig(ctx, testCluster)
-	require.NoError(t, err)
-	assert.Equal(t, testTopologyConfigKey, config.key)
-	assert.Equal(t, testReconfigureDeferral, config.reconfigureDeferral)
-	assert.Nil(t, config.jailedConfig, "nothing published yet")
-
-	r.client = fake.NewClientBuilder().WithScheme(scheme).
-		WithObjects(testJailedConfig(v1alpha1.UpdateActionReconfigure)).Build()
-	config, err = r.loadTopologyConfig(ctx, testCluster)
-	require.NoError(t, err)
-	require.NotNil(t, config.jailedConfig)
-	assert.True(t, hasReconfigureRequest(config.jailedConfig))
 }
 
 func Test_listedNodeSetNames_Basic(t *testing.T) {
@@ -195,6 +164,23 @@ func Test_listedNodeSetNames_Basic(t *testing.T) {
 		shadowing := append(nodeSets, nodeSet("worker", true))
 		assert.Equal(t, []string{"worker"}, listedNodeSetNames(shadowing, consts.SlurmTopologyTypeBlock, []string{"worker"}))
 	})
+}
+
+func Test_reconfigureTimingOf_Basic(t *testing.T) {
+	tests := []struct {
+		change topology.Change
+		want   reconfigureTiming
+	}{
+		{change: topology.ChangeIdentical, want: reconfigureNotNeeded},
+		{change: topology.ChangeRegistered, want: reconfigureNotNeeded},
+		{change: topology.ChangeReordered, want: reconfigureDeferred},
+		{change: topology.ChangeRestructured, want: reconfigureImmediate},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.change), func(t *testing.T) {
+			assert.Equal(t, tt.want, reconfigureTimingOf(tt.change))
+		})
+	}
 }
 
 func Test_podOrdinal_Basic(t *testing.T) {
@@ -389,19 +375,6 @@ func testClusterObjects(t *testing.T) []client.Object {
 	}
 }
 
-// confirmReconfigure stands in for sconfigcontroller having reconfigured over the file with the
-// given payload hash.
-func confirmReconfigure(t *testing.T, c client.Client, appliedHash string) {
-	t.Helper()
-	jailedConfig := getJailedConfig(t, c)
-	jailedConfig.Status.AppliedHash = appliedHash
-	meta.SetStatusCondition(&jailedConfig.Status.Conditions, metav1.Condition{
-		Type: string(v1alpha1.ReconfigurePerformed), Status: metav1.ConditionTrue, Reason: "Success",
-		ObservedGeneration: jailedConfig.Generation,
-	})
-	require.NoError(t, c.Status().Update(context.Background(), jailedConfig))
-}
-
 func TestReconcileIgnoresClustersWithoutTopologies(t *testing.T) {
 	r, c, recorder := newTestReconciler(t, testSlurmCluster())
 	result := reconcileTestCluster(t, r)
@@ -417,13 +390,22 @@ func TestReconcileIgnoresClustersWithoutTopologies(t *testing.T) {
 	assert.Equal(t, ctrl.Result{}, result, "a deleted cluster is not requeued")
 }
 
-func TestReconcilePublishesNewTopologyWithReconfigureRequest(t *testing.T) {
+func scheduleTestPod(t *testing.T, c client.Client, name, node string) {
+	t.Helper()
+	pod := &corev1.Pod{}
+	require.NoError(t, c.Get(context.Background(), types.NamespacedName{Name: name, Namespace: testNamespace}, pod))
+	pod.Spec.NodeName = node
+	require.NoError(t, c.Update(context.Background(), pod))
+}
+
+func TestReconcilePublishesNewTopologyWithBothKeys(t *testing.T) {
 	r, c, recorder := newTestReconciler(t, testClusterObjects(t)...)
 
 	result := reconcileTestCluster(t, r)
 	assert.Equal(t, ctrl.Result{RequeueAfter: defaultInterval}, result)
 
-	content := getTopologyConfigMap(t, c).Data[consts.ConfigMapKeyTopologyYAML]
+	configMap := getTopologyConfigMap(t, c)
+	content := configMap.Data[consts.ConfigMapKeyTopologyYAML]
 	assert.Contains(t, content, "- topology: tree\n  cluster_default: true\n  tree:")
 	assert.Contains(t, content, "- topology: flat\n  cluster_default: false\n  flat: true")
 	assert.NotContains(t, content, "cpu-0", "CPU-only nodes are listed by no fabric topology")
@@ -432,93 +414,120 @@ func TestReconcilePublishesNewTopologyWithReconfigureRequest(t *testing.T) {
 		"t1-4b9f3a":               "",
 		"t0-77c1e0":               "worker-0",
 		"gpucluster-2a9e.unknown": "worker-1",
-	}, publishedSwitchNodes(t, c, "tree"))
+	}, publishedSwitchNodes(t, c))
+
+	first := renewedKey(t, c, jailedpayload.ReconfigureKeys{})
+	assert.Equal(t, jailedpayload.ReconfigureKeys{Immediate: first, Deferred: first}, publishedKeys(t, c))
 
 	jailedConfig := getJailedConfig(t, c)
-	assert.Equal(t, []v1alpha1.UpdateAction{v1alpha1.UpdateActionReconfigure}, jailedConfig.Spec.UpdateActions)
-	assert.False(t, timeAnnotation(jailedConfig, annotationLastReconfigure).IsZero())
+	assert.Empty(t, jailedConfig.Annotations, "the JailedConfig carries nothing about reconfigures")
 
 	recorded := drainEvents(recorder)
 	require.Len(t, recorded, 1)
 	assert.Contains(t, recorded[0], reasonReconfigureRequested)
+	assert.Contains(t, recorded[0], "at once")
 
-	// Nothing changed: the content stays, the unconfirmed request stands, nothing is recorded.
-	published := getTopologyConfigMap(t, c).ResourceVersion
+	// Nothing changed: nothing is written, nothing is recorded.
 	result = reconcileTestCluster(t, r)
 	assert.Equal(t, ctrl.Result{RequeueAfter: defaultInterval}, result)
-	assert.Equal(t, published, getTopologyConfigMap(t, c).ResourceVersion)
-	assert.Equal(t, []v1alpha1.UpdateAction{v1alpha1.UpdateActionReconfigure}, getJailedConfig(t, c).Spec.UpdateActions)
+	assert.Equal(t, configMap.ResourceVersion, getTopologyConfigMap(t, c).ResourceVersion)
+	assert.Equal(t, jailedConfig.ResourceVersion, getJailedConfig(t, c).ResourceVersion)
 	assert.Empty(t, drainEvents(recorder))
 }
 
-func TestReconcilePublishesNodeMovesWithoutReconfigure(t *testing.T) {
+func TestReconcilePublishesNodeMovesWithoutChangingKeys(t *testing.T) {
 	r, c, recorder := newTestReconciler(t, testClusterObjects(t)...)
 	reconcileTestCluster(t, r)
-	confirmReconfigure(t, c, publishedPayloadHash(t, c))
+	keys := publishedKeys(t, c)
 	drainEvents(recorder)
 
 	// worker-1 is scheduled on node-a, under the leaf switch already in the tree.
-	pod := &corev1.Pod{}
-	require.NoError(t, c.Get(context.Background(), types.NamespacedName{Name: "worker-1", Namespace: testNamespace}, pod))
-	pod.Spec.NodeName = "node-a"
-	require.NoError(t, c.Update(context.Background(), pod))
+	scheduleTestPod(t, c, "worker-1", "node-a")
 
 	result := reconcileTestCluster(t, r)
 	assert.Equal(t, ctrl.Result{RequeueAfter: defaultInterval}, result)
-	switches := publishedSwitchNodes(t, c, "tree")
+	switches := publishedSwitchNodes(t, c)
 	assert.Equal(t, "worker-[0-1]", switches["t0-77c1e0"])
 	assert.NotContains(t, switches, "gpucluster-2a9e.unknown")
 
-	jailedConfig := getJailedConfig(t, c)
-	assert.Empty(t, jailedConfig.Spec.UpdateActions, "the confirmed request is withdrawn and no new one is raised")
+	assert.Equal(t, keys, publishedKeys(t, c), "a node move asks for no reconfigure")
 	assert.Empty(t, drainEvents(recorder))
 }
 
-func TestReconcileDefersReconfigureForANewLeafSwitch(t *testing.T) {
+func TestReconcileGivesANewLeafSwitchADeferredKey(t *testing.T) {
 	r, c, recorder := newTestReconciler(t, testClusterObjects(t)...)
 	reconcileTestCluster(t, r)
-	confirmReconfigure(t, c, publishedPayloadHash(t, c))
+	keys := publishedKeys(t, c)
 	drainEvents(recorder)
 
 	// worker-1 is scheduled on node-b, under a leaf switch new to the tree.
-	pod := &corev1.Pod{}
-	require.NoError(t, c.Get(context.Background(), types.NamespacedName{Name: "worker-1", Namespace: testNamespace}, pod))
-	pod.Spec.NodeName = "node-b"
-	require.NoError(t, c.Update(context.Background(), pod))
+	scheduleTestPod(t, c, "worker-1", "node-b")
 
-	result := reconcileTestCluster(t, r)
-	assert.Equal(t, ctrl.Result{RequeueAfter: defaultInterval}, result, "the wait is capped by the heartbeat")
-	assert.Equal(t, "worker-1", publishedSwitchNodes(t, c, "tree")["t0-b4d2f0"], "the content is published at once")
-
-	jailedConfig := getJailedConfig(t, c)
-	assert.Empty(t, jailedConfig.Spec.UpdateActions, "the request is held")
-	assert.False(t, timeAnnotation(jailedConfig, annotationDeferredSince).IsZero())
-	assert.False(t, timeAnnotation(jailedConfig, annotationDeferredLastChange).IsZero())
+	reconcileTestCluster(t, r)
+	assert.Equal(t, "worker-1", publishedSwitchNodes(t, c)["t0-b4d2f0"], "the content is published at once")
+	reordered := publishedKeys(t, c)
+	assert.Equal(t, keys.Immediate, reordered.Immediate)
+	assert.Equal(t, renewedKey(t, c, keys), reordered.Deferred)
 
 	recorded := drainEvents(recorder)
 	require.Len(t, recorded, 1)
-	assert.Contains(t, recorded[0], reasonReconfigureDeferred)
+	assert.Contains(t, recorded[0], reasonReconfigureRequested)
+	assert.Contains(t, recorded[0], "after the quiet window")
 
-	// Idle passes keep waiting without booking again.
+	// A node move right after it changes the file again but not the keys, so the reconfigure the
+	// reorder asked for stays owed without this controller tracking it.
+	scheduleTestPod(t, c, "worker-0", "node-b")
+	scheduleTestPod(t, c, "worker-1", "node-a")
 	reconcileTestCluster(t, r)
-	assert.Empty(t, getJailedConfig(t, c).Spec.UpdateActions)
+	assert.Equal(t, "worker-0", publishedSwitchNodes(t, c)["t0-b4d2f0"])
+	assert.Equal(t, reordered, publishedKeys(t, c))
 	assert.Empty(t, drainEvents(recorder))
 }
 
-func TestReconcileKeepsTheRequestUntilTheReconfigureReadThePublishedFile(t *testing.T) {
+func TestReconcileGivesARestructureAnImmediateKey(t *testing.T) {
 	r, c, recorder := newTestReconciler(t, testClusterObjects(t)...)
 	reconcileTestCluster(t, r)
+	keys := publishedKeys(t, c)
 	drainEvents(recorder)
 
-	// sconfigcontroller reconfigured over the file it read before the publish.
-	confirmReconfigure(t, c, jailedpayload.Hash(map[string]jailedpayload.File{}))
-	reconcileTestCluster(t, r)
-	assert.Equal(t, []v1alpha1.UpdateAction{v1alpha1.UpdateActionReconfigure}, getJailedConfig(t, c).Spec.UpdateActions,
-		"the request stands")
-	assert.Empty(t, drainEvents(recorder))
+	cluster := &slurmv1.SlurmCluster{}
+	require.NoError(t, c.Get(context.Background(), types.NamespacedName{Name: testCluster.Name, Namespace: testNamespace}, cluster))
+	cluster.Spec.Topology.Topologies = append(cluster.Spec.Topology.Topologies,
+		slurmv1.NamedTopology{Name: "flat2", Topo: slurmv1.TopologyPlugin{Type: consts.SlurmTopologyTypeFlat}, NodeSetRefs: []string{"cpu"}})
+	require.NoError(t, c.Update(context.Background(), cluster))
 
-	confirmReconfigure(t, c, publishedPayloadHash(t, c))
 	reconcileTestCluster(t, r)
-	assert.Empty(t, getJailedConfig(t, c).Spec.UpdateActions, "the request is withdrawn")
-	assert.Empty(t, drainEvents(recorder))
+	restructured := publishedKeys(t, c)
+	assert.Equal(t, renewedKey(t, c, keys), restructured.Immediate)
+	assert.Equal(t, keys.Deferred, restructured.Deferred)
+
+	recorded := drainEvents(recorder)
+	require.Len(t, recorded, 1)
+	assert.Contains(t, recorded[0], "at once")
+}
+
+// sconfigcontroller owns the JailedConfig status; this controller neither reads nor writes it, and
+// only brings a deleted JailedConfig back.
+func TestReconcileLeavesTheJailedConfigStatusAlone(t *testing.T) {
+	r, c, _ := newTestReconciler(t, testClusterObjects(t)...)
+	reconcileTestCluster(t, r)
+
+	jailedConfig := getJailedConfig(t, c)
+	jailedConfig.Status = v1alpha1.JailedConfigStatus{
+		AppliedHash:  "applied",
+		Reconfigured: &v1alpha1.ReconfiguredState{ImmediateKey: "some", DeferredKey: "keys"},
+	}
+	require.NoError(t, c.Status().Update(context.Background(), jailedConfig))
+	keys := publishedKeys(t, c)
+
+	scheduleTestPod(t, c, "worker-1", "node-a")
+	reconcileTestCluster(t, r)
+	after := getJailedConfig(t, c)
+	assert.Equal(t, jailedConfig.Status, after.Status)
+	assert.Empty(t, after.Annotations)
+	assert.Equal(t, keys, publishedKeys(t, c), "the keys do not depend on the JailedConfig status")
+
+	require.NoError(t, c.Delete(context.Background(), after))
+	reconcileTestCluster(t, r)
+	assert.Empty(t, getJailedConfig(t, c).Status, "a new JailedConfig makes sconfigcontroller reconfigure")
 }

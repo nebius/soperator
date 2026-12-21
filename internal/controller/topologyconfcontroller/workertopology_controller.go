@@ -28,7 +28,6 @@ import (
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/consts"
-	"nebius.ai/slurm-operator/internal/controller/topologyconfcontroller/deferral"
 	"nebius.ai/slurm-operator/internal/controller/topologyconfcontroller/topology"
 	"nebius.ai/slurm-operator/internal/controllerconfig"
 	"nebius.ai/slurm-operator/internal/utils/resourcegetter"
@@ -47,7 +46,6 @@ const (
 	reasonInvalidNodeTopologyLabels = "InvalidNodeTopologyLabels"
 	reasonTopologyReachesNoNode     = "TopologyReachesNoNode"
 	reasonReconfigureRequested      = "ReconfigureRequested"
-	reasonReconfigureDeferred       = "ReconfigureDeferred"
 
 	actionRenderTopology = "RenderTopology"
 	actionReconfigure    = "Reconfigure"
@@ -62,11 +60,10 @@ const (
 // +kubebuilder:rbac:groups=core,resources=pods,verbs=get;list;watch
 
 type WorkerTopologyReconciler struct {
-	client              client.Client
-	scheme              *runtime.Scheme
-	namespace           string
-	truncEventRecorder  events.EventRecorder
-	reconfigureDeferral deferral.Policy
+	client             client.Client
+	scheme             *runtime.Scheme
+	namespace          string
+	truncEventRecorder events.EventRecorder
 }
 
 func NewWorkerTopologyReconciler(
@@ -74,14 +71,12 @@ func NewWorkerTopologyReconciler(
 	scheme *runtime.Scheme,
 	namespace string,
 	eventRecorder events.EventRecorder,
-	reconfigureDeferral deferral.Policy,
 ) *WorkerTopologyReconciler {
 	return &WorkerTopologyReconciler{
-		client:              client,
-		scheme:              scheme,
-		namespace:           namespace,
-		truncEventRecorder:  NewTruncateEventRecorder(eventRecorder),
-		reconfigureDeferral: reconfigureDeferral,
+		client:             client,
+		scheme:             scheme,
+		namespace:          namespace,
+		truncEventRecorder: NewTruncateEventRecorder(eventRecorder),
 	}
 }
 
@@ -130,7 +125,8 @@ func (r *WorkerTopologyReconciler) SetupWithManager(
 					return false
 				},
 			})).
-		// Updates carry the reconfigure confirmation sconfigcontroller writes to the status.
+		// A deleted JailedConfig is created again; its updates are sconfigcontroller's status reports,
+		// which this controller does not act on.
 		Watches(&v1alpha1.JailedConfig{},
 			handler.EnqueueRequestsFromMapFunc(r.findSlurmClustersInNamespace),
 			builder.WithPredicates(predicate.Funcs{
@@ -141,7 +137,7 @@ func (r *WorkerTopologyReconciler) SetupWithManager(
 					return isTopologyConfigName(e.Object.GetName())
 				},
 				UpdateFunc: func(e event.UpdateEvent) bool {
-					return isTopologyConfigName(e.ObjectNew.GetName())
+					return false
 				},
 				GenericFunc: func(e event.GenericEvent) bool {
 					return false
@@ -238,93 +234,50 @@ func (r *WorkerTopologyReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	r.recordEmptyTopologies(slurmCluster, *desiredSlurmTopology)
 
 	// Load the published topology config and the topology it currently holds
-	config, err := r.loadTopologyConfig(ctx, slurmCluster)
-	if err != nil {
+	config := newTopologyConfig(r.client, r.scheme, slurmCluster)
+	if err := config.load(ctx); err != nil {
 		return ctrl.Result{}, fmt.Errorf("load topology config: %w", err)
 	}
-	currentSlurmTopology, err := config.currentTopology(ctx)
+	currentSlurmTopology, err := config.currentTopology()
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("load current slurm topology: %w", err)
 	}
 
-	// Calculate the change from the current topology config and decide whether
-	// the config should be updated and whether it requires cluster reconfiguration.
+	// What slurmctld needs to pick up the difference decides which reconfigure key the new file gets.
+	// Whether and when the reconfigure runs is sconfigcontroller's to decide from those keys.
 	change := desiredSlurmTopology.ChangeFrom(&currentSlurmTopology)
+	timing := reconfigureTimingOf(change)
 	logger = logger.WithValues("ConfigChange", change)
 
-	// Withdraw a confirmed reconfigure request before publishing anything
-	if err := config.withdrawConfirmedReconfigure(ctx, logger); err != nil {
-		return ctrl.Result{}, fmt.Errorf("withdraw confirmed reconfigure: %w", err)
+	if err := config.ensureJailedConfig(ctx, logger); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := config.publish(ctx, logger, desiredSlurmTopology, timing); err != nil {
+		return ctrl.Result{}, fmt.Errorf("publish topology config: %w", err)
 	}
 
+	switch timing {
+	case reconfigureImmediate:
+		r.truncEventRecorder.Eventf(slurmCluster, nil, corev1.EventTypeNormal, reasonReconfigureRequested, actionReconfigure,
+			"Asked for a Slurm reconfigure at once: the topology structure changed")
+	case reconfigureDeferred:
+		r.truncEventRecorder.Eventf(slurmCluster, nil, corev1.EventTypeNormal, reasonReconfigureRequested, actionReconfigure,
+			"Asked for a Slurm reconfigure after the quiet window: leaf switches or blocks were reordered")
+	}
+	return ctrl.Result{RequeueAfter: defaultInterval}, nil
+}
+
+// reconfigureTimingOf is when slurmctld has to re-read the topology file after the change: at once
+// when nodes could not register without it, after the quiet window when only node ranks wait for it,
+// and never when dynamic node registration carries the change.
+func reconfigureTimingOf(change topology.Change) reconfigureTiming {
 	switch change {
-	// There are structural changes in the new topology
-	// -> publish the topology config and ask to reconfigure ASAP
 	case topology.ChangeRestructured:
-		if err := config.requestReconfigure(ctx, logger); err != nil {
-			return ctrl.Result{}, fmt.Errorf("request reconfigure: %w", err)
-		}
-		if err := config.publishTopology(ctx, desiredSlurmTopology); err != nil {
-			return ctrl.Result{}, fmt.Errorf("publish topology config: %w", err)
-		}
-		r.truncEventRecorder.Eventf(slurmCluster, nil, corev1.EventTypeNormal, reasonReconfigureRequested, actionReconfigure,
-			"Requested a Slurm reconfigure: the topology structure changed")
-		return ctrl.Result{RequeueAfter: defaultInterval}, nil
-
-	// There are changes in the topology that affect job performance
-	// -> publish the topology config, but defer reconfiguration to give Slurm controller a quiet window.
+		return reconfigureImmediate
 	case topology.ChangeReordered:
-		now := time.Now()
-		pending, _ := config.pendingDeferredReconfigure(now)
-		wait, err := config.deferReconfigure(ctx, now)
-		if err != nil {
-			return ctrl.Result{}, fmt.Errorf("defer reconfigure: %w", err)
-		}
-		if err := config.publishTopology(ctx, desiredSlurmTopology); err != nil {
-			return ctrl.Result{}, fmt.Errorf("publish topology config: %w", err)
-		}
-		if wait > 0 {
-			logger.V(1).Info("Deferring reconfigure request", "wait", wait)
-			if !pending {
-				r.truncEventRecorder.Eventf(slurmCluster, nil, corev1.EventTypeNormal, reasonReconfigureDeferred, actionReconfigure,
-					"Deferred the Slurm reconfigure for reordered leaf switches or blocks by %s", wait.Round(time.Second))
-			}
-			return ctrl.Result{RequeueAfter: min(wait, defaultInterval)}, nil
-		}
-		if err := config.requestReconfigure(ctx, logger); err != nil {
-			return ctrl.Result{}, fmt.Errorf("request reconfigure: %w", err)
-		}
-		r.truncEventRecorder.Eventf(slurmCluster, nil, corev1.EventTypeNormal, reasonReconfigureRequested, actionReconfigure,
-			"Requested a Slurm reconfigure: leaf switches or blocks were reordered")
-		return ctrl.Result{RequeueAfter: defaultInterval}, nil
-
-	// There are changes in the topology that dynamic worker registration carries without a reconfigure.
-	// -> publish the topology config without asking to reconfigure.
-	case topology.ChangeRegistered:
-		if err := config.publishTopology(ctx, desiredSlurmTopology); err != nil {
-			return ctrl.Result{}, fmt.Errorf("publish topology config: %w", err)
-		}
-		return ctrl.Result{RequeueAfter: defaultInterval}, nil
-
-	// There are no changes in the topology
-	// -> don't update the topology config, but handle existing deferred reconfigure requests.
-	case topology.ChangeIdentical:
-		pending, wait := config.pendingDeferredReconfigure(time.Now())
-		if pending {
-			if wait > 0 {
-				logger.V(1).Info("Deferring reconfigure request", "wait", wait)
-				return ctrl.Result{RequeueAfter: min(wait, defaultInterval)}, nil
-			}
-			if err := config.requestReconfigure(ctx, logger); err != nil {
-				return ctrl.Result{}, fmt.Errorf("request reconfigure: %w", err)
-			}
-			r.truncEventRecorder.Eventf(slurmCluster, nil, corev1.EventTypeNormal, reasonReconfigureRequested, actionReconfigure,
-				"Requested a Slurm reconfigure: the deferred reconfigure for reordered leaf switches or blocks is due")
-		}
-		return ctrl.Result{RequeueAfter: defaultInterval}, nil
-
+		return reconfigureDeferred
 	default:
-		return ctrl.Result{}, fmt.Errorf("unknown topology config change %q", change)
+		return reconfigureNotNeeded
 	}
 }
 
@@ -549,21 +502,4 @@ func parseTopologyLabels(topoLabels topologyLabels) (topology.NetworkPath, error
 		})
 	}
 	return topology.NewNetworkPath(pathSegments...)
-}
-
-// loadTopologyConfig reads the cluster's topology JailedConfig into a topologyConfig; the config
-// has no JailedConfig while nothing is published yet.
-func (r *WorkerTopologyReconciler) loadTopologyConfig(ctx context.Context, cluster *slurmv1.SlurmCluster) (*topologyConfig, error) {
-	config := newTopologyConfig(r.client, r.scheme, cluster, r.reconfigureDeferral)
-
-	jailedConfig := &v1alpha1.JailedConfig{}
-	err := r.client.Get(ctx, config.key, jailedConfig)
-	switch {
-	case apierrors.IsNotFound(err):
-	case err != nil:
-		return nil, fmt.Errorf("get JailedConfig %q: %w", config.key.Name, err)
-	default:
-		config.jailedConfig = jailedConfig
-	}
-	return config, nil
 }

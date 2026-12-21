@@ -1,0 +1,5 @@
+---
+
+squashfuse_libfuse_package_by_ubuntu_release:
+  noble: libfuse3-3
+  resolute: libfuse3-4

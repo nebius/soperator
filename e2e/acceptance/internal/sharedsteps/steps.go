@@ -31,7 +31,7 @@ func RegisterAll(sc *godog.ScenarioContext, info *framework.ClusterInfo, runtime
 		NewLoginUserIsolation(info, runtime, kubectl),
 		NewMemoryIsolation(info, runtime, slurm, kubectl, selector),
 		NewTailscale(info, runtime, kubectl),
-		NewObservability(kubectl),
+		NewObservability(kubectl, runtime, info.SlurmClusterName),
 		NewInternalSSH(runtime, selector),
 		NewSSSD(info, runtime, slurm, kubectl, selector),
 		NewPAMSlurmAdopt(info, runtime, slurm, kubectl, selector),
@@ -60,6 +60,7 @@ func RegisterAll(sc *godog.ScenarioContext, info *framework.ClusterInfo, runtime
 		NewTopologyLegacy(runtime, selector),
 		NewPerformance(runtime),
 		NewVMStopStart(runtime, slurm, kubectl, selector),
+		NewInfraNodeLoss(info, runtime, slurm, kubectl, selector),
 		NewStuckJobRecovery(runtime, slurm, kubectl, selector),
 	} {
 		registerScenarioScoped(sc, family)

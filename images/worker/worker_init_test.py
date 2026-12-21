@@ -497,6 +497,63 @@ class TestGetEnvironmentVariables(unittest.TestCase):
         self.assertEqual(result, 10)
 
 
+class TestCreateNssSymlinks(unittest.TestCase):
+    """Tests for the account files needed by scontrol in worker-init."""
+
+    def test_links_jail_passwd_and_group(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            jail_etc = Path(tmp) / "jail" / "etc"
+            container_etc = Path(tmp) / "container" / "etc"
+            jail_etc.mkdir(parents=True)
+            container_etc.mkdir(parents=True)
+            for name in ("passwd", "group"):
+                (jail_etc / name).write_text(f"jail-{name}")
+
+            with mock.patch.object(worker_init, "JAIL_ETC_PATH", jail_etc), mock.patch.object(
+                worker_init, "ETC_PATH", container_etc
+            ):
+                worker_init.create_nss_symlinks()
+
+            for name in ("passwd", "group"):
+                target = container_etc / name
+                self.assertTrue(target.is_symlink())
+                self.assertEqual(target.resolve(), (jail_etc / name).resolve())
+
+    def test_replaces_existing_account_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            jail_etc = Path(tmp) / "jail" / "etc"
+            container_etc = Path(tmp) / "container" / "etc"
+            jail_etc.mkdir(parents=True)
+            container_etc.mkdir(parents=True)
+            for name in ("passwd", "group"):
+                (jail_etc / name).write_text(f"jail-{name}")
+                (container_etc / name).write_text(f"image-{name}")
+
+            with mock.patch.object(worker_init, "JAIL_ETC_PATH", jail_etc), mock.patch.object(
+                worker_init, "ETC_PATH", container_etc
+            ):
+                worker_init.create_nss_symlinks()
+
+            for name in ("passwd", "group"):
+                self.assertEqual((container_etc / name).read_text(), f"jail-{name}")
+
+    def test_missing_jail_file_fails_before_linking(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            jail_etc = Path(tmp) / "jail" / "etc"
+            container_etc = Path(tmp) / "container" / "etc"
+            jail_etc.mkdir(parents=True)
+            container_etc.mkdir(parents=True)
+            (jail_etc / "passwd").write_text("root:x:0:0::/root:/bin/bash")
+
+            with mock.patch.object(worker_init, "JAIL_ETC_PATH", jail_etc), mock.patch.object(
+                worker_init, "ETC_PATH", container_etc
+            ):
+                with self.assertRaisesRegex(FileNotFoundError, "Missing jail account file"):
+                    worker_init.create_nss_symlinks()
+
+            self.assertFalse((container_etc / "passwd").exists())
+
+
 class TestCreateSlurmConfigSymlink(unittest.TestCase):
     """Tests for create_slurm_config_symlink function."""
 
@@ -554,6 +611,11 @@ class TestCreateSlurmConfigSymlink(unittest.TestCase):
 class TestWaitForController(unittest.TestCase):
     """Tests for wait_for_controller function."""
 
+    def setUp(self):
+        nss_patcher = mock.patch("worker_init.create_nss_symlinks")
+        self.mock_nss_symlinks = nss_patcher.start()
+        self.addCleanup(nss_patcher.stop)
+
     _PING_UP_JSON = json.dumps(
         {
             "pings": [
@@ -601,6 +663,7 @@ class TestWaitForController(unittest.TestCase):
             worker_init.wait_for_controller()
 
         mock_symlink.assert_called_once()
+        self.mock_nss_symlinks.assert_called_once()
         mock_run.assert_called_once()
 
     @mock.patch("worker_init.create_slurm_config_symlink")

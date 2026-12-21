@@ -8,6 +8,10 @@ in this project.
 - Use `$e2e-scenario-development` before designing, adding, or materially changing an E2E acceptance scenario.
 - Use `$release-notes` as the last step of every change, and plan this step when you plan the change. The skill decides whether the change needs release notes and which file to update.
 
+## Patch compatibility
+
+When a change targets a `soperator-release-*` branch, follow the [patch compatibility rules](docs/patch-compatibility.md).
+
 ## Architecture
 
 Kubernetes operator for Slurm, built with kubebuilder. Manages Slurm cluster lifecycle on Kubernetes via custom resources.
@@ -48,7 +52,7 @@ In GitHub Workflows:
 - Use `shell: bash` for shell steps since it adds pipefail for better error handling.
 - For actions, prefer SHA pinning with version comment, e.g., `user/action@sha256hash # v1.2.3`
 - Do not use booleans for input variables, use strings instead: bools require complicated expressions
-- `one_job.yml` runs on `pull_request_target`, so the definition from main serves PRs into every branch. When changing it, keep its jobs working against the current release branches' checkouts too — their repo layout may differ from main's. The scheduled release branches are listed in `scheduler.e2e_release_branches` in the `E2E_CONFIG` variable of the GitHub `e2e` environment; `main` is always scheduled automatically.
+- `one_job.yml` runs on `pull_request`: CI builds the merge of the PR with its base branch and takes the workflow from that merge, so each branch runs its own copy. A CI change that the release branches need goes into the oldest of them and reaches the others through merge-backs. The scheduled release branches are listed in `scheduler.e2e_release_branches` in the `E2E_CONFIG` variable of the GitHub `e2e` environment; `main` is always scheduled automatically.
 
 In Documentation:
 - Do not overuse *bold*

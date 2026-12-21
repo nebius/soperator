@@ -355,7 +355,7 @@ func TestHealthMaintenanceCleanupHandlesBothOwnedTriggersAfterCancellation(t *te
 	steps.CleanupAndReset(ctx)
 
 	assert.Contains(t, runtime.calls, "scancel '6'")
-	assert.Equal(t, []string{"rm -f '/opt/soperator-outputs/local/health_checker_inject_error'"}, runtime.workerCommands)
+	assert.Equal(t, []string{"rm -f '/opt/soperator-outputs/local/health_checker_inject_error' && test ! -e '/opt/soperator-outputs/local/health_checker_inject_error'"}, runtime.workerCommands)
 	assert.False(t, steps.maintenanceRequested)
 	assert.False(t, steps.faultInjected)
 	assert.Zero(t, steps.original)
@@ -448,7 +448,7 @@ func TestNodeReplacementHoldJobCoversBothDrainWaits(t *testing.T) {
 	runtime.local = func(args ...string) (string, error) {
 		return fmt.Sprintf(`{"metadata":{"id":%q}}`, args[5]), nil
 	}
-	err := steps.submitTestJobOnWorker(t.Context(), steps.replacementWorker, framework.WorkerSnapshot{})
+	err := steps.submitTestJobOnWorker(t.Context(), steps.replacementWorker)
 	require.NoError(t, err)
 	assert.Greater(t, nodeReplacementJobHold, periodicHealthCheckMaxWait+nodeReplacementDrainTimeout+nodeReplacementJobTimeout)
 	assert.Contains(t, strings.Join(runtime.calls, "\n"), "--wrap='sleep 1800'")
@@ -464,7 +464,7 @@ func TestNodeReplacementRequiresReadableOriginalBeforeSubmittingJob(t *testing.T
 		t.Run(lookupErr.Error(), func(t *testing.T) {
 			steps, runtime := healthMaintenanceSteps(t)
 			runtime.local = func(...string) (string, error) { return "", lookupErr }
-			err := steps.submitTestJobOnWorker(t.Context(), steps.replacementWorker, framework.WorkerSnapshot{})
+			err := steps.submitTestJobOnWorker(t.Context(), steps.replacementWorker)
 			require.Error(t, err)
 			assert.ErrorContains(t, err, steps.original.InstanceID)
 			assert.NotContains(t, strings.Join(runtime.calls, "\n"), "sbatch ")

@@ -153,7 +153,7 @@ func (s *TopologyLegacy) aJobRunsOnAllAvailableWorkers(ctx context.Context) erro
 	}
 
 	s.reportedAddrs = make(map[string]string, len(names))
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -224,7 +224,7 @@ func parseTopology(raw string, allWorkers []string, expand hostlistExpander) (*t
 			return expand(value)
 		}
 		var out []string
-		for _, part := range strings.Split(value, ",") {
+		for part := range strings.SplitSeq(value, ",") {
 			part = strings.TrimSpace(part)
 			if part != "" {
 				out = append(out, part)
@@ -233,7 +233,7 @@ func parseTopology(raw string, allWorkers []string, expand hostlistExpander) (*t
 		return out, nil
 	}
 
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue

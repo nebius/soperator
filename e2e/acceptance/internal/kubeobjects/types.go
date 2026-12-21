@@ -234,12 +234,20 @@ type NodeSetPowerStateSpec struct {
 }
 
 type KruiseStatefulSet struct {
-	Spec KruiseStatefulSetSpec `json:"spec"`
+	Metadata ObjectMeta            `json:"metadata"`
+	Spec     KruiseStatefulSetSpec `json:"spec"`
+	Status   struct {
+		ObservedGeneration int64  `json:"observedGeneration"`
+		UpdateRevision     string `json:"updateRevision"`
+	} `json:"status"`
 }
 
 type KruiseStatefulSetSpec struct {
 	Replicas        *int32            `json:"replicas"`
 	ReserveOrdinals []json.RawMessage `json:"reserveOrdinals"`
+	Template        struct {
+		Metadata ObjectMeta `json:"metadata"`
+	} `json:"template"`
 }
 
 type ActiveCheckList struct {
@@ -282,10 +290,23 @@ type JailedConfig struct {
 }
 
 type JailedConfigSpec struct {
+	// UpdateActions exists before Soperator 6.0.0 only.
 	UpdateActions []string `json:"updateActions"`
 }
 
+// JailedConfigReconfigured holds the reconfigure keys Slurm last re-read the files with.
+type JailedConfigReconfigured struct {
+	ImmediateKey string `json:"immediateKey"`
+	DeferredKey  string `json:"deferredKey"`
+}
+
+// ConfigMap is the part of a ConfigMap the scenarios read besides its data.
+type ConfigMap struct {
+	Metadata ObjectMeta `json:"metadata"`
+}
+
 type JailedConfigStatus struct {
-	AppliedHash string             `json:"appliedHash"`
-	Conditions  []metav1.Condition `json:"conditions"`
+	AppliedHash  string                    `json:"appliedHash"`
+	Reconfigured *JailedConfigReconfigured `json:"reconfigured"`
+	Conditions   []metav1.Condition        `json:"conditions"`
 }

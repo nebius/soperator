@@ -1,5 +1,5 @@
 # ENVTEST_K8S_VERSION refers to the version of kubebuilder assets to be downloaded by envtest binary.
-ENVTEST_K8S_VERSION ?= 1.36.2
+ENVTEST_K8S_VERSION ?= 1.37.0
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -37,10 +37,9 @@ CHART_FLUXCD_BOOTSTRAP_PATH					= $(CHART_PATH)/soperator-fluxcd-bootstrap
 CHART_STORAGECLASSES						= $(CHART_PATH)/storageclasses
 CHART_BACKUP_CONFIG							= $(CHART_PATH)/soperator-backup-config
 
-SLURM_VERSION		= 26.05.6-nebius-1
-SLURM_DEB_VERSION	= 26.05.6-nebius-1
-NFS_VERSION_BASE	= $(shell cat VERSION_NFS)
-VERSION_BASE		= $(shell cat VERSION)
+SLURM_DEB_VERSION	= $(SLURM_VERSION)
+# Chart.yaml annotation that publishes SLURM_VERSION; helm push copies it to the OCI manifest of the chart.
+CHART_SLURM_VERSION_ANNOTATION	= slurm.nebius.ai/slurm-version
 
 NFS_VERSION	= $(NFS_VERSION_BASE)
 VERSION		= $(VERSION_BASE)
@@ -49,12 +48,10 @@ IMAGE_VERSION			= $(VERSION)-slurm$(SLURM_VERSION)
 GO_CONST_VERSION_FILE	= internal/consts/version.go
 # The file name has no unstable suffix: the release workflow reads the file of the released version.
 RELEASE_NOTES_FILE		= release-notes/$(VERSION_BASE).md
-GITHUB_REPO				= ghcr.io/nebius/soperator
-NEBIUS_REPO				= cr.nebius.cloud/soperator
 IMAGE_REPO				= $(NEBIUS_REPO)
 
 # For version sync test
-VALUES_VERSION		= $(shell $(YQ) '.images.slurmctld' helm/slurm-cluster/values.yaml | awk -F':' '{print $$2}' | awk -F'-' '{print $$1}')
+VALUES_VERSION		= $(shell $(YQ) '.tag' helm/slurm-cluster/image-release.yaml | awk -F'-' '{print $$1}')
 NFS_CHART_VERSION	= $(shell $(YQ) '.version' helm/nfs-server/Chart.yaml)
 NFS_IMAGE_TAG		= $(shell $(YQ) '.image.tag' helm/nfs-server/values.yaml)
 
@@ -70,12 +67,17 @@ endif
 ifeq ($(UNSTABLE), true)
     # "r" prefix ensures SHORT_SHA is alphanumeric, not purely numeric.
     # SemVer forbids leading zeros in numeric pre-release identifiers (e.g., "1.0.0-01234" is invalid).
-    SHORT_SHA			= r$(shell git rev-parse --short=8 HEAD)
+    # CI sets BUILD_SHA to the PR head commit, because its checkout is a temporary merge commit.
+    ifneq ($(BUILD_SHA),)
+        SHORT_SHA		= r$(shell printf '%.8s' '$(BUILD_SHA)')
+    else
+        SHORT_SHA		= r$(shell git rev-parse --short=8 HEAD)
+    endif
     VERSION				= $(VERSION_BASE)-$(SHORT_SHA)
     OPERATOR_IMAGE_TAG	= $(VERSION_BASE)-$(SHORT_SHA)
     IMAGE_VERSION		= $(VERSION_BASE)-slurm$(SLURM_VERSION)-$(SHORT_SHA)
     NFS_VERSION			= $(NFS_VERSION_BASE)-$(SHORT_SHA)
-    IMAGE_REPO			= $(NEBIUS_REPO)-unstable
+    IMAGE_REPO			= $(UNSTABLE_NEBIUS_REPO)
 endif
 
 .PHONY: all
@@ -144,10 +146,12 @@ test-coverage: manifests generate fmt vet envtest ## Run tests and generate test
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter & yamllint
 	$(GOLANGCI_LINT) run
+	cd e2e && $(GOLANGCI_LINT) run --config=../.golangci.yaml
 
 .PHONY: lint-fix
 lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 	$(GOLANGCI_LINT) run --fix
+	cd e2e && $(GOLANGCI_LINT) run --config=../.golangci.yaml --fix
 
 .PHONY: helm
 helm: generate manifests kustomize helmify ## Update soperator Helm chart
@@ -221,8 +225,92 @@ get-operator-tag-version:
 get-image-version:
 	@echo '$(IMAGE_VERSION)'
 
+# cudaByUbuntu accepts a version or an ordered list whose first entry is the default.
+cuda_versions = [.] | flatten(1)
+default_cuda = $(cuda_versions) | .[0]
+
+jail_base_image = ((strenv(CUDA_VERSION) | select(length > 0)) // (.defaults.cudaByUbuntu[strenv(UBUNTU_VERSION)] | $(default_cuda))) as $$cuda \
+	| select($$cuda | tag == "!!str" and length > 0) // error("missing default CUDA for Ubuntu \(strenv(UBUNTU_VERSION))") \
+	| .baseImages.slurmTrainingDiag \
+	| select(.repository | tag == "!!str" and length > 0) // error("missing jail base repository") \
+	| .repository as $$repo \
+	| [.variants[] | select(.slurm == strenv(JAIL_SLURM) and .ubuntu == strenv(UBUNTU_VERSION) and .cuda == $$cuda)] \
+	| (select(length == 1) // error("expected one jail variant for Slurm \(strenv(JAIL_SLURM)), Ubuntu \(strenv(UBUNTU_VERSION)), CUDA \($$cuda), found \(length)")) \
+	| .[0] | select(.build | tag == "!!str" and length > 0) // error("missing jail base build pin for Slurm \(.slurm), Ubuntu \(.ubuntu), CUDA \(.cuda)") \
+	| "\($$repo):slurm\(.slurm)-cuda\(.cuda)-ubuntu\(.ubuntu)-\(.build)"
+
+.PHONY: get-jail-base-image
+get-jail-base-image: export JAIL_SLURM = $(SLURM_VERSION)
+get-jail-base-image: yq ## Resolve the pinned base image for SLURM_VERSION, UBUNTU_VERSION and CUDA_VERSION.
+	@"$(YQ)" -er '$(jail_base_image)' release.yaml
+
+read_base_image = "$(YQ)" -er '.baseImages.$(1) \
+	| select(.repository | tag == "!!str" and length > 0) // error("missing $(1) repository") \
+	| .repository as $$repo \
+	| [.variants[] | select(.ubuntu == strenv(UBUNTU_VERSION)$(2))] \
+	| (select(length == 1) // error("expected one $(1) base for Ubuntu \(strenv(UBUNTU_VERSION))$(3), found \(length)")) \
+	| (.[0].tag | select(tag == "!!str" and length > 0) // error("missing $(1) base tag")) \
+	| "\($$repo):\(.)"' release.yaml
+
+read_slurm_base = $(call read_base_image,slurm, and .slurm == strenv(SLURM_VERSION), and Slurm \(strenv(SLURM_VERSION)))
+read_neubuntu_base = $(call read_base_image,neubuntu)
+read_ansible_roles_base = $(call read_base_image,ansibleRoles)
+read_munge_version = "$(YQ)" -er '.versions.libs.mungeByUbuntu[strenv(UBUNTU_VERSION)] \
+	| select(tag == "!!str" and length > 0) // error("missing Munge package version for Ubuntu \(strenv(UBUNTU_VERSION))")' release.yaml
+read_pyxis_version = "$(YQ)" -er '(.versions.libs.pyxis | map(select(. == strenv(PYXIS_VERSION))) | .[0]) \
+	// error("unsupported Pyxis version \(strenv(PYXIS_VERSION))")' release.yaml
+
+.PHONY: get-slurm-base-image get-neubuntu-base-image get-ansible-roles-base-image get-pyxis-version
+get-slurm-base-image: yq
+	@$(read_slurm_base)
+get-neubuntu-base-image: yq
+	@$(read_neubuntu_base)
+get-ansible-roles-base-image: yq
+	@$(read_ansible_roles_base)
+get-pyxis-version: yq
+	@$(read_pyxis_version)
+
+validate_chart_defaults = . as $$r | (.versions.ubuntu | select(any_c(. == $$r.defaults.ubuntu)) // error("unsupported default Ubuntu: \($$r.defaults.ubuntu)")) \
+	| $$r.versions.ubuntu[] as $$os | $$r.defaults.cudaByUbuntu[$$os] | $(cuda_versions) \
+	| select(length > 0 and length == (unique | length) and all_c(tag == "!!str" and length > 0)) \
+	  // error("expected a CUDA version or a non-empty list of distinct versions for Ubuntu \($$os)") \
+	| .[] as $$cuda \
+	| ($$r.versions.cuda | select(any_c(. == $$cuda)) // error("unsupported CUDA \($$cuda) for Ubuntu \($$os)")) \
+	| [$$r.baseImages.slurmTrainingDiag.variants[] | select(.slurm == $$r.versions.slurm[0] and .ubuntu == $$os and .cuda == $$cuda)] \
+	| select(length == 1) // error("expected one jail variant for Slurm \($$r.versions.slurm[0]), Ubuntu \($$os), CUDA \($$cuda)")
+
+validate_nccl_versions = .versions as $$v | $$v.cuda[] as $$cuda | $$v.libs.ncclTestsByCuda[$$cuda] \
+	| select(tag == "!!str" and length > 0) // error("missing NCCL tests version for CUDA \($$cuda)")
+
+build_variants = .versions as $$v | .baseImages.$(1).variants[] | . as $$row \
+	| select(($$v.slurm | any_c(. == $$row.slurm)) and ($$v.ubuntu | any_c(. == $$row.ubuntu))) \
+	// error("unsupported $(1) base for Slurm \($$row.slurm), Ubuntu \($$row.ubuntu)")
+slurm_builds = $(call build_variants,slurm) | [.slurm, .ubuntu] | @tsv
+jail_builds = $(call build_variants,slurmTrainingDiag) \
+	| select($$v.cuda | any_c(. == $$row.cuda)) // error("unsupported jail CUDA \($$row.cuda) for Slurm \($$row.slurm), Ubuntu \($$row.ubuntu)") \
+	| [.slurm, .ubuntu, .cuda] | @tsv
+
+.PHONY: validate-release
+validate-release: yq ## Check the defaults and pinned inputs for every declared build variant.
+	@$(YQ) -e '$(validate_chart_defaults)' release.yaml >/dev/null
+	@set -e; $(YQ) -r '.versions.ubuntu[]' release.yaml | while read -r UBUNTU_VERSION; do \
+		$(read_neubuntu_base) >/dev/null; \
+		$(read_ansible_roles_base) >/dev/null; \
+		$(read_munge_version) >/dev/null; \
+	done
+	@$(YQ) -e '$(validate_nccl_versions)' release.yaml >/dev/null
+	@set -e; $(YQ) -er '$(slurm_builds)' release.yaml | \
+	while read -r SLURM_VERSION UBUNTU_VERSION; do \
+		$(read_slurm_base) >/dev/null; \
+	done
+	@set -e; $(YQ) -er '$(jail_builds)' release.yaml | \
+	while read -r SLURM_VERSION UBUNTU_VERSION CUDA_VERSION; do \
+		$(read_slurm_base) >/dev/null; \
+		JAIL_SLURM="$$SLURM_VERSION" CUDA_VERSION="$$CUDA_VERSION" $(YQ) -er '$(jail_base_image)' release.yaml >/dev/null; \
+	done
+
 .PHONY: sync-version
-sync-version: yq ## Sync versions from file
+sync-version: validate-release ## Sync versions from file
 	@echo 'Version is - $(VERSION)'
 	@echo 'Image version is - $(IMAGE_VERSION)'
 	@echo 'Operator image tag is - $(OPERATOR_IMAGE_TAG)'
@@ -279,15 +367,20 @@ sync-version: yq ## Sync versions from file
 	@$(YQ) -i ".version = \"$(NFS_VERSION)\"" "$(CHART_NFS_SERVER_PATH)/Chart.yaml"
 	@$(YQ) -i ".appVersion = \"$(NFS_VERSION)\"" "$(CHART_NFS_SERVER_PATH)/Chart.yaml"
 	@# endregion helm chart versions
+
+	@# region helm chart Slurm version annotation
+	@echo 'Syncing Slurm version annotation of helm charts'
+	@# Double quotes keep the value a string even for a version like 26.05, annotations must be strings.
+	@$(YQ) -i ".annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" = \"$(SLURM_VERSION)\" | .annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" style=\"double\"" "$(CHART_CLUSTER_PATH)/Chart.yaml"
+	@$(YQ) -i ".annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" = \"$(SLURM_VERSION)\" | .annotations.\"$(CHART_SLURM_VERSION_ANNOTATION)\" style=\"double\"" "$(CHART_FLUXCD_PATH)/Chart.yaml"
+	@# endregion helm chart Slurm version annotation
 #
+	@for chart in slurm-cluster nodesets soperator-activechecks; do \
+		cp hack/helm/_image-variant.tpl "helm/$$chart/templates/_image-variant.tpl" && \
+		$(YQ) '{"defaultUbuntu": .defaults.ubuntu, "cudaByUbuntu": (.defaults.cudaByUbuntu | .[] |= ($(default_cuda))), "variants": [.baseImages.slurmTrainingDiag.variants[] | select(.slurm == "$(SLURM_VERSION)") | {"ubuntu": .ubuntu, "cuda": .cuda}], "pyxis": .versions.libs.pyxis[0], "registry": "$(IMAGE_REPO)", "tag": "$(IMAGE_VERSION)"}' release.yaml > "helm/$$chart/image-release.yaml" || exit 1; \
+	done
 	@# region helm/slurm-cluster/values.yaml
 	@echo 'Syncing helm/slurm-cluster/values.yaml'
-	@$(YQ) -i ".images.slurmctld = \"$(IMAGE_REPO)/controller_slurmctld:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.slurmrestd = \"$(IMAGE_REPO)/slurmrestd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.slurmdbd = \"$(IMAGE_REPO)/controller_slurmdbd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.slurmd = \"$(IMAGE_REPO)/worker_slurmd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.sshd = \"$(IMAGE_REPO)/login_sshd:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
-	@$(YQ) -i ".images.munge = \"$(IMAGE_REPO)/munge:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.populateJailRepository = \"$(IMAGE_REPO)/populate_jail\"" "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.populateJailTag = \"$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
 	@$(YQ) -i ".images.soperatorExporter = \"$(IMAGE_REPO)/soperator-exporter:$(IMAGE_VERSION)\"" "helm/slurm-cluster/values.yaml"
@@ -298,21 +391,12 @@ sync-version: yq ## Sync versions from file
 	@# region helm/nodesets/values.yaml
 	@echo 'Syncing helm/nodesets/values.yaml'
 	@$(YQ) -i ".images.munge.repository = \"$(IMAGE_REPO)/munge\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".images.munge.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
 	@$(YQ) -i ".images.slurmd.repository = \"$(IMAGE_REPO)/worker_slurmd\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".images.slurmd.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].slurmd.image.repository = \"$(IMAGE_REPO)/worker_slurmd\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].slurmd.image.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].munge.image.repository = \"$(IMAGE_REPO)/munge\"" "helm/nodesets/values.yaml"
-	@$(YQ) -i ".nodesets[0].munge.image.tag = \"$(IMAGE_VERSION)\"" "helm/nodesets/values.yaml"
 	@# endregion helm/nodesets/values.yaml
 
 	@# region helm/soperator-activechecks/values.yaml
+	@$(YQ) -i '.ncclTestsVersions = load("release.yaml").versions.libs.ncclTestsByCuda' helm/soperator-activechecks/values.yaml
 	@echo 'Syncing helm/soperator-activechecks/values.yaml'
-	@$(YQ) -i ".images.munge = \"$(IMAGE_REPO)/munge:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
-	@$(YQ) -i ".images.k8sJob = \"$(IMAGE_REPO)/k8s_check_job:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
-	@$(YQ) -i ".images.sansible = \"$(IMAGE_REPO)/sansible:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
-	@$(YQ) -i ".images.slurmJob = \"$(IMAGE_REPO)/slurm_check_job:$(IMAGE_VERSION)\"" "helm/soperator-activechecks/values.yaml"
 	@# endregion helm/soperator-activechecks/values.yaml
 
 	@# region helm/nodeconfigurator/values.yaml
@@ -406,6 +490,8 @@ run: manifests generate fmt vet ## Run a controller from your host with native t
 	IS_PROMETHEUS_CRD_INSTALLED=true IS_MARIADB_CRD_INSTALLED=true ENABLE_WEBHOOKS=false go run cmd/main.go \
 	 -log-level=debug -leader-elect=true -operator-namespace=soperator-system
 
+summarize_pushed_image = if [[ -n "$${GITHUB_STEP_SUMMARY:-}" ]]; then printf -- '- Pushed `%s`\n' "$(1)" >> "$$GITHUB_STEP_SUMMARY"; fi
+
 .PHONY: docker-build-and-push
 docker-build-and-push: ## Build and push docker images
 ifndef IMAGE_NAME
@@ -425,15 +511,40 @@ ifndef ARCH
 endif
 
 	@set -euo pipefail; \
+	set --; \
+	case "$(DOCKERFILE)" in \
+		login/sshd.dockerfile|worker/slurmd.dockerfile|slurm_check_job/slurm_check_job.dockerfile) \
+			pyxis=$$($(read_pyxis_version)); \
+			slurm_base=$$($(read_slurm_base)); \
+			set -- --build-arg "PYXIS_VERSION=$$pyxis" --build-arg "SLURM_BASE_IMAGE=$$slurm_base"; \
+			if [[ "$(DOCKERFILE)" != slurm_check_job/slurm_check_job.dockerfile ]]; then \
+				pam_base=$$($(read_neubuntu_base)); \
+				set -- "$$@" --build-arg "NEUBUNTU_BASE_IMAGE=$$pam_base"; \
+			fi ;; \
+		controller/slurmctld.dockerfile|accounting/slurmdbd.dockerfile|restd/slurmrestd.dockerfile) \
+			base=$$($(read_slurm_base)); \
+			set -- --build-arg "SLURM_BASE_IMAGE=$$base" ;; \
+		munge/munge.dockerfile|k8s_check_job/k8s_check_job.dockerfile) \
+			base=$$($(read_neubuntu_base)); \
+			set -- --build-arg "NEUBUNTU_BASE_IMAGE=$$base"; \
+			if [[ "$(DOCKERFILE)" == munge/munge.dockerfile ]]; then \
+				munge=$$($(read_munge_version)); \
+				set -- "$$@" --build-arg "MUNGE_DEB_VERSION=$$munge"; \
+			fi ;; \
+		sansible/sansible.dockerfile) \
+			base=$$($(read_ansible_roles_base)); \
+			set -- --build-arg "ANSIBLE_ROLES_BASE_IMAGE=$$base" ;; \
+	esac; \
 	if [ -n "$${CACHE_VERSION:-}" ]; then \
 		CACHE_REF="$(IMAGE_REPO)/$(IMAGE_NAME):$${CACHE_VERSION}"; \
 	else \
-		CACHE_REF="$(IMAGE_REPO)/$(IMAGE_NAME):$(shell cat VERSION)-slurm$(SLURM_VERSION)-cache-$(ARCH)"; \
+		CACHE_REF="$(IMAGE_REPO)/$(IMAGE_NAME):$(VERSION_BASE)-slurm$(SLURM_VERSION)-cache-$(ARCH)"; \
 	fi; \
+	image_ref="$(IMAGE_REPO)/$(IMAGE_NAME):$(IMAGE_VERSION)-$(ARCH)"; \
 	docker buildx build \
 		--platform $(PLATFORM) \
 		--target $(IMAGE_NAME) \
-		-t "$(IMAGE_REPO)/$(IMAGE_NAME):$(IMAGE_VERSION)-$(ARCH)" \
+		-t "$$image_ref" \
 		-f images/$(DOCKERFILE) \
 		--build-arg SLURM_VERSION="$(SLURM_VERSION)" \
 		--build-arg SLURM_DEB_VERSION="$(SLURM_DEB_VERSION)" \
@@ -442,7 +553,9 @@ endif
 		--cache-from=type=registry,ref=$${CACHE_REF} \
 		--cache-to=type=registry,ref=$${CACHE_REF},mode=max \
 		$(DOCKER_BUILD_ARGS) \
-		.
+		"$$@" \
+		.; \
+	$(call summarize_pushed_image,$$image_ref)
 
 .PHONY: docker-create-manifest
 docker-create-manifest: ## Create and push multi-arch manifest from per-arch tags
@@ -468,6 +581,7 @@ endif
 	done; \
 	echo "Sources:$$IMAGES"; \
 	docker buildx imagetools create -t "$$NEBIUS_MANIFEST" $$IMAGES; \
+	$(call summarize_pushed_image,$$NEBIUS_MANIFEST); \
 	if [ -n "$${REGISTRY_WARMING_FILE:-}" ]; then \
 	  printf '%s\n' "$$NEBIUS_MANIFEST" >> "$$REGISTRY_WARMING_FILE" || echo "::warning::Cannot record image for warming"; \
 	else \
@@ -483,6 +597,7 @@ endif
 	    GITHUB_MANIFEST="$$GITHUB_REPO:$(IMAGE_VERSION)"; \
 	    echo "Creating GitHub manifest: $$GITHUB_MANIFEST"; \
 	    docker buildx imagetools create -t "$$GITHUB_MANIFEST" $$IMAGES; \
+	    $(call summarize_pushed_image,$$GITHUB_MANIFEST); \
 	    docker buildx imagetools inspect "$$GITHUB_MANIFEST"; \
 	  fi; \
 	fi
@@ -522,7 +637,7 @@ undeploy: ## Undeploy controller from the K8s cluster specified in ~/.kube/confi
 ## Location to install dependencies to
 LOCALBIN ?= $(shell pwd)/bin
 $(LOCALBIN):
-	mkdir -p $(LOCALBIN)
+	@mkdir -p $(LOCALBIN)
 
 ## Tool Binaries
 KUBECTL			?= kubectl
@@ -538,8 +653,8 @@ FLUX			?= $(LOCALBIN)/flux
 
 ## Tool Versions
 KUSTOMIZE_VERSION			?= v5.8.1
-CONTROLLER_TOOLS_VERSION	?= v0.21.0
-ENVTEST_VERSION				?= v0.24.2-0.20260713111223-0f529e22d5c0
+CONTROLLER_TOOLS_VERSION	?= v0.22.0
+ENVTEST_VERSION				?= v0.25.3
 # Read by the GitHub CI workflow.
 GOLANGCI_LINT_VERSION		?= v2.14.0
 HELMIFY_VERSION				?= 0.4.20
@@ -556,7 +671,7 @@ define install-go-tool
 @current_version="$$(go version -m "$(1)" 2>/dev/null | awk '$$1 == "mod" {print $$3}' || true)"; \
 if ! test -x "$(1)" || [ "$$current_version" != "$(3)" ]; then \
 	echo "Installing $(notdir $(1)) $(3) (found: $${current_version:-none})"; \
-	GOBIN=$(LOCALBIN) GO111MODULE=on go install $(2)@$(3); \
+	GOBIN="$(LOCALBIN)" GO111MODULE=on sh hack/retry-go.sh install "$(2)@$(3)"; \
 fi
 endef
 
@@ -579,7 +694,7 @@ controller-gen: | $(LOCALBIN) ## Download controller-gen locally if necessary.
 .PHONY: envtest
 envtest: | $(LOCALBIN) ## Download setup-envtest locally if necessary.
 	test -s $(ENVTEST) && go version -m $(ENVTEST) | grep -q $(ENVTEST_VERSION) || \
-	GOBIN=$(LOCALBIN) go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(ENVTEST_VERSION)
+	GOBIN="$(LOCALBIN)" sh hack/retry-go.sh install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(ENVTEST_VERSION)
 
 .PHONY: golangci-lint
 golangci-lint: | $(LOCALBIN) ## Download golangci-lint locally if necessary.
@@ -595,7 +710,30 @@ helmify: | $(LOCALBIN) ## Download helmify locally if necessary.
 
 .PHONY: yq
 yq: | $(LOCALBIN) ## Download yq locally if necessary.
-	$(call install-go-tool,$(YQ),github.com/mikefarah/yq/v4,v$(YQ_VERSION))
+	$(call install-go-tool,$(YQ),github.com/mikefarah/yq/v4,v$(YQ_VERSION)) >&2
+
+# Make reloads this include after release.yaml or its field mapping changes.
+release_fields = { \
+    "VERSION_BASE": .versions.soperator, \
+    "NFS_VERSION_BASE": .versions.nfsServer, \
+    "SLURM_VERSION": .versions.slurm[0], \
+    "DEFAULT_CUDA_VERSION": (.defaults as $$d | ($$d.cudaByUbuntu[$$d.ubuntu] | $(default_cuda)) // error("missing default CUDA for Ubuntu \($$d.ubuntu)")), \
+    "DEFAULT_UBUNTU_VERSION": .defaults.ubuntu, \
+    "DEFAULT_PYXIS_VERSION": .versions.libs.pyxis[0], \
+    "GITHUB_REPO": .registries.stable.github, \
+    "NEBIUS_REPO": .registries.stable.nebius, \
+    "UNSTABLE_NEBIUS_REPO": .registries.unstable.nebius \
+}
+
+$(LOCALBIN)/release-config.mk: release.yaml $(firstword $(MAKEFILE_LIST)) | yq
+	@tmp=$$(mktemp "$@.XXXXXX"); trap 'rm -f "$$tmp"' EXIT; \
+	"$(YQ)" -e -o=props '$(release_fields) | select([.[] | (tag == "!!str" and test("^[A-Za-z0-9][A-Za-z0-9./_:+-]*$$"))] | all)' "$<" > "$$tmp" && \
+	mv "$$tmp" "$@"
+
+include $(LOCALBIN)/release-config.mk
+UBUNTU_VERSION ?= $(DEFAULT_UBUNTU_VERSION)
+PYXIS_VERSION ?= $(DEFAULT_PYXIS_VERSION)
+export SLURM_VERSION UBUNTU_VERSION PYXIS_VERSION
 
 .PHONY: install-kind
 install-kind: | $(LOCALBIN) ## Download kind locally if necessary.
