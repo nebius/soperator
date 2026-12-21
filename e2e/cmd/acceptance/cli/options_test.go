@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,8 @@ func TestParseRunOptionsDefaults(t *testing.T) {
 	assert.Empty(t, opts.SoperatorVersion)
 	assert.Empty(t, opts.ScenarioPaths)
 	assert.Equal(t, "artifacts", opts.OutputDir)
+	assert.Equal(t, 8, opts.Concurrency)
+	assert.Equal(t, time.Hour, opts.WorkerAcquireTimeout)
 }
 
 func TestParseRunOptionsExplicitValues(t *testing.T) {
@@ -28,6 +31,8 @@ func TestParseRunOptionsExplicitValues(t *testing.T) {
 		"--soperator-version", "4.1.5-reb85d0e5",
 		"--run-unstable=true",
 		"--run-heavy=true",
+		"--concurrency", "1",
+		"--worker-acquire-timeout", "30m",
 		"--scenario", "features/internal_ssh.feature:3",
 		"--scenario=features/observability.feature:3",
 		"--output-dir", "reports",
@@ -39,6 +44,20 @@ func TestParseRunOptionsExplicitValues(t *testing.T) {
 	assert.True(t, opts.RunHeavyTests)
 	assert.Equal(t, []string{"features/internal_ssh.feature:3", "features/observability.feature:3"}, opts.ScenarioPaths)
 	assert.Equal(t, "reports", opts.OutputDir)
+	assert.Equal(t, 1, opts.Concurrency)
+	assert.Equal(t, 30*time.Minute, opts.WorkerAcquireTimeout)
+}
+
+func TestParseRunOptionsRejectsInvalidSchedulingLimits(t *testing.T) {
+	for _, option := range []struct{ flag, value string }{
+		{"--concurrency", "0"}, {"--concurrency", "-1"},
+		{"--worker-acquire-timeout", "0s"}, {"--worker-acquire-timeout", "-1s"},
+	} {
+		t.Run(option.flag+"="+option.value, func(t *testing.T) {
+			_, err := parseRunOptions([]string{"--kubectl-context", "dev", "--output-dir", "out", option.flag, option.value})
+			require.ErrorContains(t, err, option.flag+" must be positive")
+		})
+	}
 }
 
 func TestParseCollectOptionsProjectIsOptional(t *testing.T) {
@@ -68,6 +87,7 @@ func TestSuiteFromOptionsFiltersHeavyAndUnstableIndependently(t *testing.T) {
 	for _, heavy := range []bool{false, true} {
 		for _, unstable := range []bool{false, true} {
 			suite := suiteFromOptions(runOptions{RunHeavyTests: heavy, RunUnstableTests: unstable}, "5.0.0")
+			assert.True(t, suite.WorkerReservations)
 			assert.Empty(t, suite.Tags)
 			assert.Equal(t, !heavy, suite.ExcludeHeavy)
 			assert.Equal(t, !unstable, suite.ExcludeUnstable)

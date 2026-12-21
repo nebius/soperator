@@ -65,6 +65,11 @@ on:
         required: false
         default: ""
         type: string
+      scenario_concurrency:
+        description: "Acceptance scenario concurrency (defaults to 8, including empty input; use 1 for a baseline)"
+        required: false
+        default: "8"
+        type: string
       pr_number:
         description: "PR to update with the E2E result"
         required: false
@@ -78,6 +83,7 @@ permissions:
 env:
   RUN_UNSTABLE_TESTS: ${{ inputs.is_scheduled != 'true' && inputs.run_unstable_tests || 'false' }}
   RUN_HEAVY: ${{ inputs.is_scheduled == 'true' && 'true' || inputs.run_heavy || 'false' }}
+  SCENARIO_CONCURRENCY: ${{ inputs.scenario_concurrency || '8' }}
 
 jobs:
   report-pr-start:
@@ -263,6 +269,7 @@ jobs:
             echo "- Soperator build branch: \`$SOPERATOR_BUILD_BRANCH\`"
             echo "- Terraform branch: \`$TERRAFORM_REPO_REF\`"
             echo "- Soperator E2E repo branch: \`$SOPERATOR_E2E_REPO_BRANCH\`"
+            echo "- Scenario concurrency: \`$SCENARIO_CONCURRENCY\`"
             if [[ -n "$SCENARIOS" ]]; then
               echo "- Scenarios: \`$SCENARIOS\`"
             else
@@ -273,7 +280,7 @@ jobs:
             echo '```yaml'
             echo "$PROFILE_YAML"
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   e2e-test:
     needs: [report-pr-start, resolve-build, resolve-profile]
@@ -621,6 +628,7 @@ jobs:
             --kubectl-context "$kubectl_context"
             --slurm-cluster-name "$SLURM_CLUSTER_NAME"
             --soperator-version "$SOPERATOR_VERSION"
+            --concurrency "$SCENARIO_CONCURRENCY"
             --output-dir "$E2E_ARTIFACTS_DIR/acceptance"
           )
           if [[ "$RUN_UNSTABLE_TESTS" == "true" ]]; then
