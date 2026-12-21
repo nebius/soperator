@@ -92,9 +92,10 @@ func (c workerCandidate) usable() bool {
 type workerDiscovery struct {
 	candidates []workerCandidate
 	configured int
+	count      int
 }
 
-func (r *workerReservation) acquire(ctx context.Context, backend reservationBackend, count int, discover func(context.Context) (workerDiscovery, error), verify func(context.Context, []WorkerInfo) ([]WorkerInfo, error)) ([]WorkerInfo, error) {
+func (r *workerReservation) acquire(ctx context.Context, backend reservationBackend, discover func(context.Context) (workerDiscovery, error), verify func(context.Context, []WorkerInfo) ([]WorkerInfo, error)) ([]WorkerInfo, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, WorkerAcquireTimeout(ctx))
 	defer cancel()
 	r.mu.Lock()
@@ -129,6 +130,10 @@ func (r *workerReservation) acquire(ctx context.Context, backend reservationBack
 				return nil, fmt.Errorf("reserve workers for %q: %w; last observation: %v", r.name, waitErr, lastErr)
 			}
 			continue
+		}
+		count := observation.count
+		if count < 1 {
+			return nil, fmt.Errorf("reserve workers: allocation must not be empty")
 		}
 		var workers []WorkerInfo
 		for _, candidate := range observation.candidates {

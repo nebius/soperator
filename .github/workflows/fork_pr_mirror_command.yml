@@ -1,0 +1,224 @@
+name: Fork PR Mirror Command
+
+run-name: "PR #${{ github.event.issue.number }} mirror command by @${{ github.event.comment.user.login }}"
+
+# A maintainer comments `/dangerous-mirror <full SHA> [--allow-ci-changes]` on a pull request
+# from a fork, and the reviewed commit is pushed to the branch fork-pr/<number> of this
+# repository, where CI runs it with the repository secrets. A comment without the SHA mirrors
+# nothing and gets a reply with the head commit to name. See docs/fork-pr-ci.md.
+#
+# The comment is untrusted input. It reaches the scripts only through environment variables,
+# and the jobs never check out or run code of the fork.
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  # A separate job without the ci-bot environment, so nothing with access to the app
+  # credentials starts before the requester is authorized.
+  authorize:
+    name: Authorize requester
+    if: |
+      github.event.issue.pull_request
+      && startsWith(github.event.comment.body, '/dangerous-mirror')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    permissions:
+      contents: read
+      pull-requests: write
+
+    outputs:
+      sha: ${{ steps.request.outputs.sha }}
+      allow_ci_changes: ${{ steps.request.outputs.allow_ci_changes }}
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.issue.number }}
+      COMMENTER: ${{ github.event.comment.user.login }}
+      COMMENT_BODY: ${{ github.event.comment.body }}
+
+    steps:
+      - name: Authorize requester
+        shell: bash
+        run: |
+          permission=$(gh api \
+            "repos/$REPOSITORY/collaborators/$COMMENTER/permission" \
+            --jq '.permission')
+
+          case "$permission" in
+            admin|maintain|write)
+              ;;
+            *)
+              echo "::error::$COMMENTER is not allowed to mirror fork pull requests"
+              exit 1
+              ;;
+          esac
+
+      - name: Parse command
+        id: request
+        shell: bash
+        run: |
+          usage='Usage: `/dangerous-mirror <full SHA of the reviewed commit> [--allow-ci-changes]` on the first line of the comment.'
+          first_line="${COMMENT_BODY%%$'\n'*}"
+          first_line="${first_line%$'\r'}"
+          # Without a commit the command mirrors nothing: the next steps reply with the head commit.
+          command_pattern='^/dangerous-mirror([[:blank:]]+([0-9a-f]{40}))?([[:blank:]]+(--allow-ci-changes))?[[:blank:]]*$'
+          if [[ ! "$first_line" =~ $command_pattern ]]; then
+            gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body "$usage"
+            echo "::error::$usage"
+            exit 1
+          fi
+
+          allow_ci_changes=false
+          if [[ -n "${BASH_REMATCH[4]}" ]]; then
+            allow_ci_changes=true
+          fi
+
+          {
+            echo "sha=${BASH_REMATCH[2]}"
+            echo "allow_ci_changes=$allow_ci_changes"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the mirror script
+        if: steps.request.outputs.sha == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts/fork_pr_mirror.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Suggest the head commit
+        if: steps.request.outputs.sha == ''
+        shell: bash
+        env:
+          ALLOW_CI_CHANGES: ${{ steps.request.outputs.allow_ci_changes }}
+        run: |
+          status=0
+          output=$(python3 .github/scripts/fork_pr_mirror.py head "$PR_NUMBER" --repo "$REPOSITORY" 2>&1) || status=$?
+          echo "$output"
+
+          comment="$RUNNER_TEMP/fork-pr-mirror-comment.md"
+          if [[ "$status" == "0" ]]; then
+            { read -r head; read -r pushed || true; } <<< "$output"
+            suggestion="/dangerous-mirror $head"
+            if [[ "$ALLOW_CI_CHANGES" == "true" ]]; then
+              suggestion+=" --allow-ci-changes"
+            fi
+            {
+              echo "The command takes the commit you reviewed."
+              if [[ -n "$pushed" ]]; then
+                echo "The head of this pull request is \`$head\`, $pushed." \
+                  "If you reviewed the pull request after this push, comment:"
+              else
+                echo "The head of this pull request is \`$head\`. GitHub does not tell when it was pushed." \
+                  "If this is the commit you reviewed, comment:"
+              fi
+              echo
+              echo '```'
+              echo "$suggestion"
+              echo '```'
+            } > "$comment"
+          else
+            {
+              echo "Could not find the head commit of this pull request."
+              echo
+              echo '```'
+              echo "$output"
+              echo '```'
+            } > "$comment"
+          fi
+
+          gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body-file "$comment"
+          exit "$status"
+
+  mirror:
+    name: Mirror reviewed commit
+    needs: authorize
+    if: needs.authorize.outputs.sha != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: ci-bot
+
+    permissions:
+      contents: read
+      pull-requests: write
+
+    env:
+      REPOSITORY: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.issue.number }}
+      SHA: ${{ needs.authorize.outputs.sha }}
+      ALLOW_CI_CHANGES: ${{ needs.authorize.outputs.allow_ci_changes }}
+
+    steps:
+      # CI does not start by itself for a push or a PR made with GITHUB_TOKEN: GitHub holds the
+      # run until somebody approves it. So the mirror is pushed and opened with a token of the
+      # CI bot app. The token is limited to what the mirror needs. It may change workflow files
+      # only when the command allows CI changes: without the flag GitHub itself rejects such a push.
+      - name: Create CI bot token
+        id: ci-bot-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.CI_BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_BOT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: ${{ needs.authorize.outputs.allow_ci_changes == 'true' && 'write' || '' }}
+
+      # The mirror script comes from the default branch, never from the pull request.
+      - name: Checkout the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          token: ${{ steps.ci-bot-token.outputs.token }}
+
+      - name: Mirror
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.ci-bot-token.outputs.token }}
+          COMMENT_TOKEN: ${{ github.token }}
+        run: |
+          # Without gh the script would push the branch and only print a link to the PR form.
+          args=(mirror "$PR_NUMBER" --sha "$SHA" --repo "$REPOSITORY" --require-gh)
+          if [[ "$ALLOW_CI_CHANGES" == "true" ]]; then
+            args+=(--allow-ci-changes)
+          fi
+
+          status=0
+          output=$(python3 .github/scripts/fork_pr_mirror.py "${args[@]}" 2>&1) || status=$?
+
+          # The output can contain file names of the fork, which must not act as workflow commands.
+          stop_token=$(uuidgen)
+          echo "::stop-commands::$stop_token"
+          echo "$output"
+          echo "::$stop_token::"
+
+          # The script reports refused CI changes with exit code 3.
+          comment="$RUNNER_TEMP/fork-pr-mirror-comment.md"
+          {
+            if [[ "$status" == "0" ]]; then
+              echo "Mirrored \`$SHA\`."
+              echo
+              echo "$output"
+            else
+              echo "Could not mirror \`$SHA\`."
+              echo
+              echo '```'
+              echo "$output"
+              echo '```'
+            fi
+            if [[ "$status" == "3" && "$ALLOW_CI_CHANGES" != "true" ]]; then
+              echo
+              echo "CI runs everything under \`.github/\` with the repository secrets." \
+                "Review these changes, then comment \`/dangerous-mirror $SHA --allow-ci-changes\`."
+            fi
+          } > "$comment"
+
+          # The reply is posted with GITHUB_TOKEN, so it starts no workflows.
+          GH_TOKEN="$COMMENT_TOKEN" gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body-file "$comment"
+          exit "$status"

@@ -448,7 +448,7 @@ func slurmJobIDsFromAnnotation(annotations map[string]string) []string {
 		return nil
 	}
 	var ids []string
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		id := strings.TrimSpace(part)
 		if id != "" {
 			ids = append(ids, id)
@@ -592,7 +592,7 @@ func activeCheckSlurmJobRecordsTerminal(records map[string]activeCheckSlurmJobRe
 
 func parseActiveCheckSlurmJobRecords(output string) map[string]activeCheckSlurmJobRecord {
 	records := map[string]activeCheckSlurmJobRecord{}
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		fields := strings.Split(line, "|")
 		if len(fields) < 5 {
 			continue

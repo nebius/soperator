@@ -30,77 +30,33 @@ func vmStopStartTestSnapshot(nodeSets []framework.NodeSetInfo, workers ...framew
 	return snapshot
 }
 
-func TestSelectVMStopStartWorkersTakesUpToCountPerNodeSetIdleFirst(t *testing.T) {
-	snapshot := vmStopStartTestSnapshot(
-		[]framework.NodeSetInfo{{Name: "cpu", Replicas: 3}, {Name: "gpu", Replicas: 1, HasGPU: true}, {Name: "empty", Replicas: 0}},
-		vmStopStartTestWorker("cpu-0", "cpu", "MIXED"),
-		vmStopStartTestWorker("cpu-1", "cpu", "DOWN+NOT_RESPONDING"),
-		vmStopStartTestWorker("cpu-2", "cpu", "IDLE"),
-		vmStopStartTestWorker("gpu-0", "gpu", "IDLE"),
-	)
-
-	selected, skipped, err := selectVMStopStartWorkers(snapshot, 2)
-
+func TestSelectVMStopStartWorkersPlansConfiguredMembership(t *testing.T) {
+	names, skipped, err := selectVMStopStartWorkers([]framework.NodeSetInfo{
+		{Name: "cpu", Replicas: 3}, {Name: "gpu", Replicas: 1},
+		{Name: "eph", Replicas: 2, Ephemeral: true}, {Name: "empty"},
+	}, 2)
 	require.NoError(t, err)
-	assert.Empty(t, skipped)
-	assert.Equal(t, []string{"cpu-2", "cpu-0", "gpu-0"}, framework.WorkerNames(selected),
-		"idle workers come first, an unusable worker is never picked, and a one-worker NodeSet gives one")
-}
-
-func TestSelectVMStopStartWorkersFailsOnInsufficientStaticWorkers(t *testing.T) {
-	snapshot := vmStopStartTestSnapshot(
-		[]framework.NodeSetInfo{{Name: "cpu", Replicas: 2}},
-		vmStopStartTestWorker("cpu-0", "cpu", "IDLE"),
-		vmStopStartTestWorker("cpu-1", "cpu", "IDLE+DRAIN"),
-	)
-
-	_, _, err := selectVMStopStartWorkers(snapshot, 2)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "found 1 usable workers of NodeSet cpu, need 2")
-	assert.Contains(t, err.Error(), "cpu-1 state=IDLE+DRAIN")
-}
-
-func TestSelectVMStopStartWorkersSkipsEphemeralNodeSets(t *testing.T) {
-	snapshot := vmStopStartTestSnapshot(
-		[]framework.NodeSetInfo{{Name: "eph", Replicas: 2, Ephemeral: true}, {Name: "cpu", Replicas: 1}},
-		vmStopStartTestWorker("eph-0", "eph", "IDLE"),
-		vmStopStartTestWorker("eph-1", "eph", "IDLE+POWERED_DOWN"),
-		vmStopStartTestWorker("cpu-0", "cpu", "IDLE"),
-	)
-
-	selected, skipped, err := selectVMStopStartWorkers(snapshot, 2)
-
-	require.NoError(t, err)
-	assert.Equal(t, []string{"cpu-0"}, framework.WorkerNames(selected))
+	assert.Equal(t, []string{"cpu-0", "cpu-1", "gpu-0"}, names)
 	assert.Equal(t, []string{"skipping ephemeral NodeSet eph"}, skipped)
 
-	selected, skipped, err = selectVMStopStartWorkers(vmStopStartTestSnapshot(snapshot.NodeSets[:1], snapshot.Workers[:2]...), 2)
-	require.NoError(t, err, "a cluster of ephemeral NodeSets only is valid; the scenario skips on it")
-	assert.Empty(t, selected)
-	assert.Len(t, skipped, 1)
+	names, _, err = selectVMStopStartWorkers([]framework.NodeSetInfo{{Name: "eph", Replicas: 2, Ephemeral: true}}, 2)
+	require.NoError(t, err)
+	assert.Empty(t, names)
+	for _, count := range []int{0, 3} {
+		_, _, err := selectVMStopStartWorkers(nil, count)
+		assert.ErrorContains(t, err, "invalid worker count")
+	}
 }
 
-func TestSelectVMStopStartWorkersRequiresInstanceIDsAndWorkers(t *testing.T) {
-	worker := vmStopStartTestWorker("cpu-0", "cpu", "IDLE")
-	worker.SlurmNode.InstanceID = ""
-	_, _, err := selectVMStopStartWorkers(vmStopStartTestSnapshot([]framework.NodeSetInfo{{Name: "cpu", Replicas: 1}}, worker), 2)
-	assert.ErrorContains(t, err, "worker cpu-0 of NodeSet cpu has no InstanceId")
-
-	_, _, err = selectVMStopStartWorkers(vmStopStartTestSnapshot([]framework.NodeSetInfo{{Name: "cpu", Replicas: 0}}), 2)
-	assert.ErrorContains(t, err, "no NodeSet has workers")
-
-	_, _, err = selectVMStopStartWorkers(vmStopStartTestSnapshot(nil), 0)
-	assert.ErrorContains(t, err, "invalid worker count")
-}
-
-func TestVMStopStartSrunCommand(t *testing.T) {
-	assert.Equal(t,
-		"'timeout' '300' 'srun' '--immediate=120' '--partition=main' '--reservation=e2e-vm-stop-start-1' '--nodes=2' "+
-			"'--ntasks-per-node=1' '--nodelist=worker-0,worker-1' '--gpus-per-node=8' 'bash' '-c' 'nvidia-smi -L'",
-		vmStopStartSrunCommand("e2e-vm-stop-start-1", []string{"worker-0", "worker-1"}, "nvidia-smi -L", "--gpus-per-node=8"))
-	assert.NotContains(t, vmStopStartSrunCommand("r", []string{"worker-0"}, "true"), "''",
-		"no extra flags add no empty srun argument")
+func TestVMStopStartCheckJobUsesFiniteTargetedAllocation(t *testing.T) {
+	runtime := &vmStopStartStepRuntime{}
+	steps := newVMStopStartTestSteps(runtime)
+	_, err := steps.runCheckJob(t.Context(), []string{"worker-0", "worker-1"}, "nvidia-smi -L", "--gpus-per-node=8")
+	require.NoError(t, err)
+	command := runtime.commands[0]
+	for _, arg := range []string{"--partition=main", "--immediate=120", "--ntasks-per-node=1", "--gpus-per-node=8", "--nodes=2", "--nodelist=worker-0,worker-1", "--time=0:05:00"} {
+		assert.Contains(t, command, arg)
+	}
 }
 
 func TestParseVMStopStartJobReports(t *testing.T) {
@@ -135,15 +91,6 @@ func TestTopologyPlacementProblems(t *testing.T) {
 		"worker-0 moved to another switch, which is fine; cpu-0 is in no topology before or after")
 }
 
-func TestVMStopStartReservationCommand(t *testing.T) {
-	assert.Equal(t,
-		"'scontrol' 'create' 'reservation' 'ReservationName=e2e-vm-stop-start-1' 'Users=root' 'PartitionName=main' "+
-			"'StartTime=now' 'Duration=60' 'Nodes=worker-0,cpu-0' 'Flags=IGNORE_JOBS'",
-		nodeReservationCommand("e2e-vm-stop-start-1", "root", []string{"worker-0", "cpu-0"}, vmStopStartReservationDuration, "IGNORE_JOBS"))
-	output := "ReservationName=e2e-vm-stop-start-1 Nodes=worker-0\nReservationName=e2e-stress-2 Nodes=worker-1\n"
-	assert.Equal(t, []string{"e2e-vm-stop-start-1"}, reservationNamesWithPrefix(output, vmStopStartReservationPrefix))
-}
-
 type vmStopStartStepRuntime struct {
 	computeInstanceRuntime
 	jail       map[string]string
@@ -176,6 +123,12 @@ func (r *vmStopStartStepRuntime) Jail() framework.CommandScope {
 func (r *vmStopStartStepRuntime) Kubectl() framework.ArgsScope {
 	return framework.NewArgsScope(func(_ context.Context, args ...string) (string, error) {
 		r.commands = append(r.commands, "kubectl: "+strings.Join(args, " "))
+		if r.kubectl == "" {
+			if args[1] == "pods" {
+				return `{"items":[{"metadata":{"name":"worker-0"},"spec":{"hostname":"worker-0","nodeName":"host"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"worker-1"},"spec":{"hostname":"worker-1","nodeName":"host"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`, nil
+			}
+			return `{"metadata":{"name":"host","uid":"host-uid"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}`, nil
+		}
 		return r.kubectl, nil
 	})
 }
@@ -185,19 +138,21 @@ func (r *vmStopStartStepRuntime) Controller() framework.CommandScope {
 		r.commands = append(r.commands, "controller: "+command)
 		for prefix, output := range r.controllerOutputs {
 			if strings.HasPrefix(command, prefix) {
-				return output, nil
+				return vmStopStartRecoveredNodes(output), nil
 			}
 		}
-		return r.controller, nil
+		return vmStopStartRecoveredNodes(r.controller), nil
 	})
 }
 
 func newVMStopStartTestSteps(runtime *vmStopStartStepRuntime) *VMStopStart {
 	steps := NewVMStopStart(runtime, framework.NewSlurmClient(runtime), framework.NewKubectlClient(runtime), nil)
-	steps.reservation = "e2e-vm-stop-start-1"
 	steps.workers = []framework.WorkerInfo{
 		vmStopStartTestWorker("worker-0", "worker", "IDLE+RESERVED"),
 		vmStopStartTestWorker("worker-1", "worker", "IDLE+RESERVED"),
+	}
+	if runtime.controller == "" {
+		runtime.controller = "NodeName=worker-0 State=IDLE+RESERVED SlurmdStartTime=2026-12-10T12:00:00\nNodeName=worker-1 State=IDLE+RESERVED SlurmdStartTime=2026-12-10T12:00:00\n"
 	}
 	return steps
 }
@@ -217,19 +172,19 @@ func TestControllerAnswersQueriesWithoutRetries(t *testing.T) {
 }
 
 func TestJobRunsAcrossReservedWorkersRequiresEveryWorker(t *testing.T) {
-	runtime := &vmStopStartStepRuntime{jail: map[string]string{"'timeout'": "vm_stop_start_node=worker-1\nvm_stop_start_node=worker-0\n"}}
+	runtime := &vmStopStartStepRuntime{jail: map[string]string{"'env' 'srun'": "vm_stop_start_node=worker-1\nvm_stop_start_node=worker-0\n"}}
 	require.NoError(t, newVMStopStartTestSteps(runtime).jobRunsAcrossReservedWorkers(t.Context()))
 	require.Len(t, runtime.commands, 1)
-	assert.Contains(t, runtime.commands[0], "'--reservation=e2e-vm-stop-start-1' '--nodes=2'")
+	assert.Contains(t, runtime.commands[0], "'--nodes=2'")
 	assert.Contains(t, runtime.commands[0], "'--nodelist=worker-0,worker-1'")
 
-	runtime = &vmStopStartStepRuntime{jail: map[string]string{"'timeout'": "vm_stop_start_node=worker-1\n"}}
+	runtime = &vmStopStartStepRuntime{jail: map[string]string{"'env' 'srun'": "vm_stop_start_node=worker-1\n"}}
 	assert.ErrorContains(t, newVMStopStartTestSteps(runtime).jobRunsAcrossReservedWorkers(t.Context()),
 		"did not run on worker-0")
 }
 
 func TestGPUJobChecksEveryGPUOfEveryReservedGPUWorker(t *testing.T) {
-	runtime := &vmStopStartStepRuntime{jail: map[string]string{"'timeout'": "vm_stop_start_gpus=worker-0 8\nvm_stop_start_gpus=worker-1 7\n"}}
+	runtime := &vmStopStartStepRuntime{jail: map[string]string{"'env' 'srun'": "vm_stop_start_gpus=worker-0 8\nvm_stop_start_gpus=worker-1 7\n"}}
 	steps := newVMStopStartTestSteps(runtime)
 	for i := range steps.workers {
 		steps.workers[i].HasGPU = true
@@ -244,7 +199,7 @@ func TestGPUJobChecksEveryGPUOfEveryReservedGPUWorker(t *testing.T) {
 	assert.Empty(t, runtime.commands, "CPU-only stop-starts have no GPU job to run")
 }
 
-func TestVMStopStartCleanupStartsStoppedInstancesAndReleasesReservation(t *testing.T) {
+func TestVMStopStartCleanupRestoresInstancesAndLeavesReleaseToFramework(t *testing.T) {
 	runtime := &vmStopStartStepRuntime{
 		computeInstanceRuntime: computeInstanceRuntime{states: map[string][]string{
 			"instance-worker-0": {"STOPPED", "RUNNING"},
@@ -259,9 +214,8 @@ func TestVMStopStartCleanupStartsStoppedInstancesAndReleasesReservation(t *testi
 
 	assert.Contains(t, runtime.calls, "nebius compute instance start --id instance-worker-0 --async --format json")
 	assert.NotContains(t, runtime.calls, "nebius compute instance start --id instance-worker-1 --async --format json")
-	assert.Contains(t, runtime.commands, "jail: "+deleteReservationCommand("e2e-vm-stop-start-1"))
+	assert.NotContains(t, strings.Join(runtime.commands, "\n"), "scontrol delete")
 	assert.Empty(t, steps.workers)
-	assert.Empty(t, steps.reservation)
 	assert.False(t, steps.workersDisrupted)
 
 	runtime.commands = nil
@@ -349,7 +303,7 @@ func TestReturnToServiceAcceptsTheDrainedWorkerOnlyWhenItRespondsAgain(t *testin
 	steps.drainedWorker = "worker-0"
 	steps.workersDisrupted = true
 	require.NoError(t, steps.reservedWorkersReturnToService(t.Context()))
-	assert.False(t, steps.workersDisrupted, "workers seen back in service need no recovery wait in cleanup")
+	assert.True(t, steps.workersDisrupted, "cleanup retains VM recovery ownership until finalization")
 
 	steps.drainedWorker = ""
 	steps.workersDisrupted = true
@@ -529,4 +483,11 @@ func TestVMStopStartCleanupWaitsForEveryInFlightStopBeforeReadingStates(t *testi
 	assert.Less(t, lastInFlightPoll, firstState,
 		"a failed stop of one instance must not end the wait for a stop still in flight on another")
 	assert.Contains(t, runtime.calls, "nebius compute instance start --id instance-worker-0 --async --format json")
+}
+
+func vmStopStartRecoveredNodes(output string) string {
+	if strings.Contains(output, "NodeName=") && !strings.Contains(output, "SlurmdStartTime=") {
+		output = strings.ReplaceAll(output, "State=", "SlurmdStartTime=2026-12-10T12:00:00 State=")
+	}
+	return output
 }

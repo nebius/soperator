@@ -21,7 +21,7 @@ Feature: Node replacement
     When the test job is cancelled
     Then the old instance is removed
     And a replacement node joins the cluster
-    And all pre-existing worker nodes are operational
+    And the replacement CPU worker is operational
 
   # @manual: the platform replaces the node only after Compute SetUnhealthy succeeds, which taints
   # a real bare-metal host and takes the tenant's unhealthy-node slot until the host is returned.

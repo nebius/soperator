@@ -414,10 +414,7 @@ func loginPressureProcessCount(pod corev1.Pod) (int32, error) {
 		if cpuRequest < 1 {
 			return 0, fmt.Errorf("login pod %s has no positive SSHD CPU request", pod.Name)
 		}
-		processes := int32((cpuRequest*loginAutoscalingPressurePercent + 100_000 - 1) / 100_000)
-		if processes < 1 {
-			processes = 1
-		}
+		processes := max(int32((cpuRequest*loginAutoscalingPressurePercent+100_000-1)/100_000), 1)
 		if processes > loginAutoscalingMaxPressureProcesses {
 			return 0, fmt.Errorf(
 				"login pod %s requires %d pressure processes; refusing to exceed the safety limit of %d",

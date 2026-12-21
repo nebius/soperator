@@ -18,7 +18,7 @@ import (
 
 const (
 	nvidiaLibrariesMinWorkers = 2
-	// Container jobs pull the small Ubuntu image cold on a fresh cluster.
+	// Container jobs pull the neubuntu image cold on a fresh cluster.
 	nvidiaLibrariesJobTimeout            = 5 * time.Minute
 	nvidiaLibrariesCleanupTimeout        = 2 * time.Minute
 	nvidiaLibrariesJobNamePrefix         = "e2e-nvidia-libraries-"
@@ -262,7 +262,7 @@ func (s *NVIDIALibraries) jobReportsItsViewOfTheListedLibraries(ctx context.Cont
 	for _, library := range s.libraries {
 		names = append(names, library.name())
 	}
-	wrap, err := nvidiaLibrariesJobCommand(runtime, nvidiaLibraryViewProbe(names))
+	wrap, err := nvidiaLibrariesJobCommand(imagesForRun(ctx), runtime, nvidiaLibraryViewProbe(names))
 	if err != nil {
 		return err
 	}
@@ -408,7 +408,7 @@ func describeNVIDIALibraryListingDiff(reference, other []nvidiaDriverLibrary) st
 // nvidiaLibrariesJobCommand runs the probe on every node of the allocation
 // through the given runtime. Container jobs ask their runtime hook for all
 // driver capabilities, so the container sees every library the jail has.
-func nvidiaLibrariesJobCommand(runtime, probe string) (string, error) {
+func nvidiaLibrariesJobCommand(images workloadImages, runtime, probe string) (string, error) {
 	command := framework.BashLC(probe)
 	// The batch shell expands SLURM_JOB_ID, so cleanup can find the containers by job ID.
 	dockerName := nvidiaLibrariesDockerContainerPrefix + "${SLURM_JOB_ID}-${SLURM_NODEID}"
@@ -419,12 +419,12 @@ func nvidiaLibrariesJobCommand(runtime, probe string) (string, error) {
 		// Pyxis passes the job environment to the Enroot NVIDIA hook, which
 		// injects the driver only when NVIDIA_VISIBLE_DEVICES is set.
 		return fmt.Sprintf("%s=all %s=all srun --container-image=%s %s",
-			nvidiaVisibleDevicesName, nvidiaDriverCapabilitiesName, framework.ShellQuote(enrootLifecycleImage), command), nil
+			nvidiaVisibleDevicesName, nvidiaDriverCapabilitiesName, framework.ShellQuote(images.enroot), command), nil
 	case "Docker":
 		// --gpus selects the devices; the capabilities go through the environment
 		// because Docker's own capabilities option has no "all".
 		return fmt.Sprintf("srun docker run --rm --name %s --gpus=all -e SLURMD_NODENAME -e %s=all %s %s",
-			dockerName, nvidiaDriverCapabilitiesName, framework.ShellQuote(ubuntuDockerImage), command), nil
+			dockerName, nvidiaDriverCapabilitiesName, framework.ShellQuote(images.docker), command), nil
 	default:
 		return "", fmt.Errorf("run NVIDIA libraries job: unsupported runtime %q", runtime)
 	}

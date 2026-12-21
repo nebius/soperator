@@ -139,7 +139,7 @@ func TestSimulateHealthCheckFailureKeepsOwnershipOnFailure(t *testing.T) {
 	assert.True(t, steps.faultInjected, "cleanup must still inspect the node after a lost response")
 }
 
-func TestRemoveHealthCheckInjectErrorMarkerIsBestEffort(t *testing.T) {
+func TestRemoveHealthCheckInjectErrorMarkerReportsFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var commands []string
@@ -151,9 +151,9 @@ func TestRemoveHealthCheckInjectErrorMarkerIsBestEffort(t *testing.T) {
 	})}
 	steps := NodeReplacement{runtime: runtime, replacementWorker: framework.WorkerInfo{Name: "worker-1"}}
 
-	steps.removeHealthCheckInjectErrorMarker(ctx)
+	require.ErrorIs(t, steps.removeHealthCheckInjectErrorMarker(ctx), context.Canceled)
 
-	assert.Equal(t, []string{"rm -f '/opt/soperator-outputs/local/health_checker_inject_error'"}, commands)
+	assert.Equal(t, []string{"rm -f '/opt/soperator-outputs/local/health_checker_inject_error' && test ! -e '/opt/soperator-outputs/local/health_checker_inject_error'"}, commands)
 }
 
 func TestFinishHealthCheckReplacementSkipsWaitWhenInjectionTookNoEffect(t *testing.T) {
@@ -162,6 +162,7 @@ func TestFinishHealthCheckReplacementSkipsWaitWhenInjectionTookNoEffect(t *testi
 	require.NoError(t, err)
 	var kubectlCalls [][]string
 	runtime := healthCheckReplacementRuntime{
+		worker: framework.NewCommandScope(func(context.Context, string) (string, error) { return "", nil }),
 		kubectl: framework.NewArgsScope(func(_ context.Context, args ...string) (string, error) {
 			kubectlCalls = append(kubectlCalls, args)
 			return string(hostJSON), nil
@@ -172,10 +173,11 @@ func TestFinishHealthCheckReplacementSkipsWaitWhenInjectionTookNoEffect(t *testi
 		}),
 	}
 	steps := NodeReplacement{
-		runtime:  runtime,
-		slurm:    framework.NewSlurmClient(runtime),
-		kubectl:  framework.NewKubectlClient(runtime),
-		original: original,
+		runtime:           runtime,
+		slurm:             framework.NewSlurmClient(runtime),
+		kubectl:           framework.NewKubectlClient(runtime),
+		original:          original,
+		replacementWorker: framework.WorkerInfo{Name: original.WorkerName},
 	}
 
 	require.NoError(t, steps.finishHealthCheckReplacement(t.Context()))

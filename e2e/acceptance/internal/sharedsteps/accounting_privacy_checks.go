@@ -137,7 +137,7 @@ func validateAccountingPrivacyRows(output string, fields int, expected []string)
 
 func parseAccountingPrivacyIdentities(output string) (map[string]accountingPrivacyIdentity, error) {
 	identities := make(map[string]accountingPrivacyIdentity)
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(output), "\n") {
 		fields := strings.Split(line, ":")
 		if len(fields) != 7 || fields[0] == "" {
 			return nil, fmt.Errorf("parse accounting NSS identity: invalid passwd row %q", line)
@@ -160,7 +160,7 @@ func accountingPrivacyFlags(value *string) string {
 		return ""
 	}
 	var flags []string
-	for _, flag := range strings.Split(strings.ToLower(*value), ",") {
+	for flag := range strings.SplitSeq(strings.ToLower(*value), ",") {
 		if flag = strings.TrimSpace(flag); flag != "" {
 			flags = append(flags, flag)
 		}

@@ -548,11 +548,24 @@ func (c *SlurmNodesController) processK8SNodesMaintenance(ctx context.Context) e
 	}
 
 	for _, k8sNode := range nodes.Items {
-		drainFn := func() error {
+		drainFn := func(maintenanceCondition corev1.NodeCondition) error {
+			logger := log.FromContext(ctx).WithName("SlurmNodesController.processK8SNodesMaintenance").WithValues(
+				"node", k8sNode.Name,
+				"conditionType", maintenanceCondition.Type,
+				"conditionReason", maintenanceCondition.Reason,
+				"conditionMessage", maintenanceCondition.Message,
+			)
+			kind, err := maintenanceKind(maintenanceCondition)
+			if err != nil {
+				logger.V(1).Info("Maintenance kind is unknown, draining without it", "error", err.Error())
+			}
+			reason := maintenanceDrainReason(kind)
+			logger.V(1).Info("Maintenance is scheduled", "drainReason", reason)
+
 			return c.drainSlurmNodesWithConditionUpdate(
 				ctx,
 				k8sNode.Name,
-				consts.SlurmNodeReasonNodeReplacement,
+				reason,
 				newNodeCondition(
 					consts.SoperatorChecksK8SNodeMaintenance,
 					corev1.ConditionTrue,
@@ -586,10 +599,11 @@ func (c *SlurmNodesController) processSlurmNodeMaintenance(
 func (c *SlurmNodesController) processMaintenance(
 	ctx context.Context,
 	k8sNode *corev1.Node,
-	drainFn, undrainFn func() error,
+	drainFn func(maintenanceCondition corev1.NodeCondition) error,
+	undrainFn func() error,
 ) error {
 	if drainFn == nil {
-		drainFn = func() error { return nil }
+		drainFn = func(corev1.NodeCondition) error { return nil }
 	}
 	if undrainFn == nil {
 		undrainFn = func() error { return nil }
@@ -597,21 +611,21 @@ func (c *SlurmNodesController) processMaintenance(
 
 	// HardwareIssuesSuspected is deliberately not a maintenance condition: the platform replaces such
 	// nodes itself after Compute SetUnhealthy succeeds, so soperator must keep the K8s node alive.
-	conditionType, scheduled := c.MaintenanceConditionTypes.scheduledBy(k8sNode)
+	maintenanceCondition, scheduled := c.MaintenanceConditionTypes.scheduledBy(k8sNode)
 	if !scheduled {
 		return undrainFn()
 	}
 
-	if conditionType == consts.DeprecatedMaintenanceConditionType {
+	if maintenanceCondition.Type == consts.DeprecatedMaintenanceConditionType {
 		log.FromContext(ctx).WithName("SlurmNodesController.processMaintenance").Info(
 			"Maintenance is reported by the deprecated node condition",
 			"node", k8sNode.Name,
-			"conditionType", conditionType,
+			"conditionType", maintenanceCondition.Type,
 			"replacementConditionType", consts.ComputeMaintenanceConditionType,
 		)
 	}
 
-	return drainFn()
+	return drainFn(maintenanceCondition)
 }
 
 func (c *SlurmNodesController) drainSlurmNodesWithConditionUpdate(

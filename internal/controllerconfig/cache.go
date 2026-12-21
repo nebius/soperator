@@ -19,7 +19,7 @@ func IgnoredSecretTypesFromEnv() []string {
 
 	var ignoredTypes []string
 	seen := make(map[string]struct{})
-	for _, secretType := range strings.Split(value, ",") {
+	for secretType := range strings.SplitSeq(value, ",") {
 		secretType = strings.TrimSpace(secretType)
 		if secretType == "" {
 			continue

@@ -3,6 +3,7 @@ package sharedsteps
 import (
 	"context"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -22,14 +23,22 @@ const (
 )
 
 type ClusterCreation struct {
-	info     *framework.ClusterInfo
-	runtime  framework.Runtime
-	kubectl  *framework.KubectlClient
-	selector *framework.WorkerSelector
+	info                  *framework.ClusterInfo
+	runtime               framework.Runtime
+	kubectl               *framework.KubectlClient
+	selector              *framework.WorkerSelector
+	smokeWorkers          []framework.WorkerInfo
+	expectedUbuntuVersion string
 }
 
 func NewClusterCreation(info *framework.ClusterInfo, runtime framework.Runtime, kubectl *framework.KubectlClient, selector *framework.WorkerSelector) *ClusterCreation {
-	return &ClusterCreation{info: info, runtime: runtime, kubectl: kubectl, selector: selector}
+	return &ClusterCreation{
+		info:                  info,
+		runtime:               runtime,
+		kubectl:               kubectl,
+		selector:              selector,
+		expectedUbuntuVersion: os.Getenv("E2E_EXPECTED_UBUNTU_VERSION"),
+	}
 }
 
 func (s *ClusterCreation) RegisterSteps(sc *godog.ScenarioContext) {
@@ -48,9 +57,42 @@ func (s *ClusterCreation) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^hidden partition smoke job succeeds$`, s.checkHiddenSmokeJob)
 	sc.Step(`^each discovered nodeset accepts a targeted smoke job$`, s.checkNodeSetSmokeJobs)
 	sc.Step(`^user-configured node-local jail submounts have mode 777$`, s.checkNodeLocalJailSubmountPermissions)
+	sc.Step(`^the E2E profile specifies an Ubuntu release$`, s.profileSpecifiesUbuntu)
+	sc.Step(`^the Slurm jail reports the requested Ubuntu release$`, s.checkJailUbuntu)
 }
 
-func (s *ClusterCreation) CleanupAndReset(ctx context.Context) {}
+func (s *ClusterCreation) CleanupAndReset(ctx context.Context) { s.smokeWorkers = nil }
+
+func (s *ClusterCreation) profileSpecifiesUbuntu() error {
+	if s.expectedUbuntuVersion == "" {
+		return godog.ErrSkip
+	}
+	return nil
+}
+
+func (s *ClusterCreation) checkJailUbuntu(ctx context.Context) error {
+	output, err := s.runtime.Jail().Run(ctx, "cat /etc/os-release")
+	if err != nil {
+		return fmt.Errorf("read /etc/os-release in the Slurm jail: %w", err)
+	}
+	var id, version string
+	for line := range strings.SplitSeq(output, "\n") {
+		key, value, _ := strings.Cut(line, "=")
+		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+			value = value[1 : len(value)-1]
+		}
+		switch key {
+		case "ID":
+			id = value
+		case "VERSION_ID":
+			version = value
+		}
+	}
+	if id != "ubuntu" || version != s.expectedUbuntuVersion {
+		return fmt.Errorf("expected Ubuntu %s in the Slurm jail, /etc/os-release reports ID=%q VERSION_ID=%q", s.expectedUbuntuVersion, id, version)
+	}
+	return nil
+}
 
 func (s *ClusterCreation) checkNodeLocalJailSubmountPermissions(ctx context.Context) error {
 	pods, err := s.kubectl.WorkerPods(ctx)
@@ -341,7 +383,7 @@ func (s *ClusterCreation) checkSlurmNodeHealth(ctx context.Context) error {
 
 func validateSlurmNodeHealthOutput(nodesOutput string) error {
 	var unhealthy []string
-	for _, line := range strings.Split(nodesOutput, "\n") {
+	for line := range strings.SplitSeq(nodesOutput, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -531,29 +573,58 @@ func (s *ClusterCreation) checkWelcomeOutput(ctx context.Context) error {
 	return nil
 }
 
-func (s *ClusterCreation) checkMainSmokeJob(ctx context.Context) error {
-	output, err := s.runtime.Jail().Run(ctx, fmt.Sprintf("timeout %.0f srun -N 1 hostname", clusterCreationSmokeJobTimeout.Seconds()))
+func (s *ClusterCreation) prepareSmokeWorkers(ctx context.Context) error {
+	if !framework.HasWorkerReservation(ctx) || len(s.smokeWorkers) > 0 {
+		return nil
+	}
+	snapshot, err := s.selector.Snapshot(ctx)
 	if err != nil {
-		return fmt.Errorf("run srun on default partition: %w", err)
+		return err
 	}
-	if strings.TrimSpace(output) == "" {
-		return fmt.Errorf("default partition smoke job returned empty output")
+	if len(snapshot.Workers) == 0 {
+		return fmt.Errorf("select partition smoke workers: no workers found")
 	}
+	if err := s.selector.Reserve(ctx, framework.WorkerRequirements{Count: len(snapshot.Workers), Names: framework.WorkerNames(snapshot.Workers)}); err != nil {
+		return err
+	}
+	s.smokeWorkers = snapshot.Workers
 	return nil
 }
 
+func (s *ClusterCreation) checkMainSmokeJob(ctx context.Context) error {
+	return s.checkPartitionSmokeJob(ctx, "")
+}
+
 func (s *ClusterCreation) checkHiddenSmokeJob(ctx context.Context) error {
-	output, err := s.runtime.Jail().Run(ctx, fmt.Sprintf("timeout %.0f srun -p hidden -N 1 hostname", clusterCreationSmokeJobTimeout.Seconds()))
+	return s.checkPartitionSmokeJob(ctx, "hidden")
+}
+
+func (s *ClusterCreation) checkPartitionSmokeJob(ctx context.Context, partition string) error {
+	if err := s.prepareSmokeWorkers(ctx); err != nil {
+		return err
+	}
+	options := framework.SlurmCommandOptions{Nodes: 1, TimeLimit: clusterCreationSmokeJobTimeout}
+	label := "default"
+	if partition != "" {
+		options.Args = []string{"--partition=" + partition}
+		label = partition
+	}
+	jobCtx, cancel := context.WithTimeout(ctx, clusterCreationSmokeJobTimeout)
+	defer cancel()
+	output, err := framework.NewSlurmClient(s.runtime).RunSlurm(jobCtx, "srun", options, "hostname")
 	if err != nil {
-		return fmt.Errorf("run srun on hidden partition: %w", err)
+		return fmt.Errorf("run srun on %s partition: %w", label, err)
 	}
 	if strings.TrimSpace(output) == "" {
-		return fmt.Errorf("hidden partition smoke job returned empty output")
+		return fmt.Errorf("%s partition smoke job returned empty output", label)
 	}
 	return nil
 }
 
 func (s *ClusterCreation) checkNodeSetSmokeJobs(ctx context.Context) error {
+	if err := s.prepareSmokeWorkers(ctx); err != nil {
+		return err
+	}
 	snapshot, err := s.selector.Snapshot(ctx)
 	if err != nil {
 		return err

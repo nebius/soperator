@@ -17,6 +17,13 @@ Both repositories follow the same structure:
 - Development branch: `main`
 - Release branches: `soperator-release-MAJOR.MINOR`
 
+## Release versions
+
+For builds that use `release.yaml`, the source branch defines the stable
+Soperator version in `versions.soperator` and the stable NFS server version
+in `versions.nfsServer`. Unstable builds append a Git SHA suffix at build time.
+Use the stable Soperator version for the Git tag and `release-notes/<version>.md`.
+
 ## Automatic Merge-Backs
 
 Changes made to release branches are automatically merged forward through the chain of
@@ -77,6 +84,7 @@ This ensures quality standards for both development and release branches.
 ### Bug Fixes
 - Bug fixes can go to release branches if fixing them there is needed
 - Make changes in the release branch via PR
+- PRs targeting release branches must follow the [patch compatibility rules](patch-compatibility.md).
 - Wait for automatic merge-back PR (targets the next release branch, or `main` if none)
 - Ensure each merge-back PR in the chain is merged without conflicts, resolve conflicts if needed
 

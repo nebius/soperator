@@ -44,12 +44,12 @@ func (s *slurmReservations) read(ctx context.Context, command string) (string, e
 
 func (s *slurmReservations) parse(ctx context.Context, output string) ([]slurmReservation, error) {
 	var result []slurmReservation
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(output), "\n") {
 		if strings.TrimSpace(line) == "" || strings.TrimSpace(line) == "No reservations in the system" {
 			continue
 		}
 		fields := make(map[string]string)
-		for _, field := range strings.Fields(line) {
+		for field := range strings.FieldsSeq(line) {
 			key, value, ok := strings.Cut(field, "=")
 			if ok {
 				fields[key] = value

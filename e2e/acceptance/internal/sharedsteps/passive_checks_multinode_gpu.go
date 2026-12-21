@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/nebius/soperator/e2e/acceptance/framework"
@@ -13,22 +12,8 @@ import (
 const multiNodeGPUWorkerCount = 2
 
 func (s *PassiveChecks) twoIdleGPUWorkersAreSelected(ctx context.Context) error {
-	snapshot, err := s.selector.Snapshot(ctx)
-	if err != nil {
-		return fmt.Errorf("inspect workers for a multi-node GPU job: %w", err)
-	}
 	// One NodeSet keeps the GPU count, and so "every GPU", the same on both workers.
-	var workers []framework.WorkerInfo
-	if framework.HasWorkerReservation(ctx) {
-		var nodeSet string
-		if nodeSet, err = gpuNodeSetWithReplicas(snapshot, multiNodeGPUWorkerCount); err == nil {
-			workers, err = s.selector.Acquire(ctx, framework.WorkerRequirements{
-				Kind: "GPU", Count: multiNodeGPUWorkerCount, NodeSet: nodeSet, Idle: true,
-			})
-		}
-	} else {
-		workers, err = pickIdleGPUWorkers(snapshot, multiNodeGPUWorkerCount, true)
-	}
+	workers, err := selectIdleGPUWorkers(ctx, s.selector, multiNodeGPUWorkerCount, true)
 	if err != nil {
 		return framework.SkipIfInsufficientWorkers(s.runtime, err)
 	}
@@ -117,24 +102,4 @@ func formatWorkerGPUCounts(workers []framework.WorkerInfo) string {
 		counts = append(counts, fmt.Sprintf("%s=%d", worker.Name, worker.SlurmNode.GPUCount))
 	}
 	return strings.Join(counts, ", ")
-}
-
-// gpuNodeSetWithReplicas returns the first GPU NodeSet, by name, configured with at least count workers.
-func gpuNodeSetWithReplicas(snapshot framework.WorkerSnapshot, count int) (string, error) {
-	var names []string
-	most := 0
-	for _, nodeSet := range snapshot.NodeSets {
-		if !nodeSet.HasGPU {
-			continue
-		}
-		most = max(most, nodeSet.Replicas)
-		if nodeSet.Replicas >= count {
-			names = append(names, nodeSet.Name)
-		}
-	}
-	if len(names) == 0 {
-		return "", &framework.InsufficientWorkersError{Label: "GPU workers in one NodeSet", Found: most, Need: count}
-	}
-	slices.Sort(names)
-	return names[0], nil
 }

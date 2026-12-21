@@ -3,6 +3,7 @@ package reconciler
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -51,9 +52,7 @@ func (r *StatefulSetReconciler) patch(existing, desired client.Object) (client.P
 		dst.Spec.Template.ObjectMeta.Labels = src.Spec.Template.ObjectMeta.Labels
 		// Copy annotations from the desired StatefulSet to the existing StatefulSet
 		// This is necessary because after the StatefulSet is created, patches recreate map of annotations and StatefulSet loses its annotations
-		for k, v := range src.Spec.Template.ObjectMeta.Annotations {
-			dst.Spec.Template.ObjectMeta.Annotations[k] = v
-		}
+		maps.Copy(dst.Spec.Template.ObjectMeta.Annotations, src.Spec.Template.ObjectMeta.Annotations)
 		dst.Spec.Replicas = src.Spec.Replicas
 		dst.Spec.UpdateStrategy = src.Spec.UpdateStrategy
 		dst.Spec.VolumeClaimTemplates = append([]corev1.PersistentVolumeClaim{}, src.Spec.VolumeClaimTemplates...)

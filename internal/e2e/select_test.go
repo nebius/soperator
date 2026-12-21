@@ -124,6 +124,10 @@ func TestFilterFeasible_PassesReservedDemandToOracle(t *testing.T) {
 	}
 
 	cfg := testConfig()
+	restricted := cfg.Profiles["KCS_B200"]
+	restricted.AllowedBranches = []string{}
+	cfg.Profiles["KCS_B200"] = restricted
+	require.NotContains(t, cfg.Candidates(autoGPULabel), "KCS_B200")
 	claims := []RunClaim{{RunID: 1, ProfileName: "KCS_B200", ProjectID: "project-kcs"}}
 	_, err := filterFeasible(cfg, cfg.Candidates(autoGPULabel), claims, oracle)
 	require.NoError(t, err)

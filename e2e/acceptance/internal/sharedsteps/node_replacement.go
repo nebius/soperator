@@ -3,6 +3,7 @@ package sharedsteps
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -66,7 +67,6 @@ type NodeReplacement struct {
 	maintenanceRequested bool
 	maintenanceRecovery  bool
 	faultInjected        bool
-	preExistingWorkers   []framework.WorkerInfo
 }
 
 func NewNodeReplacement(runtime framework.Runtime, slurm *framework.SlurmClient, selector *framework.WorkerSelector) *NodeReplacement {
@@ -80,8 +80,14 @@ func NewNodeReplacement(runtime framework.Runtime, slurm *framework.SlurmClient,
 
 func (s *NodeReplacement) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^health-check-driven node replacement is enabled$`, s.healthCheckDrivenNodeReplacementIsEnabled)
-	sc.Step(`^a test job is submitted and running on a (CPU|GPU) worker node$`, s.aTestJobIsSubmittedAndRunningOnWorkerNode)
-	sc.Step(`^a test job is submitted and running on an idle GPU worker node$`, s.aTestJobIsSubmittedAndRunningOnAnIdleGPUWorkerNode)
+	sc.Step(`^a test job is submitted and running on a (CPU|GPU) worker node$`, func(ctx context.Context, kind string) (context.Context, error) {
+		ctx = withDisruptiveReservation(ctx, "node replacement")
+		return ctx, s.aTestJobIsSubmittedAndRunningOnWorkerNode(ctx, kind)
+	})
+	sc.Step(`^a test job is submitted and running on an idle GPU worker node$`, func(ctx context.Context) (context.Context, error) {
+		ctx = withDisruptiveReservation(ctx, "health-check replacement")
+		return ctx, s.aTestJobIsSubmittedAndRunningOnAnIdleGPUWorkerNode(ctx)
+	})
 	sc.Step(`^a maintenance event is triggered for that node$`, s.aMaintenanceEventIsTriggeredForThatNode)
 	sc.Step(`^the node is drained with a maintenance reason$`, s.theNodeIsDrainedWithAMaintenanceReason)
 	sc.Step(`^a GPU health check failure is simulated on that node$`, s.aGPUHealthCheckFailureIsSimulatedOnThatNode)
@@ -95,7 +101,7 @@ func (s *NodeReplacement) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the platform reported deleting the old node$`, s.thePlatformReportedDeletingTheOldNode)
 	sc.Step(`^a replacement node joins the cluster$`, s.aReplacementNodeJoinsTheCluster)
 	sc.Step(`^the replacement node passes GPU validation$`, s.theReplacementNodePassesGPUValidation)
-	sc.Step(`^all pre-existing worker nodes are operational$`, s.allPreExistingWorkerNodesAreOperational)
+	sc.Step(`^the replacement CPU worker is operational$`, s.theReplacementCPUWorkerIsOperational)
 }
 
 func (s *NodeReplacement) healthCheckDrivenNodeReplacementIsEnabled(ctx context.Context) error {
@@ -127,6 +133,7 @@ func (s *NodeReplacement) healthCheckDrivenNodeReplacementIsEnabled(ctx context.
 }
 
 func (s *NodeReplacement) CleanupAndReset(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nodeReplacementRemoveTimeout+nodeReplacementReadyTimeout+time.Minute)
 	defer cancel()
 	if s.maintenanceRecovery && s.faultInjected {
@@ -139,16 +146,24 @@ func (s *NodeReplacement) CleanupAndReset(ctx context.Context) {
 			s.runtime.Logf("Cleanup: cancel maintenance job: %v", cancelErr)
 		}
 	}
+	if s.maintenanceRequested || s.faultInjected {
+		// Recovery can depend on a held job whose submission response was lost.
+		if err := framework.DrainWorkerReservation(ctx); err != nil {
+			reportCleanupErrorf(ctx, s.runtime, "drain replacement jobs for %s: %w", s.original.WorkerName, err)
+		}
+	}
+	// Give restoration its full budget after job draining.
+	recoveryCtx, recoveryCancel := context.WithTimeout(ctx, nodeReplacementRemoveTimeout+nodeReplacementReadyTimeout)
+	defer recoveryCancel()
 	if s.maintenanceRequested {
-		if err := s.finishMaintenance(cleanupCtx); err != nil {
-			s.runtime.Logf("Cleanup: finish maintenance for worker %s, original host %s/%s, instance %s: %v",
+		if err := s.finishMaintenance(recoveryCtx); err != nil {
+			reportCleanupErrorf(ctx, s.runtime, "finish maintenance for worker %s, original host %s/%s, instance %s: %v",
 				s.original.WorkerName, s.original.NodeName, s.original.NodeUID, s.original.InstanceID, err)
 		}
 	}
 	if s.faultInjected {
-		s.removeHealthCheckInjectErrorMarker(cleanupCtx)
-		if err := s.finishHealthCheckReplacement(cleanupCtx); err != nil {
-			s.runtime.Logf("Cleanup: finish health check replacement for worker %s, original host %s/%s, instance %s: %v",
+		if err := s.finishHealthCheckReplacement(recoveryCtx); err != nil {
+			reportCleanupErrorf(ctx, s.runtime, "finish health check replacement for worker %s, original host %s/%s, instance %s: %v",
 				s.original.WorkerName, s.original.NodeName, s.original.NodeUID, s.original.InstanceID, err)
 		}
 	}
@@ -158,44 +173,34 @@ func (s *NodeReplacement) CleanupAndReset(ctx context.Context) {
 	s.maintenanceRequested = false
 	s.maintenanceRecovery = false
 	s.faultInjected = false
-	s.preExistingWorkers = nil
 }
 
 func (s *NodeReplacement) aTestJobIsSubmittedAndRunningOnWorkerNode(ctx context.Context, workerType string) error {
-	snapshot, err := s.selector.Snapshot(ctx)
-	if err != nil {
-		return err
-	}
-	workers, err := snapshot.PickWorkersByType(workerType, 1)
+	workers, err := s.selector.Acquire(ctx, framework.WorkerRequirements{Kind: workerType, Count: 1, Idle: true})
 	if err != nil {
 		return framework.SkipIfInsufficientWorkers(s.runtime, err)
 	}
-	return s.submitTestJobOnWorker(ctx, workers[0], snapshot)
+	return s.submitTestJobOnWorker(ctx, workers[0])
 }
 
 func (s *NodeReplacement) aTestJobIsSubmittedAndRunningOnAnIdleGPUWorkerNode(ctx context.Context) error {
 	s.maintenanceRecovery = true
-	snapshot, err := s.selector.Snapshot(ctx)
-	if err != nil {
-		return err
-	}
-	workers, err := pickIdleGPUWorkers(snapshot, 1, false)
+	workers, err := s.selector.Acquire(ctx, framework.WorkerRequirements{Kind: "GPU", Count: 1, Idle: true})
 	if err != nil {
 		return framework.SkipIfInsufficientWorkers(s.runtime, err)
 	}
-	return s.submitTestJobOnWorker(ctx, workers[0], snapshot)
+	return s.submitTestJobOnWorker(ctx, workers[0])
 }
 
-func (s *NodeReplacement) submitTestJobOnWorker(ctx context.Context, worker framework.WorkerInfo, snapshot framework.WorkerSnapshot) error {
+func (s *NodeReplacement) submitTestJobOnWorker(ctx context.Context, worker framework.WorkerInfo) error {
 	if err := s.selectWorker(ctx, worker); err != nil {
 		return err
 	}
-	s.preExistingWorkers = append([]framework.WorkerInfo(nil), snapshot.Workers...)
-
 	job, err := s.slurm.SubmitBatch(ctx, framework.SbatchOptions{
-		JobName:  "e2e-node-replacement",
-		Nodelist: []string{s.replacementWorker.Name},
-		Wrap:     fmt.Sprintf("sleep %.0f", nodeReplacementJobHold.Seconds()),
+		JobName:   "e2e-node-replacement",
+		Nodelist:  []string{s.replacementWorker.Name},
+		TimeLimit: nodeReplacementJobHold + nodeReplacementJobTimeout,
+		Wrap:      fmt.Sprintf("sleep %.0f", nodeReplacementJobHold.Seconds()),
 	})
 	if err != nil {
 		return err
@@ -218,6 +223,9 @@ func (s *NodeReplacement) selectWorker(ctx context.Context, worker framework.Wor
 }
 
 func (s *NodeReplacement) aMaintenanceEventIsTriggeredForThatNode(ctx context.Context) error {
+	if err := framework.RequireReservedHost(ctx, s.kubectl, s.original.NodeName); err != nil {
+		return err
+	}
 	// Keep ownership even if the patch succeeds but its response is lost.
 	s.maintenanceRequested = true
 	return triggerNodeMaintenance(ctx, s.runtime, s.original.NodeName)
@@ -364,6 +372,9 @@ func (s *NodeReplacement) aGPUHealthCheckFailureIsSimulatedOnThatNode(ctx contex
 	if s.replacementWorker.Name == "" {
 		return fmt.Errorf("worker is not selected")
 	}
+	if err := framework.RequireReservedHost(ctx, s.kubectl, s.original.NodeName); err != nil {
+		return err
+	}
 	// Mark before running: cleanup must inspect the node even when the command ran
 	// but its result never came back.
 	s.faultInjected = true
@@ -384,15 +395,16 @@ func healthCheckInjectErrorCommand() string {
 // The marker lives on the original node's disk, so it disappears with the node.
 // Removing it matters when the node was never replaced: a leftover marker fails
 // every later GPU prolog on that node, so the removal is retried before giving up.
-func (s *NodeReplacement) removeHealthCheckInjectErrorMarker(ctx context.Context) {
+func (s *NodeReplacement) removeHealthCheckInjectErrorMarker(ctx context.Context) error {
 	if s.replacementWorker.Name == "" {
-		return
+		return fmt.Errorf("remove health check fault marker: worker is not selected")
 	}
-	command := fmt.Sprintf("rm -f %s", framework.ShellQuote(healthCheckInjectErrorMarker))
+	marker := framework.ShellQuote(healthCheckInjectErrorMarker)
+	command := fmt.Sprintf("rm -f %s && test ! -e %s", marker, marker)
 	if _, err := s.runtime.Worker(s.replacementWorker).RunWithDefaultRetry(ctx, command); err != nil {
-		s.runtime.Logf("Cleanup: remove %s from %s: %v; if the node was not replaced, delete the marker by hand or GPU jobs on it will keep failing the prolog check",
-			healthCheckInjectErrorMarker, s.replacementWorker.Name, err)
+		return fmt.Errorf("remove health check fault marker from %s: %w", s.replacementWorker.Name, err)
 	}
+	return nil
 }
 
 func (s *NodeReplacement) theNodeIsDrainedWithANodeProblemReason(ctx context.Context) error {
@@ -449,20 +461,24 @@ func healthCheckDrainReasonMatches(reason string) bool {
 // A simulated failure must end in a replacement unless it never took effect.
 // Only a drained worker on the original host proves the product noticed it.
 func (s *NodeReplacement) finishHealthCheckReplacement(ctx context.Context) error {
+	removeErr := s.removeHealthCheckInjectErrorMarker(ctx)
 	host, present, err := s.kubectl.NodeIfPresent(ctx, s.original.NodeName)
 	if err != nil {
-		return fmt.Errorf("inspect original health check host: %w", err)
+		return errors.Join(removeErr, fmt.Errorf("inspect original health check host: %w", err))
 	}
-	if present && host.UID == s.original.NodeUID {
+	if present && host.UID == s.original.NodeUID && host.DeletionTimestamp == nil {
 		node, err := s.slurm.NodeInfoOnce(ctx, s.original.WorkerName)
 		if err != nil {
-			return fmt.Errorf("inspect worker after simulated health check failure: %w", err)
+			return errors.Join(removeErr, fmt.Errorf("inspect worker after simulated health check failure: %w", err))
 		}
-		if !node.HasStateFlag("DRAIN") {
-			return nil
+		if node.InstanceID == s.original.InstanceID && !node.HasStateFlag("DRAIN") {
+			return removeErr
 		}
 	}
-	return s.waitForReplacement(ctx, nodeReplacementRemoveTimeout+nodeReplacementReadyTimeout, nil)
+	if err := s.waitForReplacement(ctx, nodeReplacementRemoveTimeout+nodeReplacementReadyTimeout, nil); err != nil {
+		return errors.Join(removeErr, err)
+	}
+	return nil
 }
 
 func (s *NodeReplacement) theReplacementNodePassesGPUValidation(ctx context.Context) error {
@@ -477,8 +493,8 @@ func (s *NodeReplacement) theReplacementNodePassesGPUValidation(ctx context.Cont
 	return nil
 }
 
-func (s *NodeReplacement) allPreExistingWorkerNodesAreOperational(ctx context.Context) error {
-	return validateWorkersOperational(ctx, s.runtime, s.slurm, s.preExistingWorkers)
+func (s *NodeReplacement) theReplacementCPUWorkerIsOperational(ctx context.Context) error {
+	return framework.RunTargetedWorkerSmoke(ctx, s.runtime, s.replacementWorker)
 }
 
 func (s *NodeReplacement) cancelJob(ctx context.Context, maintenanceJobID string) error {

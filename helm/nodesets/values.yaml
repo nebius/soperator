@@ -2,6 +2,9 @@
 # This is a YAML-formatted file.
 # Declare variables to be passed into your templates.
 
+# Omit CUDA to use the selected Ubuntu release's default.
+ubuntuVersion: ""
+cudaVersion: ""
 # Global settings
 nameOverride: ""
 fullnameOverride: ""
@@ -26,13 +29,13 @@ priorityClasses:
 images:
   munge:
     repository: "cr.nebius.cloud/soperator/munge"
-    tag: "5.1.0-slurm26.05.6-nebius-1"
+    tag: ""
   sssd:
     repository: "cr.nebius.cloud/soperator/sssd"
     tag: "2.9.4-1-63"
   slurmd:
     repository: "cr.nebius.cloud/soperator/worker_slurmd"
-    tag: "5.1.0-slurm26.05.6-nebius-1"
+    tag: ""
   nodeExporter:
     repository: "cr.nebius.cloud/soperator-proxy-docker-io/prom/node-exporter"
     tag: "v1.10.2"
@@ -162,13 +165,7 @@ nodesets:
         - "AutoDetect=nvidia"
     # Slurmd configuration
     slurmd:
-      # Each particular NodeSet's containers can have images other than default ones
-      # Optional
-      image:
-        repository: "cr.nebius.cloud/soperator/worker_slurmd"
-        tag: "5.1.0-slurm26.05.6-nebius-1"
-        # pullPolicy: "IfNotPresent"
-        # imagePullSecrets: []
+      # Set image.repository and image.tag here to override the chart image.
       customEnv:
         - name: "NVIDIA_DRIVER_CAPABILITIES"
           value: "compute,utility,video"
@@ -251,14 +248,7 @@ nodesets:
         limitsConfig: ""
     # Munge configuration
     munge:
-      # Each particular NodeSet's containers can have images other than default ones
-      # Optional
-      image:
-        repository: "cr.nebius.cloud/soperator/munge"
-        # Optional
-        tag: "5.1.0-slurm26.05.6-nebius-1"
-        # pullPolicy: "IfNotPresent"
-        # imagePullSecrets: []
+      # Set image.repository and image.tag here to override the chart image.
       # Munge container resources
       resources:
         cpu: "2000m"

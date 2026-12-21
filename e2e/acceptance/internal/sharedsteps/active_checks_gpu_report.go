@@ -123,7 +123,7 @@ func healthCheckerListCommand(env, platform string) string {
 // test, followed by its checks indented with a tab.
 func parseHealthCheckerTestList(output string) []string {
 	var tests []string
-	for _, line := range strings.Split(output, "\n") {
+	for line := range strings.SplitSeq(output, "\n") {
 		if line == "" || line[0] == ' ' || line[0] == '\t' {
 			continue
 		}

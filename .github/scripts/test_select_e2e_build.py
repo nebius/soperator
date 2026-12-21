@@ -201,7 +201,7 @@ class ProgressCommentTest(unittest.TestCase):
                 COMMENT_ID="123", GITHUB_RUN_ID="456", GITHUB_SERVER_URL="https://github.com",
                 SOPERATOR_BRANCH="feature", SOPERATOR_BUILD_BRANCH="feature", TERRAFORM_BRANCH="main",
                 SOPERATOR_E2E_BRANCH="feature", REQUESTED_PROFILE="@auto-gpu",
-                RUN_UNSTABLE_TESTS="false", RUN_HEAVY="false",
+                RUN_UNSTABLE_TESTS="false", RUN_HEAVY="false", SCENARIO_CONCURRENCY="8",
             )
             with patch.dict(os.environ, env, clear=True), \
                     patch.object(select_e2e_build, "GitHub", return_value=github), \

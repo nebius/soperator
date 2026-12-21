@@ -17,7 +17,7 @@ const (
 // ignored, "all" standing for every capability and kept as is.
 func parseNVIDIADriverCapabilities(value string) ([]string, error) {
 	var capabilities []string
-	for _, capability := range strings.Split(value, ",") {
+	for capability := range strings.SplitSeq(value, ",") {
 		capability = strings.TrimSpace(capability)
 		if capability == nvidiaDriverCapabilityAll {
 			return []string{nvidiaDriverCapabilityAll}, nil

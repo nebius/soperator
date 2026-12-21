@@ -36,6 +36,13 @@ var (
 	SlurmNodeReasonNodeReboot      string = SlurmNodeComputeMaintenance + " node reboot process"
 )
 
+// Kinds of Compute maintenance appended to SlurmNodeReasonNodeReplacement.
+// They end up in the reason label of the exporter metrics, so keep the set small and fixed.
+const (
+	SlurmNodeMaintenanceKindNVLGroup = "nvlgroup maintenance"
+	SlurmNodeMaintenanceKindInstance = "instance maintenance"
+)
+
 // order of reasons is important, because we use it to determine if node is in maintenance
 var SlurmNodeReasonsList = []string{
 	SlurmNodeReasonKillTaskFailed,

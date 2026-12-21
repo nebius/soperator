@@ -21,9 +21,10 @@ import (
 
 type reservationRunnerRuntime struct {
 	framework.Runtime
-	events []string
-	lease  string
-	jobs   bool
+	events         []string
+	lease          string
+	jobs           bool
+	lastSubmission string
 }
 
 func (r *reservationRunnerRuntime) Controller() framework.CommandScope {
@@ -37,7 +38,7 @@ func (r *reservationRunnerRuntime) Controller() framework.CommandScope {
 		case command == "scontrol -o show nodes", strings.HasPrefix(command, "scontrol -o show node "):
 			return "NodeName=worker-0 State=IDLE CPUAlloc=0", nil
 		case strings.HasPrefix(command, "scontrol create reservation"):
-			for _, part := range strings.Fields(command) {
+			for part := range strings.FieldsSeq(command) {
 				if name, ok := strings.CutPrefix(part, "ReservationName="); ok {
 					r.lease = strings.Trim(name, "'")
 				}
@@ -89,11 +90,36 @@ func (r *reservationRunnerRuntime) Jail() framework.CommandScope {
 			return "", err
 		}
 		if strings.Contains(command, "sbatch") {
+			r.lastSubmission = command
 			r.jobs = true
 			return "123\n", nil
 		}
 		return "", nil
 	})
+}
+
+func TestScenarioOwnedReservationInheritsRunnerLimits(t *testing.T) {
+	runtime := &reservationRunnerRuntime{}
+	suite := reservationTestSuite("scenario-owned", func(sc *godog.ScenarioContext, _ *framework.ClusterInfo, runtime framework.Runtime) {
+		sc.Step(`^the test runs$`, func(ctx context.Context) (context.Context, error) {
+			assert.Equal(t, 7*time.Minute, framework.WorkerAcquireTimeout(ctx))
+			ctx = framework.WithWorkerReservation(ctx, framework.NewReservationManager(), "disruptive scenario")
+			slurm := framework.NewSlurmClient(runtime)
+			_, err := framework.NewWorkerSelector(framework.NewKubectlClient(runtime), slurm, "soperator").Acquire(ctx, framework.WorkerRequirements{Count: 1})
+			if err != nil {
+				return ctx, err
+			}
+			_, err = slurm.SubmitBatch(ctx, framework.SbatchOptions{JobName: "bounded", Wrap: "true"})
+			return ctx, err
+		})
+	})
+	suite.WorkerReservations = false
+	runner, err := NewRunner(RunnerConfig{KubectlContext: "dev", TargetSoperatorVersion: "5.0.0", Suites: []SuiteConfig{suite},
+		WorkerAcquireTimeout: 7 * time.Minute, ReservationOptions: framework.ReservationOptions{JobTimeLimit: time.Minute}})
+	require.NoError(t, err)
+	require.NoError(t, runner.runConfiguredSuites(t.Context(), testClusterInfo(), runtime, runner.suites))
+	assert.Contains(t, runtime.lastSubmission, "--time=0:01:00")
+	assert.Empty(t, runtime.lease)
 }
 func (*reservationRunnerRuntime) Logf(string, ...any) {}
 
@@ -392,7 +418,7 @@ func TestRunnerRestoresAndFinalizesAfterCancellation(t *testing.T) {
 	assert.Empty(t, runtime.lease)
 }
 
-func TestRunnerRetainsLeaseWhenExternalCleanupReturnsFailure(t *testing.T) {
+func TestRunnerReleasesLeaseAndReportsExternalCleanupFailure(t *testing.T) {
 	for _, stepErr := range []error{nil, godog.ErrSkip, errors.New("original step failure"), context.Canceled} {
 		t.Run(fmt.Sprint(stepErr), func(t *testing.T) {
 			runtime := &reservationRunnerRuntime{}
@@ -412,8 +438,8 @@ func TestRunnerRetainsLeaseWhenExternalCleanupReturnsFailure(t *testing.T) {
 			runner, err := NewRunner(RunnerConfig{KubectlContext: "dev", TargetSoperatorVersion: "5.0.0", Suites: []SuiteConfig{suite}})
 			require.NoError(t, err)
 			require.ErrorIs(t, runner.runConfiguredSuites(t.Context(), testClusterInfo(), runtime, runner.suites), cleanupErr)
-			assert.NotEmpty(t, runtime.lease)
-			assert.NotContains(t, runtime.events, "delete lease")
+			assert.Empty(t, runtime.lease)
+			assert.Contains(t, runtime.events, "delete lease")
 		})
 	}
 }

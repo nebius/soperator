@@ -1,9 +1,18 @@
 ---
 
+- name: Ensure Ubuntu release is supported
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution_release'] in nvtop_version_by_ubuntu_release
+    fail_msg: >-
+      Unsupported Ubuntu release {{ ansible_facts['distribution_release'] }} for nvtop installation
+  tags:
+    - nvtop
+
 - name: Ensure nvtop package is installed
   ansible.builtin.apt:
     name:
-      - nvtop=3.3.2-1+noble
+      - nvtop={{ nvtop_version_by_ubuntu_release[ansible_facts['distribution_release']] }}
     state: present
     update_cache: true
   tags:

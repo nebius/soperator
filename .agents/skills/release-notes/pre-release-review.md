@@ -11,7 +11,7 @@ Read the file from the start to the end as a reader who administers a cluster.
 - The preamble says what the release is about, and it is still true.
 - Each change is described once. Merge the texts of one feature that were added by several pull requests.
 - The text has no bugs that were added and fixed inside this version, and no changes that were reverted.
-- Each ⚠️ sentence says what to do. The preamble explains the markers that the file uses.
+- Each ⚠️ sentence about a change where the reader must act, or about an important change, says what to do. A small change of behavior can have the marker without it. The preamble explains the markers that the file uses.
 - The language is simple, and the options and commands are named exactly.
 - The file has no internal names.
 - If a section is too long to read, ask the developer if it should be split into subsections. Do not split it yourself.
@@ -38,14 +38,14 @@ After the change this command finds nothing. Check that the file of each link ex
 
 A pull request can be merged without release notes: by mistake, or with a `no-release-notes` label that was set wrongly. This step finds such changes.
 
-1. List the pull requests that are in this version and not in the previous release branch. `<previous>` is the release branch of the previous line, for example `soperator-release-5.0` for the version 5.1.0. `<current>` is the release branch of this version, or `main` if the branch is not created yet.
+1. List the pull requests that are in this version and not in the previous release branch. `<previous>` is the release branch of the previous line, for example `soperator-release-5.0` for the version 6.0.0. `<current>` is the release branch of this version, or `main` if the branch is not created yet.
 
    ```bash
    git fetch origin <previous> <current>
    git log --merges --format='%h %s: %b' origin/<previous>..origin/<current> | grep -E '^[0-9a-f]+ Merge pull request #[0-9]+ from ' | grep -v -E ' from [^ ]+/merge-to-'
    ```
 
-   Each line has the merge commit, the number, the branch and the title of one pull request. The list has the pull requests into `main` that were merged after the previous release branch was created, and the pull requests into the release branch of this version. The last `grep` removes the forward merge pull requests, because their branch names start with `merge-to-`. Do not filter by the `ignore-for-release` label: people also set it on normal pull requests.
+   Each line has the merge commit, the number, the branch and the title of one pull request. The list has the pull requests into `main` that were merged after the previous release branch was created, and the pull requests into the release branch of this version. The last `grep` removes the forward merge pull requests, because their branch names start with `merge-to-`.
 
    The command compares with a branch and not with a tag, so it also works when the previous line has no release yet. The changes that came from the previous release branch with a forward merge are not in the list: they belong to the release notes of that line. If some of them are not released there yet and this version can be released first, tell the developer. `git log <latest tag of the previous line>..origin/<previous>` shows them.
 
@@ -75,9 +75,9 @@ Changes of the recipe are described during development only when the developer o
 3. For each change, decide if the person who runs Terraform notices it: new, removed or renamed variables, changed defaults, new resources, and changes in how new clusters are set up.
 4. Add the changes that are missing in the file, into the section of their area. Use 🔧 for how the recipe sets up new clusters. Skip the changes that are already described in the file of a released version.
 
-## 6. Add links to the important pull requests
+## 6. Add the missing links to pull requests
 
-During development the text gets no links to pull requests. Add them now, from the history of the file.
+The link to a pull request is added during development, after the pull request is created, see section 6 of [SKILL.md](SKILL.md). This step is easy to forget, so some links are missing. Find them now, from the history of the file.
 
 1. List the pull requests that changed the file. The number is in the subject of each commit.
 
@@ -91,14 +91,14 @@ During development the text gets no links to pull requests. Add them now, from t
    git diff <commit>^1 <commit> -- release-notes/<VERSION>.md
    ```
 
-3. Link the important ones: new features, ⚠️ changes, and fixes that a reader may want to look at. Do not link every pull request, because the full list is already below the release notes in the GitHub release.
+3. If the text has no link yet, decide by section 6 of [SKILL.md](SKILL.md) if it needs one, and add the link in the form that is described there.
 
-The link goes at the end of the sentence, in this form: `([#1234](https://github.com/nebius/soperator/pull/1234))`. If one feature was made by several pull requests, put them into the same brackets. A pull request of the recipe is linked as `[nebius-solutions-library#1234](https://github.com/nebius/nebius-solutions-library/pull/1234)`. If the commit is a forward merge, link the original pull request, not the forward merge. Keep the links that are already in the file.
+If the commit is a forward merge, link the original pull request, not the forward merge. Keep the links that are already in the file.
 
 ## 7. Final checks
 
 - Each paragraph and each list item is on one line, see section 3 of [SKILL.md](SKILL.md).
-- `wc -m release-notes/<VERSION>.md` is under 62 500.
+- `wc -m release-notes/<VERSION>.md` is under 120 000.
 - Lists and tables are intact in the rendered file.
 
 Then tell the developer what you changed in each step and what you were not sure about.

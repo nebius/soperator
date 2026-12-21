@@ -13,18 +13,52 @@ import (
 const observabilityNamespace = "monitoring-system"
 
 type Observability struct {
-	kubectl *framework.KubectlClient
+	kubectl     *framework.KubectlClient
+	runtime     framework.Runtime
+	clusterName string
+
+	agent        vmAgent
+	pools        scrapePools
+	destinations []string
+	grafana      grafanaDeployment
+	otelLogs     vmChartRelease
 }
 
-func NewObservability(kubectl *framework.KubectlClient) *Observability {
-	return &Observability{kubectl: kubectl}
+func NewObservability(kubectl *framework.KubectlClient, runtime framework.Runtime, clusterName string) *Observability {
+	return &Observability{kubectl: kubectl, runtime: runtime, clusterName: clusterName}
 }
 
 func (s *Observability) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the kube-state-metrics VMServiceScrape carries the soperator scrape endpoints$`, s.checkKubeStateMetricsScrape)
+	sc.Given(`^VMStack is enabled$`, s.requireVMStackEnabled)
+	sc.Given(`^at least one remote write destination is configured$`, s.requireRemoteWriteDestinations)
+	sc.Then(`^every selected Prometheus monitor has a corresponding VictoriaMetrics scrape configuration$`, s.checkVMStackScrapeMonitors)
+	sc.Then(`^each VMAgent replica reports exactly the expected targets with fresh successful scrapes and samples where expected$`, s.checkVMStackScraping)
+	sc.Then(`^each VMAgent replica successfully sends new metrics to every configured destination$`, s.checkVMStackRemoteWrite)
+	sc.Given(`^VMStack provides Grafana and a local VMSingle with Soperator dashboards$`, s.requireGrafanaDeployment)
+	sc.Then(`^Grafana is ready$`, s.checkGrafanaReady)
+	sc.Then(`^Grafana has loaded the published Soperator dashboards$`, s.checkGrafanaDashboards)
+	sc.Then(`^the Soperator Version panel returns the cluster version from VMSingle$`, s.checkGrafanaPanel)
+	sc.Given(`^the "(logs|jail-logs|events)" OpenTelemetry collector is enabled$`, s.requireOTelLogCollector)
+	sc.Then(`^the collector accepts new log records and successfully exports to every configured log destination$`, s.checkOTelLogFlow)
 }
 
-func (s *Observability) CleanupAndReset(ctx context.Context) {}
+func (s *Observability) requireVMStackEnabled(ctx context.Context) error {
+	agent, err := s.vmStackAgent(ctx)
+	if err != nil {
+		return err
+	}
+	s.agent = agent
+	return nil
+}
+
+func (s *Observability) CleanupAndReset(context.Context) {
+	s.agent = vmAgent{}
+	s.pools = nil
+	s.destinations = nil
+	s.grafana = grafanaDeployment{}
+	s.otelLogs = vmChartRelease{}
+}
 
 // The soperator-fluxcd chart passes the kube-state-metrics scrape config to the
 // victoria-metrics-k8s-stack chart under the `vmScrape` values key. Keys the

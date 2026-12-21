@@ -83,11 +83,7 @@ func (s *PAMSlurmAdopt) CleanupAndReset(ctx context.Context) {
 	defer cancel()
 
 	s.stopSSH(cleanupCtx)
-	if !s.job.IsZero() {
-		if err := s.slurm.CancelJob(cleanupCtx, s.job.ID, pamSlurmAdoptSessionTimeout); err != nil {
-			s.runtime.Logf("cleanup: cancel PAM Slurm adopt job: %v", err)
-		}
-	}
+	cancelUnreservedJob(cleanupCtx, s.runtime, s.slurm, s.job.ID, pamSlurmAdoptSessionTimeout)
 	if s.identitySet {
 		_, _ = s.runtime.Jail().Run(cleanupCtx, "rm -f -- "+framework.ShellQuote(pamSlurmAdoptStatusPath))
 		if err := removeSSHTestIdentity(
@@ -97,7 +93,7 @@ func (s *PAMSlurmAdopt) CleanupAndReset(ctx context.Context) {
 			pamSlurmAdoptKeyName,
 			pamSlurmAdoptKeyComment,
 		); err != nil {
-			s.runtime.Logf("cleanup: remove PAM Slurm adopt SSH identity: %v", err)
+			reportCleanupErrorf(ctx, s.runtime, "remove PAM Slurm adopt SSH identity: %w", err)
 		}
 	}
 

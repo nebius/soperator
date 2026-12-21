@@ -93,7 +93,7 @@ func TestRenderSlurmConfigMapTopologyParam(t *testing.T) {
 			require.Contains(t, strings.Split(result.Data[consts.ConfigMapKeySlurmConfig], "\n"),
 				"include /etc/slurm/slurm_base.conf.noedit")
 			var topologyParams []string
-			for _, line := range strings.Split(result.Data[consts.ConfigMapKeySlurmBaseConfig], "\n") {
+			for line := range strings.SplitSeq(result.Data[consts.ConfigMapKeySlurmBaseConfig], "\n") {
 				if strings.HasPrefix(line, "TopologyParam=") {
 					topologyParams = append(topologyParams, line)
 				}

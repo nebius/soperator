@@ -191,6 +191,8 @@ func RequireReservedHost(ctx context.Context, kubectl *KubectlClient, nodeName s
 // FinishWorkerReservation closes admission after caller-owned restoration and
 // producer shutdown, then drains and verifies under the live native lease.
 // Cancellation does not bypass cleanup; repeat calls return the original result.
+// Restoration and recovery errors fail the scenario without preventing release
+// after its submissions and jobs have settled and ownership is verified.
 // Without a reservation, it reports failures tracked by WithWorkerCleanup.
 func FinishWorkerReservation(ctx context.Context, runtime Runtime) (result error) {
 	r := workerReservationFromContext(ctx)
@@ -218,12 +220,13 @@ func FinishWorkerReservation(ctx context.Context, runtime Runtime) (result error
 	r.state = reservationFinalizing
 	acquireCancel, acquireDone := r.acquireCancel, r.acquireDone
 	r.mu.Unlock()
+	var recoveryErr error
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			result = errors.Join(result, fmt.Errorf("finalize reservation %s: %v", r.id, recovered))
 		}
 		r.mu.Lock()
-		result = errors.Join(result, r.cleanup.result())
+		result = errors.Join(result, r.cleanup.result(), recoveryErr)
 		r.finishErr, r.state = result, reservationFinished
 		retained := r.mayExist
 		close(r.finishDone)
@@ -278,9 +281,8 @@ func FinishWorkerReservation(ctx context.Context, runtime Runtime) (result error
 		ownershipErr = errors.Join(ownershipErr, r.validateOwnership(observed))
 	}
 	drainErr := r.drain(leaseCtx)
-	recoveryErr := r.recover(leaseCtx, runtime)
-	restorationErr := r.cleanup.result()
-	if err := errors.Join(ownershipErr, drainErr, recoveryErr, restorationErr); err != nil {
+	recoveryErr = r.recover(leaseCtx, runtime)
+	if err := errors.Join(ownershipErr, drainErr); err != nil {
 		return err
 	}
 	// Recheck late jobs immediately before deletion. Slurm rejects deletion if a
@@ -293,9 +295,7 @@ func FinishWorkerReservation(ctx context.Context, runtime Runtime) (result error
 		if err := r.drain(leaseCtx); err != nil {
 			return err
 		}
-		if err := r.recover(leaseCtx, runtime); err != nil {
-			return err
-		}
+		recoveryErr = errors.Join(recoveryErr, r.recover(leaseCtx, runtime))
 	}
 	observed, err = backend.get(leaseCtx, r.id)
 	if err != nil {
@@ -319,6 +319,22 @@ func FinishWorkerReservation(ctx context.Context, runtime Runtime) (result error
 	r.mu.Unlock()
 	r.manager.invalidate()
 	return nil
+}
+
+// DrainWorkerReservation stops jobs before external restoration that requires their
+// allocations to be gone. Stop producers first; ownership remains with the scope
+// until FinishWorkerReservation. The configured job drain budget applies.
+func DrainWorkerReservation(ctx context.Context) error {
+	if err := requireReservedWorkers(ctx, nil); err != nil {
+		return err
+	}
+	r := workerReservationFromContext(ctx)
+	if r == nil {
+		return fmt.Errorf("drain worker reservation: ownership scope is required")
+	}
+	ctx, cancel := context.WithDeadline(ctx, r.expires)
+	defer cancel()
+	return r.drain(ctx)
 }
 
 func (r *workerReservation) drain(ctx context.Context) error {

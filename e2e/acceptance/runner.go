@@ -15,6 +15,7 @@ import (
 
 	"github.com/nebius/soperator/e2e/acceptance/framework"
 	"github.com/nebius/soperator/e2e/acceptance/internal/reports"
+	"github.com/nebius/soperator/e2e/acceptance/internal/sharedsteps"
 	"github.com/nebius/soperator/e2e/acceptance/internal/versionfilter"
 )
 
@@ -109,6 +110,10 @@ func NewRunner(config RunnerConfig) (*Runner, error) {
 
 // Run executes the configured acceptance suite.
 func (r *Runner) Run(ctx context.Context) error {
+	ctx, err := sharedsteps.WithWorkloadImages(ctx, os.Getenv("E2E_EXPECTED_UBUNTU_VERSION"))
+	if err != nil {
+		return err
+	}
 	info := &framework.ClusterInfo{
 		SlurmClusterName:       r.slurmClusterName,
 		TargetSoperatorVersion: r.targetSoperatorVersion,
@@ -315,11 +320,11 @@ func (r *Runner) initializeSuiteScenario(
 	recordCleanupFailure func(string, error),
 ) {
 	sc.Before(func(ctx context.Context, scenario *godog.Scenario) (context.Context, error) {
+		ctx = framework.WithReservationOptions(ctx, r.reservationOptions)
+		ctx = framework.WithWorkerAcquireTimeout(ctx, r.workerAcquireTimeout)
+		ctx = framework.WithWorkerCleanupTimeout(ctx, r.workerCleanupTimeout)
 		if suite.WorkerReservations {
 			manager := ctx.Value(reservationManagerContextKey{}).(*framework.ReservationManager)
-			ctx = framework.WithReservationOptions(ctx, r.reservationOptions)
-			ctx = framework.WithWorkerAcquireTimeout(ctx, r.workerAcquireTimeout)
-			ctx = framework.WithWorkerCleanupTimeout(ctx, r.workerCleanupTimeout)
 			return framework.WithWorkerReservation(ctx, manager, suite.Name+"/"+scenario.Id+"/"+scenario.Name), nil
 		}
 		return framework.WithWorkerCleanup(ctx), nil

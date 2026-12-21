@@ -25,6 +25,8 @@ func TestUnhealthyDrainDefersRollingUpdateAndReportsReplacementWait(t *testing.T
 		"[hardware_problem] test",
 		"Kill task failed: task still running",
 		"[compute_maintenance] node replacement process",
+		"[compute_maintenance] node replacement process: nvlgroup maintenance",
+		"[compute_maintenance] node replacement process: instance maintenance",
 		"[compute_maintenance] node reboot process",
 		"soperator rolling update : [hardware_problem] GPU check failed : reboot issued",
 	} {

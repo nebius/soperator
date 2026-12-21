@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"maps"
+
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -18,9 +20,7 @@ func RenderService(namespace, clusterName, svcName string, controller *values.Sl
 	selector[consts.LabelControllerType] = consts.LabelControllerTypeMain
 
 	for _, additionalLabels := range podLabels {
-		for k, v := range additionalLabels {
-			selector[k] = v
-		}
+		maps.Copy(selector, additionalLabels)
 	}
 
 	return corev1.Service{

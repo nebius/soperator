@@ -28,12 +28,11 @@ func generateNamespaceConfig() renderutils.ConfigFile {
       options: "mode=1777"`)
 }
 
-// RenderJailedConfigNamespace renders the generated or custom namespace configuration source.
+// RenderJailedConfigNamespace renders the JailedConfig placing namespace.yaml. The file is always taken
+// from the Slurm configs ConfigMap: a namespace.yaml from a ConfigMap the cluster references is copied
+// there.
 func RenderJailedConfigNamespace(cluster *values.SlurmCluster) slurmv1alpha1.JailedConfig {
-	configMapName := cluster.NamespaceConfig.ConfigMapName
-	if configMapName == "" {
-		configMapName = naming.BuildConfigMapSlurmConfigsName(cluster.Name)
-	}
+	configMapName := naming.BuildConfigMapSlurmConfigsName(cluster.Name)
 	labels := RenderLabels(consts.ComponentTypeController, cluster.Name)
 	labels[consts.LabelJailedAggregationKey] = consts.LabelJailedAggregationCommonValue
 	return slurmv1alpha1.JailedConfig{
@@ -47,7 +46,6 @@ func RenderJailedConfigNamespace(cluster *values.SlurmCluster) slurmv1alpha1.Jai
 			Items: []corev1.KeyToPath{
 				{Key: consts.ConfigMapKeyNamespaceConfig, Path: "/etc/slurm/namespace.yaml"},
 			},
-			UpdateActions: []slurmv1alpha1.UpdateAction{slurmv1alpha1.UpdateActionReconfigure},
 		},
 	}
 }

@@ -164,6 +164,11 @@ func (s WorkerSnapshot) PickWorkers(count int) ([]WorkerInfo, error) {
 	return PickWorkers(s.Workers, desiredWorkerCount(s.NodeSets), count, "workers", WorkerInfo.IsUsable)
 }
 
+// PickIdleWorkers picks workers that run no jobs, for allocations that need a whole worker right away.
+func (s WorkerSnapshot) PickIdleWorkers(count int) ([]WorkerInfo, error) {
+	return PickWorkers(s.Workers, desiredWorkerCount(s.NodeSets), count, "workers", WorkerInfo.IsIdle)
+}
+
 func (s WorkerSnapshot) PickCPUWorkers(count int) ([]WorkerInfo, error) {
 	return PickWorkers(s.CPUWorkers, desiredCPUWorkerCount(s.NodeSets), count, "CPU workers", WorkerInfo.IsUsable)
 }
