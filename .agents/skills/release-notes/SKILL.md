@@ -203,6 +203,8 @@ Soperator version bump. Include the generated `release-notes/<version>.md` in th
 
 `no-release-notes`: the pull request needs no text in the release notes file. Use it for tests, CI, refactoring, documentation, and updates of libraries and build tools. A version change of a component that runs in the cluster is not such an update: it needs release notes, see section 1.
 
+A pull request with this label always passes the `Release notes` check. Forward merge pull requests and Dependabot pull requests pass without it. Without the label the check is red until the pull request changes the file of the next version, and also when that version is already released, see section 2. The check sees a version bump in the base branch only after the next push to the pull request, so a green check does not replace section 2.
+
 ## 12. Tell the developer
 
 At the end, say:

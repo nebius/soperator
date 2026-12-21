@@ -1,0 +1,89 @@
+name: Release notes
+
+on:
+  pull_request:
+    branches:
+      - main
+      - 'soperator-release-*'
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  check:
+    name: Check release notes
+    runs-on: ubuntu-24.04
+
+    steps:
+      # GitHub builds this merge commit when the pull request is pushed. A version bump in the base
+      # branch after that is seen only at the next push to the pull request.
+      - name: Checkout PR merge commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          # The description of a GitHub release is limited to 125 000 characters,
+          # and the list of contributors must fit after the release notes.
+          MAX_CHARACTERS: "120000"
+        run: |
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+
+          # A forward merge PR is opened by the merge-back workflow from a branch of this repository.
+          # Its release notes are written in the branch it comes from.
+          if [[ "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && "$HEAD_REF" == "merge-to-${BASE_REF}-from/"* ]]; then
+            echo "No release notes are needed: this is a forward merge."
+            exit 0
+          fi
+
+          if [[ "$AUTHOR" == "dependabot[bot]" ]]; then
+            echo "No release notes are needed: this is a Dependabot pull request."
+            exit 0
+          fi
+
+          # The event has the labels of the moment when it was sent, so the current ones are read.
+          labeled=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" |
+            jq -r 'any(.labels[]; .name == "no-release-notes")')
+          if [[ "$labeled" == true ]]; then
+            echo 'No release notes are needed: the `no-release-notes` label is set.'
+            exit 0
+          fi
+
+          version=$(cat VERSION)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            fail "VERSION does not contain a version in the form MAJOR.MINOR.PATCH."
+          fi
+          notes="release-notes/${version}.md"
+          label_hint='set the `no-release-notes` label if cluster administrators and users will not notice the change'
+
+          released=$(git ls-remote --tags origin "refs/tags/${version}")
+          if [[ -n "$released" ]]; then
+            fail "Soperator ${version} is already released, so ${notes} is closed. Merge the version bump first, then describe the change in the file of the new version, or ${label_hint}."
+          fi
+
+          # The first parent of the merge commit is the base branch.
+          changed=$(git diff --name-only --diff-filter=d HEAD^1 HEAD -- "$notes")
+          if [[ -z "$changed" ]]; then
+            fail "This pull request does not change ${notes}. Describe the change there, or ${label_hint}."
+          fi
+
+          characters=$(LC_ALL=C.UTF-8 wc -m < "$notes")
+          if (( characters > MAX_CHARACTERS )); then
+            fail "${notes} has $((characters)) characters, the limit is ${MAX_CHARACTERS}. Make the text shorter and move the details to the documentation."
+          fi
+
+          echo "The pull request changes ${notes}."
