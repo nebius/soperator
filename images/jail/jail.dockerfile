@@ -61,11 +61,11 @@ COPY ansible/roles/nvtop /opt/ansible/roles/nvtop
 RUN cd /opt/ansible && \
     ansible-playbook -i inventory/ -c local nvtop.yml
 
-## Install Docker CLI
-COPY ansible/docker_cli.yml /opt/ansible/docker_cli.yml
-COPY ansible/roles/docker_cli /opt/ansible/roles/docker_cli
+# Workers start dockerd inside the jail.
+COPY ansible/docker_engine.yml /opt/ansible/docker_engine.yml
+COPY ansible/roles/docker_engine /opt/ansible/roles/docker_engine
 RUN cd /opt/ansible && \
-    ansible-playbook -i inventory/ -c local docker_cli.yml
+    ansible-playbook -i inventory/ -c local docker_engine.yml
 
 ## Install GDRCopy libraries & executables
 COPY ansible/gdrcopy.yml /opt/ansible/gdrcopy.yml

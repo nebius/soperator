@@ -12,13 +12,11 @@
 
 - name: Ensure Docker Engine packages are installed
   ansible.builtin.apt:
-    name:
-      - "docker-ce={{ docker_engine_docker_ce_version }}"
-      - "docker-ce-cli={{ docker_engine_docker_ce_version }}"
-      - "docker-ce-rootless-extras={{ docker_engine_docker_ce_version }}"
-      - "containerd.io={{ docker_engine_containerd_io_version }}"
-      - docker-buildx-plugin
+    name: "{{ docker_engine_packages + docker_engine_cli_plugins }}"
+    install_recommends: false
     state: present
     update_cache: true
+    cache_valid_time: "{{ docker_engine_cache_valid_time | default(0) }}"
+    policy_rc_d: 101
   tags:
     - docker-engine
