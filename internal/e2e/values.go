@@ -194,6 +194,12 @@ func overrideTestValues(tfVars map[string]interface{}, cfg Config) (map[string]i
 			}
 			entry["local_nvme"] = localNVMe
 		}
+		if ns.Ephemeral {
+			entry["ephemeral_nodes"] = true
+			entry["initial_number_ephemeral_nodes"] = ns.Size
+			// Scenarios that need automatic power management switch it on themselves.
+			entry["auto_resume"] = false
+		}
 		nodesetWorkers = append(nodesetWorkers, entry)
 	}
 	tfVars["slurm_nodeset_workers"] = nodesetWorkers

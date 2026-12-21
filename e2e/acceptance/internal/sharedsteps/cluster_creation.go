@@ -305,8 +305,10 @@ func (s *ClusterCreation) checkSlurmClustersReady(ctx context.Context) error {
 	return nil
 }
 
+// checkNodeSetsReady expects every active worker to run: all replicas of a static NodeSet, the powered-up
+// workers of an ephemeral one.
 func (s *ClusterCreation) checkNodeSetsReady(ctx context.Context) error {
-	nodeSets, err := s.kubectl.NodeSets(ctx, s.info.SlurmClusterName)
+	nodeSets, err := listClusterNodeSets(ctx, s.kubectl, s.info.SlurmClusterName)
 	if err != nil {
 		return err
 	}
@@ -316,12 +318,12 @@ func (s *ClusterCreation) checkNodeSetsReady(ctx context.Context) error {
 
 	var problems []string
 	for _, nodeSet := range nodeSets {
-		if nodeSet.Phase != kubeobjects.NodeSetPhaseReady {
-			problems = append(problems, fmt.Sprintf("%s/%s phase=%s", nodeSet.Namespace, nodeSet.Name, nodeSet.Phase))
-			continue
+		active, err := activeNodeSetWorkerNames(ctx, s.kubectl, nodeSet)
+		if err != nil {
+			return err
 		}
-		if nodeSet.ReadyReplicas != nodeSet.Replicas {
-			problems = append(problems, fmt.Sprintf("%s/%s ready=%d desired=%d", nodeSet.Namespace, nodeSet.Name, nodeSet.ReadyReplicas, nodeSet.Replicas))
+		if problem := nodeSetReadinessProblem(nodeSet, len(active)); problem != "" {
+			problems = append(problems, fmt.Sprintf("%s/%s %s", nodeSet.Metadata.Namespace, nodeSet.Metadata.Name, problem))
 		}
 	}
 
@@ -644,7 +646,11 @@ func (s *ClusterCreation) checkNodeSetSmokeJobs(ctx context.Context) error {
 			problems = append(problems, fmt.Sprintf("%s has no live workers", nodeSet.Name))
 			continue
 		}
-		worker := workers[0]
+		worker, ok := nodeSetSmokeWorker(workers)
+		if !ok {
+			problems = append(problems, fmt.Sprintf("%s has no usable workers", nodeSet.Name))
+			continue
+		}
 
 		if err := framework.RunTargetedWorkerSmoke(ctx, s.runtime, worker); err != nil {
 			problems = append(problems, fmt.Sprintf("%s worker %s smoke job failed: %v", nodeSet.Name, worker.Name, err))
@@ -656,6 +662,25 @@ func (s *ClusterCreation) checkNodeSetSmokeJobs(ctx context.Context) error {
 		return fmt.Errorf("%s", strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// nodeSetSmokeWorker picks a usable worker, preferring a powered-up one so the smoke job does not wait for
+// a power up. It reports false when no worker is usable.
+func nodeSetSmokeWorker(workers []framework.WorkerInfo) (framework.WorkerInfo, bool) {
+	var fallback []framework.WorkerInfo
+	for _, worker := range workers {
+		if !worker.IsUsable() {
+			continue
+		}
+		if worker.SlurmNode.IsReadyForImmediateWork() {
+			return worker, true
+		}
+		fallback = append(fallback, worker)
+	}
+	if len(fallback) == 0 {
+		return framework.WorkerInfo{}, false
+	}
+	return fallback[0], true
 }
 
 func ownedByJob(pod corev1.Pod) bool {

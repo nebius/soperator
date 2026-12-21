@@ -387,6 +387,58 @@ func TestOverrideTestValuesLocalNVMe(t *testing.T) {
 	}
 }
 
+func TestOverrideTestValuesEphemeralCPUNodeSet(t *testing.T) {
+	t.Setenv("E2E_CONFIG", `profiles:
+  MAN_H100:
+    nebius_project_id: project-123
+    nebius_region: eu-north1
+    nebius_tenant_id: tenant-456
+    nodesets:
+      - name: worker
+        platform: gpu-h100-sxm
+        preset: 8gpu-128vcpu-1600gb
+        size: 2
+        infiniband_fabric: fabric-2
+      - name: worker-cpu
+        platform: cpu-d3
+        preset: 8vcpu-32gb
+        size: 3
+        ephemeral: true
+`)
+	config, err := LoadE2EConfig()
+	require.NoError(t, err)
+	profile := config.Profiles["MAN_H100"]
+	require.True(t, profile.NodeSets[1].Ephemeral)
+	raw, err := profile.YAML()
+	require.NoError(t, err)
+	parsed, err := ParseProfile(raw)
+	require.NoError(t, err)
+	require.Equal(t, profile, parsed)
+
+	vars, err := overrideTestValues(map[string]interface{}{}, Config{SoperatorVersion: "5.1.0", Profile: parsed})
+	require.NoError(t, err)
+	data, err := json.Marshal(vars)
+	require.NoError(t, err)
+	var decoded struct {
+		Workers []map[string]json.RawMessage `json:"slurm_nodeset_workers"`
+	}
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	require.Len(t, decoded.Workers, 2)
+	gpu, cpu := decoded.Workers[0], decoded.Workers[1]
+
+	assert.JSONEq(t, `"worker-cpu"`, string(cpu["name"]))
+	assert.JSONEq(t, `true`, string(cpu["ephemeral_nodes"]))
+	assert.JSONEq(t, `3`, string(cpu["initial_number_ephemeral_nodes"]), "every worker starts powered up")
+	assert.JSONEq(t, `false`, string(cpu["auto_resume"]))
+	assert.JSONEq(t, `{"enabled":false}`, string(cpu["autoscaling"]))
+
+	assert.JSONEq(t, `"worker"`, string(gpu["name"]))
+	assert.JSONEq(t, `{"enabled":false}`, string(gpu["autoscaling"]))
+	for _, key := range []string{"ephemeral_nodes", "initial_number_ephemeral_nodes", "auto_resume"} {
+		assert.NotContains(t, gpu, key)
+	}
+}
+
 func TestOverrideTestValuesLoginAutoscaling(t *testing.T) {
 	for _, version := range []string{"5.0.0", "5.0.0-rabcdef", "v5.1.0", "6.0.0-rc.1"} {
 		t.Run(version, func(t *testing.T) {

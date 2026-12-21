@@ -58,6 +58,15 @@ func activeNodeSetWorkerNames(ctx context.Context, kubectl *framework.KubectlCli
 	return rolloutWorkerNames(nodeSet, active)
 }
 
+// nodeSetReadinessProblem explains why a NodeSet does not run its active workers, or returns "".
+// activeCount is every replica of a static NodeSet and the powered-up workers of an ephemeral one.
+func nodeSetReadinessProblem(nodeSet kubeobjects.NodeSet, activeCount int) string {
+	if int(nodeSet.Status.Replicas) != activeCount || nodeSet.Status.Phase != kubeobjects.NodeSetPhaseReady {
+		return fmt.Sprintf("phase=%s ready=%d/%d", nodeSet.Status.Phase, nodeSet.Status.Replicas, activeCount)
+	}
+	return ""
+}
+
 func nodeSetWorkerPods(
 	ctx context.Context,
 	kubectl *framework.KubectlClient,

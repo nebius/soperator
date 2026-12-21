@@ -288,7 +288,7 @@ func TestKubectlClientNodeSetsFiltersByClusterName(t *testing.T) {
 				},
 				{
 					"metadata": {"name": "worker-cpu", "namespace": "soperator"},
-					"spec": {"clusterName": "soperator", "replicas": 3, "gpu": {"enabled": false}},
+					"spec": {"clusterName": "soperator", "replicas": 3, "gpu": {"enabled": false}, "ephemeralNodes": true, "nodeConfig": {"autoResume": false}},
 					"status": {"phase": "Ready", "replicas": 3}
 				},
 				{
@@ -310,6 +310,7 @@ func TestKubectlClientNodeSetsFiltersByClusterName(t *testing.T) {
 		Replicas:      3,
 		ReadyReplicas: 3,
 		DockerEnabled: true,
+		Ephemeral:     true,
 		Phase:         "Ready",
 	}, nodeSets[0])
 	assert.Equal(t, NodeSetInfo{
@@ -319,6 +320,7 @@ func TestKubectlClientNodeSetsFiltersByClusterName(t *testing.T) {
 		ReadyReplicas: 1,
 		HasGPU:        true,
 		DockerEnabled: true,
+		AutoResume:    true,
 		Phase:         "Ready",
 		JailSubMounts: []JailSubMountInfo{
 			{Name: "local-data", MountPath: "/scratch", UsesVolumeClaimTemplate: true},

@@ -20,6 +20,9 @@ type NodeSetDef struct {
 	InfinibandFabric string        `json:"infiniband_fabric"`
 	Preemptible      bool          `json:"preemptible"`
 	LocalNVMe        *LocalNVMeDef `json:"local_nvme,omitempty"`
+	// Ephemeral makes Slurm power the workers up and down only on request: AutoResume is off, and every
+	// worker starts powered up.
+	Ephemeral bool `json:"ephemeral,omitempty"`
 }
 
 // PartitionDef adds a partition spanning the named worker NodeSets.

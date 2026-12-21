@@ -185,6 +185,7 @@ type NodeSetSpec struct {
 	Replicas                    int32               `json:"replicas"`
 	EphemeralNodes              *bool               `json:"ephemeralNodes"`
 	InitialNumberEphemeralNodes int32               `json:"initialNumberEphemeralNodes"`
+	NodeConfig                  NodeSetNodeConfig   `json:"nodeConfig"`
 	GPU                         NodeSetGPUSpec      `json:"gpu"`
 	Docker                      NodeSetDockerSpec   `json:"docker"`
 	Slurmd                      NodeSetSlurmd       `json:"slurmd"`
@@ -209,6 +210,11 @@ type NodeVolumeMount struct {
 	ReadOnly                bool                 `json:"readOnly"`
 	VolumeSource            *corev1.VolumeSource `json:"volumeSource"`
 	VolumeClaimTemplateSpec *json.RawMessage     `json:"volumeClaimTemplateSpec"`
+}
+
+type NodeSetNodeConfig struct {
+	// AutoResume is on when unset: Soperator renders AutoResume=Off only for an explicit false.
+	AutoResume *bool `json:"autoResume"`
 }
 
 type NodeSetGPUSpec struct {

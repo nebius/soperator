@@ -91,7 +91,10 @@ func (c workerCandidate) usable() bool {
 
 type workerDiscovery struct {
 	candidates []workerCandidate
+	// configured leaves parked workers out; replicas counts every worker of the matching NodeSets for
+	// availability reports, whose candidates still include parked workers.
 	configured int
+	replicas   int
 	count      int
 }
 
@@ -224,7 +227,7 @@ func (r *workerReservation) acquire(ctx context.Context, backend reservationBack
 					problems = append(problems, fmt.Sprintf("%s state=%s reason=%s", candidate.worker.Name, candidate.worker.SlurmNode.State, candidate.reason))
 				}
 			}
-			lastErr = fmt.Errorf("%s; unavailable=%v", WorkerAvailability(pool, observation.configured, count, "matching workers", WorkerInfo.IsUsable), problems)
+			lastErr = fmt.Errorf("%s; unavailable=%v", WorkerAvailability(pool, observation.replicas, count, "matching workers", WorkerInfo.IsUsable), problems)
 		}
 		if err := waitReservation(waitCtx, changed); err != nil {
 			return nil, fmt.Errorf("reserve workers for %q: %w; last observation: %v", r.name, err, lastErr)
