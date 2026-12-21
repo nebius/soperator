@@ -1131,3 +1131,41 @@ func TestWorkerMK8sCleanupDoesNotTolerateFailureBeforeGroupRecovery(t *testing.T
 	assert.Empty(t, steps.mk8s.operationID)
 	assert.Contains(t, strings.Join(runtime.logs, "\n"), "ended unsuccessfully")
 }
+
+func TestMK8sRolloutUsesAvailableCPUAndRefreshesProviderBaseline(t *testing.T) {
+	gpu := rolloutSelectionTestNodeSet("a-gpu", 2)
+	cpu := rolloutSelectionTestNodeSet("b-cpu", 2)
+	cpu.Spec.GPU.Enabled = false
+	steps, runtime := rolloutSelectionTestSteps(gpu, cpu)
+	steps.requireMK8s = true
+	runtime.states = map[string]string{"a-gpu-0": "ALLOCATED"}
+	for i, node := range runtime.nodes {
+		group := "group-gpu"
+		if strings.HasPrefix(node.Name, "b-cpu-") {
+			group = "group-cpu"
+		}
+		runtime.nodes[i] = readyWorkerMK8sHost(node.Name, group)
+	}
+	var reads int
+	runtime.local = func(args ...string) (string, error) {
+		assert.Equal(t, "group-cpu", args[5], "GPU workers belong to another workload")
+		reads++
+		group := strings.ReplaceAll(workerMK8sAutoscalingLiveShape, "group-1", "group-cpu")
+		if runtime.lease != "" {
+			group = strings.ReplaceAll(group, `"max_pods":"32"`, `"max_pods":"33"`)
+		}
+		return group, nil
+	}
+	ctx := withDisruptiveReservation(t.Context(), t.Name())
+	require.NoError(t, steps.prepareRolloutWorkers(ctx))
+	assert.Equal(t, "b-cpu", steps.nodeSet.Metadata.Name)
+	assert.Equal(t, "b-cpu-0,b-cpu-1", runtime.reservedNodes)
+	require.NotNil(t, steps.mk8s.originalMaxPods)
+	assert.EqualValues(t, 33, *steps.mk8s.originalMaxPods, "restore the provider configuration observed after acquiring ownership")
+	assert.Equal(t, 2, reads)
+	for _, command := range runtime.submissions {
+		assert.Contains(t, command, "--reservation="+runtime.lease)
+		assert.NotContains(t, command, "--gpus-per-node")
+	}
+	require.NoError(t, framework.FinishWorkerReservation(ctx, runtime))
+}

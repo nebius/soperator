@@ -9,8 +9,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cucumber/godog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/nebius/soperator/e2e/acceptance/framework"
 )
@@ -357,6 +359,69 @@ func TestVMStopStartFailedStopDistinguishesUnchangedAndDisruptedWorkers(t *testi
 					assert.Equal(t, []string{"instance-" + tc.stopped}, starts)
 				}
 			})
+		})
+	}
+}
+
+func TestRolloutAcquiresAnyCompleteNodeSetWithCPUPreference(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		busy []string
+		want string
+	}{
+		{name: "CPU before alphabetically first GPU", want: "b-cpu"},
+		{name: "second CPU when first is busy", busy: []string{"b-cpu-0"}, want: "c-cpu"},
+		{name: "GPU when CPU sets cannot fit", busy: []string{"b-cpu-0", "c-cpu-0"}, want: "a-gpu"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gpu := rolloutSelectionTestNodeSet("a-gpu", 2)
+			cpu := rolloutSelectionTestNodeSet("b-cpu", 2)
+			cpu.Spec.GPU.Enabled = false
+			otherCPU := rolloutSelectionTestNodeSet("c-cpu", 3)
+			otherCPU.Spec.GPU.Enabled = false
+			s, r := rolloutSelectionTestSteps(gpu, cpu, otherCPU)
+			r.states = make(map[string]string)
+			for _, name := range tc.busy {
+				r.states[name] = "ALLOCATED"
+			}
+			ctx := withDisruptiveReservation(t.Context(), t.Name())
+			require.NoError(t, s.prepareRolloutWorkers(ctx))
+			assert.Equal(t, tc.want, s.nodeSet.Metadata.Name)
+			assert.ElementsMatch(t, s.workerNames, strings.Split(r.reservedNodes, ","))
+			assert.Len(t, s.initialPods, len(s.workerNames))
+			for _, command := range r.submissions {
+				assert.Contains(t, command, "--reservation="+r.lease)
+				assert.Contains(t, command, "--nodelist='"+tc.want+"-")
+			}
+			require.NoError(t, framework.FinishWorkerReservation(ctx, r))
+		})
+	}
+}
+
+func TestRolloutRejectsMembershipOrBudgetChangesAfterAcquisition(t *testing.T) {
+	for _, change := range []string{"membership", "budget"} {
+		t.Run(change, func(t *testing.T) {
+			s, r := rolloutSelectionTestSteps(rolloutSelectionTestNodeSet("worker", 2))
+			r.afterKubeRead = func(args ...string) {
+				if r.lease != "" && args[1] == "pods" {
+					if change == "membership" {
+						r.nodeSets[0].Spec.Replicas = 3
+					} else {
+						r.nodeSets[0].Spec.MaxUnavailable = new(intstr.FromInt(1))
+					}
+				}
+			}
+			ctx := withDisruptiveReservation(t.Context(), t.Name())
+			err := s.prepareRolloutWorkers(ctx)
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, godog.ErrSkip)
+			assert.Empty(t, r.submissions)
+			if change == "membership" {
+				assert.ErrorContains(t, err, "active workers changed during acquisition")
+			} else {
+				assert.ErrorContains(t, err, "rollout budget")
+			}
+			require.NoError(t, framework.FinishWorkerReservation(ctx, r))
 		})
 	}
 }
