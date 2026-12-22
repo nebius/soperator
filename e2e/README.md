@@ -114,7 +114,7 @@ cannot resolve a version, the CLI fails before running scenarios and asks for
 - `--concurrency`: optional, defaults to `8`; maximum concurrent scenarios in
   `soperator-parallel`. The sequential suite always uses concurrency 1. Set this
   to `1` for a baseline with the same reservation enforcement and scenario set.
-- `--worker-acquire-timeout`: optional, defaults to `60m`; maximum wait to acquire
+- `--worker-acquire-timeout`: optional, defaults to `90m`; maximum wait to acquire
   a complete worker set. An earlier caller deadline still applies.
 
 Steps that need a specific worker kind query live Slurm and NodeSet state at
@@ -526,7 +526,7 @@ workers and wait for unavailable configured capacity. Outside a scope they
 select immediately. Snapshot selection is always read-only. Insufficient
 optional configured capacity returns `InsufficientWorkersError`, which callers
 can map to a skip with `SkipIfInsufficientWorkers`. Library acquisition defaults
-to two hours; the standalone CLI defaults to 60 minutes. Both respect an earlier
+to two hours; the standalone CLI defaults to 90 minutes. Both respect an earlier
 caller deadline and provide best-effort fairness.
 
 ### Submitting work

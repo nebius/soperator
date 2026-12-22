@@ -143,7 +143,7 @@ func parseRunOptions(args []string) (runOptions, error) {
 	fs.BoolVar(&opts.RunUnstableTests, "run-unstable", false, "run scenarios tagged @unstable")
 	fs.BoolVar(&opts.RunHeavyTests, "run-heavy", false, "run scenarios tagged @heavy")
 	fs.IntVar(&opts.Concurrency, "concurrency", 8, "maximum concurrent scenarios outside @sequential exclusions")
-	fs.DurationVar(&opts.WorkerAcquireTimeout, "worker-acquire-timeout", time.Hour, "maximum wait to reserve a complete worker set")
+	fs.DurationVar(&opts.WorkerAcquireTimeout, "worker-acquire-timeout", 90*time.Minute, "maximum wait to reserve a complete worker set")
 	fs.Var((*scenarioPathFlag)(&opts.ScenarioPaths), "scenario", "feature file or exact Scenario line to run; may be repeated")
 	fs.StringVar(&opts.OutputDir, "output-dir", "", "directory for reports and per-scenario artifacts")
 	if err := fs.Parse(args); err != nil {
