@@ -109,7 +109,7 @@ func (s *WorkerRollingUpdate) registerMK8sSteps(sc *godog.ScenarioContext) {
 		return ctx, nil
 	})
 	sc.Step(`^`+workerMK8sUpdateStep+`$`, s.changeMK8sGroup)
-	sc.Step(`^the original MK8s node group specification is restored$`, s.restoreMK8sGroup)
+	sc.Step(`^the original MK8s rollout budget is restored$`, s.restoreMK8sRolloutBudget)
 }
 
 func decodeWorkerMK8sGroup(output string) (workerMK8sGroup, error) {
@@ -337,6 +337,10 @@ func nextWorkerMK8sMaxPods(original *mk8sInteger) (mk8sInteger, error) {
 	if current == 256 {
 		return current - 1, nil
 	}
+	// Keep reruns bounded instead of increasing the retained capacity each time.
+	if current%2 != 0 {
+		return current - 1, nil
+	}
 	return current + 1, nil
 }
 
@@ -463,7 +467,7 @@ func (s *WorkerRollingUpdate) changeMK8sGroup(ctx context.Context) error {
 		return err
 	}
 	// Log before the request: a timeout can still leave an accepted update running.
-	s.runtime.Logf("Update MK8s group %s to max_pods=%d with at least two unavailable nodes; original settings will be restored",
+	s.runtime.Logf("Update MK8s group %s to max_pods=%d with at least two unavailable nodes",
 		s.mk8s.groupID, s.mk8s.changedMaxPods)
 	if err := s.requireMK8sHosts(ctx); err != nil {
 		return err
@@ -476,7 +480,7 @@ func (s *WorkerRollingUpdate) changeMK8sGroup(ctx context.Context) error {
 	}
 	output, err := s.runtime.Local().Run(ctx, args...)
 	if err != nil {
-		return fmt.Errorf("start MK8s group %s rollout to max_pods=%d (cleanup will restore original settings): %w", s.mk8s.groupID, s.mk8s.changedMaxPods, err)
+		return fmt.Errorf("start MK8s group %s rollout to max_pods=%d (cleanup will restore the rollout budget): %w", s.mk8s.groupID, s.mk8s.changedMaxPods, err)
 	}
 	s.mk8s.operationID, err = workerMK8sOperationID(output)
 	if err != nil {
@@ -496,15 +500,15 @@ func (s *WorkerRollingUpdate) mk8sConfigurationOwned(group workerMK8sGroup) erro
 	return nil
 }
 
-func (s *WorkerRollingUpdate) restoreMK8sGroup(ctx context.Context) error {
-	return s.restoreMK8sGroupState(ctx, false)
+func (s *WorkerRollingUpdate) restoreMK8sRolloutBudget(ctx context.Context) error {
+	return s.restoreMK8sRolloutBudgetState(ctx, false)
 }
 
 func (s *WorkerRollingUpdate) cleanupMK8sGroup(ctx context.Context) error {
-	return s.restoreMK8sGroupState(ctx, true)
+	return s.restoreMK8sRolloutBudgetState(ctx, true)
 }
 
-func (s *WorkerRollingUpdate) restoreMK8sGroupState(ctx context.Context, allowFailedOperation bool) error {
+func (s *WorkerRollingUpdate) restoreMK8sRolloutBudgetState(ctx context.Context, allowFailedOperation bool) error {
 	if s.mk8s.requestedMaxPods == nil {
 		return nil
 	}
@@ -518,33 +522,8 @@ func (s *WorkerRollingUpdate) restoreMK8sGroupState(ctx context.Context, allowFa
 	if err := s.mk8sConfigurationOwned(group); err != nil {
 		return err
 	}
-	if restoredWorkerMK8sMaxPods(group.Spec.Template.MaxPods, s.mk8s.originalMaxPods) &&
-		sameWorkerMK8sLimit(groupMaxUnavailable(group), s.mk8s.originalMaxUnavailable) {
-		s.mk8s.requestedMaxPods = nil
-		return nil
-	}
-	if !restoredWorkerMK8sMaxPods(group.Spec.Template.MaxPods, s.mk8s.originalMaxPods) {
-		args := workerMK8sPatchArgs(s.mk8s.groupID, group.Metadata.ResourceVersion)
-		if s.mk8s.originalMaxPods == nil {
-			args = append(args, "--clear-mask", "spec.template.max_pods")
-		} else {
-			args = append(args, "--template-max-pods", strconv.FormatInt(int64(*s.mk8s.originalMaxPods), 10))
-		}
-		s.runtime.Logf("Restore MK8s group %s original Pod capacity while preserving the concurrent rollout budget", s.mk8s.groupID)
-		if err := s.startMK8sRestore(ctx, args); err != nil {
-			return err
-		}
-	}
-	if err := s.waitForMK8sGroupReady(ctx, allowFailedOperation); err != nil {
-		return err
-	}
-	group, err = s.mk8sGroup(ctx)
-	if err != nil {
-		return err
-	}
-	if err := s.mk8sConfigurationOwned(group); err != nil {
-		return err
-	}
+	// The cluster keeps its healthy changed Pod capacity to avoid another host rollout.
+	retainedMaxPods := group.Spec.Template.MaxPods
 	if !sameWorkerMK8sLimit(groupMaxUnavailable(group), s.mk8s.originalMaxUnavailable) {
 		s.runtime.Logf("Restore MK8s group %s original unavailable-node budget", s.mk8s.groupID)
 		args := appendWorkerMK8sLimitArgs(workerMK8sPatchArgs(s.mk8s.groupID, group.Metadata.ResourceVersion), s.mk8s.originalMaxUnavailable)
@@ -562,9 +541,11 @@ func (s *WorkerRollingUpdate) restoreMK8sGroupState(ctx context.Context, allowFa
 	if err := s.mk8sConfigurationOwned(group); err != nil {
 		return err
 	}
-	if !restoredWorkerMK8sMaxPods(group.Spec.Template.MaxPods, s.mk8s.originalMaxPods) ||
-		!sameWorkerMK8sLimit(groupMaxUnavailable(group), s.mk8s.originalMaxUnavailable) {
-		return fmt.Errorf("MK8s group %s original Pod capacity and unavailable-node budget are not restored", s.mk8s.groupID)
+	if !restoredWorkerMK8sMaxPods(group.Spec.Template.MaxPods, retainedMaxPods) {
+		return fmt.Errorf("MK8s group %s Pod capacity changed during budget restoration", s.mk8s.groupID)
+	}
+	if !sameWorkerMK8sLimit(groupMaxUnavailable(group), s.mk8s.originalMaxUnavailable) {
+		return fmt.Errorf("MK8s group %s original unavailable-node budget is not restored", s.mk8s.groupID)
 	}
 	s.mk8s.requestedMaxPods = nil
 	return nil
@@ -600,11 +581,11 @@ func (s *WorkerRollingUpdate) startMK8sRestore(ctx context.Context, args []strin
 	s.mk8s.operationID = ""
 	output, err := s.runtime.Local().Run(ctx, args...)
 	if err != nil {
-		return fmt.Errorf("restore MK8s group %s original configuration: %w", s.mk8s.groupID, err)
+		return fmt.Errorf("restore MK8s group %s rollout budget: %w", s.mk8s.groupID, err)
 	}
 	s.mk8s.operationID, err = workerMK8sOperationID(output)
 	if err != nil {
-		return fmt.Errorf("read MK8s group %s restoration operation: %w", s.mk8s.groupID, err)
+		return fmt.Errorf("read MK8s group %s budget restoration operation: %w", s.mk8s.groupID, err)
 	}
 	return nil
 }

@@ -113,8 +113,8 @@ func (s *WorkerRollingUpdate) RegisterSteps(sc *godog.ScenarioContext) {
 
 // CleanupAndReset stops temporary jobs and waits for accepted rollouts and
 // maintenance to leave healthy workers before releasing suspension holds.
-// Worker template annotations are retained; MK8s node-group changes are restored
-// before releasing the suspension holds.
+// Worker template annotations and healthy MK8s Pod capacity are retained; the
+// temporary rollout budget is restored before releasing the suspension holds.
 func (s *WorkerRollingUpdate) CleanupAndReset(ctx context.Context) {
 	ctx = context.WithoutCancel(ctx)
 	// Cancel every held job before waiting for either host's maintenance.
@@ -138,7 +138,7 @@ func (s *WorkerRollingUpdate) CleanupAndReset(ctx context.Context) {
 	if s.mk8s.requestedMaxPods != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*workerMK8sTimeout)
 		if err := s.cleanupMK8sGroup(cleanupCtx); err != nil {
-			reportCleanupErrorf(ctx, s.runtime, "restore MK8s node group %s: %w", s.mk8s.groupID, err)
+			reportCleanupErrorf(ctx, s.runtime, "restore MK8s rollout budget for group %s: %w", s.mk8s.groupID, err)
 		}
 		cancel()
 	}
