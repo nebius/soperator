@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"k8s.io/utils/ptr"
 
 	prometheusv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
@@ -22,7 +21,7 @@ func Test_BuildSlurmExporterFrom(t *testing.T) {
 		AccountingJobsLookback: prometheusv1.Duration("30m"),
 	}
 
-	result := buildSlurmExporterFrom("test-cluster", ptr.To(consts.ModeNone), exporter)
+	result := buildSlurmExporterFrom("test-cluster", new(consts.ModeNone), exporter)
 
 	assert.NotNil(t, result.ExporterContainer)
 	assert.NotNil(t, result.SlurmNode)
@@ -44,7 +43,7 @@ func Test_BuildSlurmExporterFromWithNilTelemetry(t *testing.T) {
 			t.Errorf("The code panicked: %v", r)
 		}
 	}()
-	buildSlurmExporterFrom("test-cluster", ptr.To(consts.ModeNone), exporter)
+	buildSlurmExporterFrom("test-cluster", new(consts.ModeNone), exporter)
 }
 
 func Test_BuildSlurmExporterFromWithNilPrometheus(t *testing.T) {
@@ -61,5 +60,5 @@ func Test_BuildSlurmExporterFromWithNilPrometheus(t *testing.T) {
 			t.Errorf("The code panicked: %v", r)
 		}
 	}()
-	buildSlurmExporterFrom("test-cluster", ptr.To(consts.ModeNone), exporter)
+	buildSlurmExporterFrom("test-cluster", new(consts.ModeNone), exporter)
 }

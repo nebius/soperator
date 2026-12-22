@@ -4,7 +4,6 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -41,7 +40,7 @@ func RenderK8sCronJob(check *slurmv1alpha1.ActiveCheck, foundPodTemplate *corev1
 				Spec: batchv1.JobSpec{
 					Parallelism:  new(int32(1)),
 					Completions:  new(int32(1)),
-					BackoffLimit: ptr.To(consts.ZeroReplicas),
+					BackoffLimit: new(consts.ZeroReplicas),
 					Template:     podTemplateSpec,
 				},
 			},

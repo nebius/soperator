@@ -3,7 +3,6 @@ package accounting
 import (
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/check"
@@ -38,7 +37,7 @@ func RenderDeployment(
 	replicas := &accounting.Deployment.Replicas
 
 	if check.IsMaintenanceActive(accounting.Maintenance) {
-		replicas = ptr.To(consts.ZeroReplicas)
+		replicas = new(consts.ZeroReplicas)
 	}
 
 	return &appsv1.Deployment{

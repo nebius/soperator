@@ -6,7 +6,6 @@ import (
 	prometheusv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	"github.com/stretchr/testify/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -50,14 +49,14 @@ func Test_RenderPodMonitor(t *testing.T) {
 					Interval:      prometheusv1.Duration(interval),
 					ScrapeTimeout: prometheusv1.Duration(scrapeTimeout),
 					Path:          consts.ContainerPathExporter,
-					Port:          ptr.To(consts.ContainerPortNameExporter),
+					Port:          new(consts.ContainerPortNameExporter),
 					Scheme:        new(schemeLower),
 				},
 				{
 					Interval:      prometheusv1.Duration(interval),
 					ScrapeTimeout: prometheusv1.Duration(scrapeTimeout),
 					Path:          consts.ContainerPathMonitoring,
-					Port:          ptr.To(consts.ContainerPortNameMonitoring),
+					Port:          new(consts.ContainerPortNameMonitoring),
 					Scheme:        new(schemeLower),
 				},
 			},
@@ -164,6 +163,6 @@ func Test_RenderPodMonitor_ComponentLabelOnMonitoringEndpointOnly(t *testing.T) 
 	assert.Len(t, monitoring, 2)
 	assert.Equal(t, "replace", monitoring[0].Action)
 	assert.Equal(t, "component", monitoring[0].TargetLabel)
-	assert.Equal(t, ptr.To(consts.Exporter), monitoring[0].Replacement)
+	assert.Equal(t, new(consts.Exporter), monitoring[0].Replacement)
 	assert.Equal(t, userRelabel, monitoring[1])
 }

@@ -111,8 +111,3 @@ func TestCompareWorkerStartTimesRejectsUnexpectedState(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "among active workers")
 }
-
-//go:fix inline
-func stringPointer(value string) *string {
-	return new(value)
-}

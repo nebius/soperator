@@ -13,7 +13,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/check"
@@ -94,7 +93,7 @@ func RenderNodeSetStatefulSet(
 	var reserveOrdinals []intstr.IntOrString
 
 	if check.IsMaintenanceActive(nodeSet.Maintenance) {
-		replicas = ptr.To(consts.ZeroReplicas)
+		replicas = new(consts.ZeroReplicas)
 	} else if isEphemeralNodesEnabled(nodeSet) {
 		// For ephemeral nodes, replicas and reserveOrdinals are calculated based on activeNodes.
 		// If activeNodes is empty, no pods will be created (replicas = 0).
@@ -127,7 +126,7 @@ func RenderNodeSetStatefulSet(
 			},
 		},
 		RestartPolicy:                 corev1.RestartPolicyAlways,
-		TerminationGracePeriodSeconds: ptr.To(common.DefaultPodTerminationGracePeriodSeconds),
+		TerminationGracePeriodSeconds: new(common.DefaultPodTerminationGracePeriodSeconds),
 		SecurityContext:               &corev1.PodSecurityContext{},
 		SchedulerName:                 corev1.DefaultSchedulerName,
 	}

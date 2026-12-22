@@ -3,7 +3,6 @@ package worker
 import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -102,7 +101,7 @@ func renderSupervisordConfigMap(name string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: name,
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}
@@ -123,7 +122,7 @@ func renderVolumeHostLogJournal() corev1.Volume {
 		VolumeSource: corev1.VolumeSource{
 			HostPath: &corev1.HostPathVolumeSource{
 				Path: consts.VolumeHostPathJournal,
-				Type: ptr.To(corev1.HostPathType("")),
+				Type: new(corev1.HostPathType("")),
 			},
 		},
 	}
@@ -137,7 +136,7 @@ func renderVolumeSoperatorOutputs() corev1.Volume {
 		VolumeSource: corev1.VolumeSource{
 			HostPath: &corev1.HostPathVolumeSource{
 				Path: consts.VolumeHostPathSoperatorOutputs,
-				Type: ptr.To(corev1.HostPathDirectoryOrCreate),
+				Type: new(corev1.HostPathDirectoryOrCreate),
 			},
 		},
 	}
@@ -154,7 +153,7 @@ func renderVolumeNvidia() corev1.Volume {
 		VolumeSource: corev1.VolumeSource{
 			HostPath: &corev1.HostPathVolumeSource{
 				Path: consts.VolumeMountPathNvidia,
-				Type: ptr.To(corev1.HostPathType("")),
+				Type: new(corev1.HostPathType("")),
 			},
 		},
 	}
@@ -165,7 +164,7 @@ func renderVolumeMountNvidia() corev1.VolumeMount {
 	return corev1.VolumeMount{
 		Name:             consts.VolumeNameNvidia,
 		MountPath:        consts.VolumeMountPathNvidia,
-		MountPropagation: ptr.To(corev1.MountPropagationHostToContainer),
+		MountPropagation: new(corev1.MountPropagationHostToContainer),
 	}
 }
 
@@ -180,7 +179,7 @@ func renderVolumeBoot() corev1.Volume {
 		VolumeSource: corev1.VolumeSource{
 			HostPath: &corev1.HostPathVolumeSource{
 				Path: consts.VolumeMountPathBoot,
-				Type: ptr.To(corev1.HostPathType("")),
+				Type: new(corev1.HostPathType("")),
 			},
 		},
 	}
@@ -191,7 +190,7 @@ func renderVolumeMountBoot() corev1.VolumeMount {
 	return corev1.VolumeMount{
 		Name:             consts.VolumeNameBoot,
 		MountPath:        consts.VolumeMountPathBoot,
-		MountPropagation: ptr.To(corev1.MountPropagationHostToContainer),
+		MountPropagation: new(corev1.MountPropagationHostToContainer),
 	}
 }
 
@@ -248,7 +247,7 @@ func renderVolumeSysctl(clusterName string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: naming.BuildConfigMapSysctlName(clusterName),
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}
@@ -276,7 +275,7 @@ func renderVolumeSshdConfigs(sshdConfigMapName string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: sshdConfigMapName,
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}
@@ -299,7 +298,7 @@ func renderVolumePAMSlurmAdopt(clusterName string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: naming.BuildConfigMapPAMSlurmAdoptName(clusterName),
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}

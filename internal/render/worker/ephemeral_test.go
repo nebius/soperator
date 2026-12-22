@@ -179,8 +179,3 @@ func TestIsEphemeralNodesEnabled(t *testing.T) {
 		})
 	}
 }
-
-//go:fix inline
-func ptrBool(b bool) *bool {
-	return new(b)
-}

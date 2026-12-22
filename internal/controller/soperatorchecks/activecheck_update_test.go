@@ -15,7 +15,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -64,7 +63,7 @@ func newActiveCheckUpdateFixture(t *testing.T, runAfterCreation bool, funcs inte
 	cluster := &slurmv1.SlurmCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "slurm", Namespace: key.Namespace, UID: "cluster-uid"},
 		Status: slurmv1.SlurmClusterStatus{
-			Phase: ptr.To(slurmv1.PhaseClusterAvailable),
+			Phase: new(slurmv1.PhaseClusterAvailable),
 		},
 	}
 	k8sClient := fake.NewClientBuilder().

@@ -284,7 +284,7 @@ func (r SlurmClusterReconciler) ReconcileLogin(
 
 					desiredReplicas := new(clusterValues.NodeLogin.StatefulSet.Replicas)
 					if maintenanceActive {
-						desiredReplicas = ptr.To(consts.ZeroReplicas)
+						desiredReplicas = new(consts.ZeroReplicas)
 					} else if autoscalingActive {
 						currentReplicas, err := r.getLoginCurrentReplicas(stepCtx, clusterValues)
 						if err != nil {

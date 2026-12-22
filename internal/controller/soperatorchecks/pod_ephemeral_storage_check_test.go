@@ -361,7 +361,7 @@ func TestGetEphemeralStorageStatsFromNode(t *testing.T) {
 					CapacityBytes  *uint64 `json:"capacityBytes,omitempty"`
 					UsedBytes      *uint64 `json:"usedBytes,omitempty"`
 				}{
-					UsedBytes: func() *uint64 { v := uint64(800000000); return &v }(), // 800MB
+					UsedBytes: new(uint64(800000000)), // 800MB
 				},
 			},
 			{
@@ -379,7 +379,7 @@ func TestGetEphemeralStorageStatsFromNode(t *testing.T) {
 					CapacityBytes  *uint64 `json:"capacityBytes,omitempty"`
 					UsedBytes      *uint64 `json:"usedBytes,omitempty"`
 				}{
-					UsedBytes: func() *uint64 { v := uint64(400000000); return &v }(), // 400MB
+					UsedBytes: new(uint64(400000000)), // 400MB
 				},
 			},
 			{
@@ -397,7 +397,7 @@ func TestGetEphemeralStorageStatsFromNode(t *testing.T) {
 					CapacityBytes  *uint64 `json:"capacityBytes,omitempty"`
 					UsedBytes      *uint64 `json:"usedBytes,omitempty"`
 				}{
-					UsedBytes: func() *uint64 { v := uint64(100000000); return &v }(), // 100MB
+					UsedBytes: new(uint64(100000000)), // 100MB
 				},
 			},
 		},
@@ -547,7 +547,7 @@ func TestGetEphemeralStorageStatsFromNodeLogic(t *testing.T) {
 					CapacityBytes  *uint64 `json:"capacityBytes,omitempty"`
 					UsedBytes      *uint64 `json:"usedBytes,omitempty"`
 				}{
-					UsedBytes: func() *uint64 { v := uint64(800000000); return &v }(), // 800MB
+					UsedBytes: new(uint64(800000000)), // 800MB
 				},
 			},
 		},
@@ -1022,7 +1022,7 @@ func TestUndrainSlurmNode(t *testing.T) {
 			name: "API returns response with errors",
 			setupMock: func(m *slurmapifake.MockClient) {
 				errs := api.V0044OpenapiErrors{
-					{Description: new("node not found"), ErrorNumber: int32Ptr(404)},
+					{Description: new("node not found"), ErrorNumber: new(int32(404))},
 				}
 				m.EXPECT().
 					SlurmV0044PostNodeWithResponse(mock.Anything, nodeName, mock.Anything).
@@ -1072,9 +1072,3 @@ func TestUndrainSlurmNode_ClusterNotFound(t *testing.T) {
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
 }
-
-//go:fix inline
-func strPtr(s string) *string { return new(s) }
-
-//go:fix inline
-func int32Ptr(i int32) *int32 { return new(i) }

@@ -2,7 +2,6 @@ package values
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -55,7 +54,7 @@ func buildAccountingFrom(clusterName, namePrefix string, maintenance *consts.Mai
 		SlurmdbdConfig: accounting.SlurmdbdConfig,
 		SlurmConfig:    accounting.SlurmConfig,
 		VolumeJail: slurmv1.NodeVolume{
-			VolumeSourceName: ptr.To(consts.VolumeNameJail),
+			VolumeSourceName: new(consts.VolumeNameJail),
 		},
 		Maintenance: maintenance,
 	}

@@ -10,7 +10,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -147,7 +146,7 @@ func TestReconcilePowerStateReadyInMaintenance(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{UID: "power", Generation: 42},
 				Spec:       slurmv1alpha1.NodeSetPowerStateSpec{ActiveNodes: tt.active},
 			}
-			v := &values.SlurmNodeSet{Maintenance: ptr.To(consts.ModeDownscale)}
+			v := &values.SlurmNodeSet{Maintenance: new(consts.ModeDownscale)}
 			v.StatefulSet.Name = "worker"
 			for range 2 {
 				ready, err := r.reconcilePowerStateReady(ctx, ns, v, state)

@@ -265,11 +265,6 @@ func TestKubectlClientPatchSlurmClusterCustomConfigRejectsEmptyName(t *testing.T
 	assert.ErrorContains(t, err, "name is empty")
 }
 
-//go:fix inline
-func ptrTo[T any](value T) *T {
-	return new(value)
-}
-
 func TestKubectlClientNodeSetsFiltersByClusterName(t *testing.T) {
 	exec := &kubectlClientTestExec{kubectl: map[string]string{
 		"get\x00nodesets\x00-n\x00soperator\x00-o\x00json": `{

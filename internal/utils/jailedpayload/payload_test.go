@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 
 	"nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -31,10 +30,10 @@ func Test_Make_Basic(t *testing.T) {
 
 func Test_Make_Items(t *testing.T) {
 	spec := &v1alpha1.JailedConfigSpec{
-		DefaultMode: ptr.To[int32](0o640),
+		DefaultMode: new(int32(0o640)),
 		Items: []corev1.KeyToPath{
 			{Key: "/etc/slurm/topology.yaml", Path: "/mnt/jail/etc/slurm/topology.yaml"},
-			{Key: "/etc/slurm/key.bin", Path: "/mnt/jail/etc/slurm/key.bin", Mode: ptr.To[int32](0o600)},
+			{Key: "/etc/slurm/key.bin", Path: "/mnt/jail/etc/slurm/key.bin", Mode: new(int32(0o600))},
 		},
 	}
 	payload, err := jailedpayload.Make(spec, testConfigMap())

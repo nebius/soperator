@@ -15,7 +15,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -49,7 +48,7 @@ func TestReconcileLoginAutoscalingReplicas(t *testing.T) {
 		t.Run(tt.testName, func(t *testing.T) {
 			r, cluster, clusterValues := newLoginTestReconciler(t)
 			if tt.maintenanceEnabled {
-				clusterValues.NodeLogin.Maintenance = ptr.To(consts.ModeDownscale)
+				clusterValues.NodeLogin.Maintenance = new(consts.ModeDownscale)
 			}
 			clusterValues.NodeLogin.Autoscaling.Enabled = !tt.autoscalingDisabled
 			if tt.autoscalingOmitted {
@@ -83,7 +82,7 @@ func TestReconcileLoginAutoscalingMaintenanceRecovery(t *testing.T) {
 	reconcileLoginAndCheckReplicas(t, r, cluster, clusterValues, 5, true)
 
 	// Enter maintenance: remove the HPA and keep replicas at zero across reconciliations.
-	clusterValues.NodeLogin.Maintenance = ptr.To(consts.ModeDownscale)
+	clusterValues.NodeLogin.Maintenance = new(consts.ModeDownscale)
 	reconcileLoginAndCheckReplicas(t, r, cluster, clusterValues, 0, false)
 	reconcileLoginAndCheckReplicas(t, r, cluster, clusterValues, 0, false)
 

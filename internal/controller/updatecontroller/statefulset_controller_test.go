@@ -24,7 +24,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -417,7 +416,7 @@ func TestProcessRollingUpdateRefillsBudgetWhileHandoffsComplete(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			sts := testStatefulSet()
-			sts.Spec.Replicas = ptr.To(int32(replicas))
+			sts.Spec.Replicas = new(int32(replicas))
 			sts.Status.ReadyReplicas = replicas
 			if !tt.finishingPodReady {
 				sts.Status.ReadyReplicas--

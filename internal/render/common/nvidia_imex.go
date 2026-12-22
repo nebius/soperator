@@ -2,7 +2,6 @@ package common
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 
 	"nebius.ai/slurm-operator/internal/consts"
 )
@@ -47,7 +46,7 @@ func renderVolumeNvidiaIMEXCLI(name string) corev1.Volume {
 		VolumeSource: corev1.VolumeSource{
 			HostPath: &corev1.HostPathVolumeSource{
 				Path: consts.NvidiaIMEXCLIHostPath,
-				Type: ptr.To(corev1.HostPathFileOrCreate),
+				Type: new(corev1.HostPathFileOrCreate),
 			},
 		},
 	}
@@ -59,7 +58,7 @@ func renderVolumeNvidiaIMEXConfig(name string) corev1.Volume {
 		VolumeSource: corev1.VolumeSource{
 			HostPath: &corev1.HostPathVolumeSource{
 				Path: consts.NvidiaIMEXConfigHostPath,
-				Type: ptr.To(corev1.HostPathDirectoryOrCreate),
+				Type: new(corev1.HostPathDirectoryOrCreate),
 			},
 		},
 	}

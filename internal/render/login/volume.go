@@ -175,7 +175,7 @@ func renderVolumeSshdConfigs(sshdConfigMapName string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: sshdConfigMapName,
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}
@@ -199,7 +199,7 @@ func renderVolumeUserIsolation(clusterName string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: naming.BuildConfigMapUserIsolationName(clusterName),
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}

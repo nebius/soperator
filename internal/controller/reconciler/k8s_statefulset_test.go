@@ -367,9 +367,6 @@ func TestAdvancedStatefulSetPatchUpdatesTopLevelMetadata(t *testing.T) {
 	}
 }
 
-//go:fix inline
-func ptrIntOrString(v intstr.IntOrString) *intstr.IntOrString { return new(v) }
-
 func TestStatefulSetPatchCopiesPVCDeletionPolicy(t *testing.T) {
 	existing := &appsv1.StatefulSet{
 		Spec: appsv1.StatefulSetSpec{

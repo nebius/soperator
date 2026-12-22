@@ -8,7 +8,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -214,7 +213,7 @@ func RenderVolumeMungeKey(clusterName string) corev1.Volume {
 					{
 						Key:  consts.SecretMungeKeyFileName,
 						Path: consts.SecretMungeKeyFileName,
-						Mode: ptr.To(consts.SecretMungeKeyFileMode),
+						Mode: new(consts.SecretMungeKeyFileMode),
 					},
 				},
 				DefaultMode: new(DefaultFileMode),
@@ -311,7 +310,7 @@ func RenderVolumeRESTJWTKey(clusterName string) corev1.Volume {
 					{
 						Key:  consts.SecretRESTJWTKeyFileName,
 						Path: consts.SecretRESTJWTKeyFileName,
-						Mode: ptr.To(consts.SecretRESTJWTKeyFileMode),
+						Mode: new(consts.SecretRESTJWTKeyFileMode),
 					},
 				},
 				DefaultMode: new(DefaultFileMode),
@@ -375,32 +374,32 @@ func RenderVolumeSshdKeys(sshdKeysSecretName string) corev1.Volume {
 					{
 						Key:  consts.SecretSshdECDSAKeyName,
 						Path: consts.SecretSshdECDSAKeyName,
-						Mode: ptr.To(consts.SecretSshdKeysPrivateFileMode),
+						Mode: new(consts.SecretSshdKeysPrivateFileMode),
 					},
 					{
 						Key:  consts.SecretSshdECDSAPubKeyName,
 						Path: consts.SecretSshdECDSAPubKeyName,
-						Mode: ptr.To(consts.SecretSshdKeysPublicFileMode),
+						Mode: new(consts.SecretSshdKeysPublicFileMode),
 					},
 					{
 						Key:  consts.SecretSshdECDSA25519KeyName,
 						Path: consts.SecretSshdECDSA25519KeyName,
-						Mode: ptr.To(consts.SecretSshdKeysPrivateFileMode),
+						Mode: new(consts.SecretSshdKeysPrivateFileMode),
 					},
 					{
 						Key:  consts.SecretSshdECDSA25519PubKeyName,
 						Path: consts.SecretSshdECDSA25519PubKeyName,
-						Mode: ptr.To(consts.SecretSshdKeysPublicFileMode),
+						Mode: new(consts.SecretSshdKeysPublicFileMode),
 					},
 					{
 						Key:  consts.SecretSshdRSAKeyName,
 						Path: consts.SecretSshdRSAKeyName,
-						Mode: ptr.To(consts.SecretSshdKeysPrivateFileMode),
+						Mode: new(consts.SecretSshdKeysPrivateFileMode),
 					},
 					{
 						Key:  consts.SecretSshdRSAPubKeyName,
 						Path: consts.SecretSshdRSAPubKeyName,
-						Mode: ptr.To(consts.SecretSshdKeysPublicFileMode),
+						Mode: new(consts.SecretSshdKeysPublicFileMode),
 					},
 				},
 				DefaultMode: new(DefaultFileMode),
@@ -548,7 +547,7 @@ func RenderVolumeSSSDConf(secretName string) corev1.Volume {
 		VolumeSource: corev1.VolumeSource{
 			Secret: &corev1.SecretVolumeSource{
 				SecretName:  secretName,
-				DefaultMode: ptr.To(consts.SecretSSSDConfFileMode),
+				DefaultMode: new(consts.SecretSSSDConfFileMode),
 			},
 		},
 	}

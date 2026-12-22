@@ -12,7 +12,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -48,7 +47,7 @@ func TestReconcileWorkerDisruptionBudgetLifecycle(t *testing.T) {
 	assert.Equal(t, version, pdb.ResourceVersion)
 
 	pdb.Spec.MaxUnavailable = new(intstr.FromInt32(1))
-	pdb.Spec.UnhealthyPodEvictionPolicy = ptr.To(policyv1.AlwaysAllow)
+	pdb.Spec.UnhealthyPodEvictionPolicy = new(policyv1.AlwaysAllow)
 	require.NoError(t, r.Update(ctx, pdb))
 	require.NoError(t, r.reconcilePodDisruptionBudget(ctx, owner, nodeSet))
 	require.NoError(t, r.Get(ctx, key, pdb))

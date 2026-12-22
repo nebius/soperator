@@ -13,7 +13,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 )
 
 func TestExpectedScrapePoolsUseKubernetesSelectorsAndPorts(t *testing.T) {
@@ -41,7 +40,7 @@ func TestExpectedScrapePoolsUseKubernetesSelectorsAndPorts(t *testing.T) {
 			Containers: []corev1.Container{{Ports: []corev1.ContainerPort{{Name: "metrics", ContainerPort: 8088}}}},
 			InitContainers: []corev1.Container{
 				{
-					RestartPolicy: ptr.To(corev1.ContainerRestartPolicyAlways),
+					RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 					Ports:         []corev1.ContainerPort{{Name: "node-exporter", ContainerPort: 9100}},
 				},
 				{Ports: []corev1.ContainerPort{{Name: "node-exporter", ContainerPort: 9101}}},

@@ -9,7 +9,6 @@ import (
 	api "github.com/SlinkyProject/slurm-client/api/v0044"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"k8s.io/utils/ptr"
 )
 
 func TestJobFromAPI(t *testing.T) {
@@ -448,7 +447,7 @@ func TestJobFromAccountingAPI_RunningProjectsEndTime(t *testing.T) {
 
 	apiJob := runningJobWithTimeLimit(t, start, &api.V0044Uint32NoValStruct{
 		Set:    new(true),
-		Number: ptr.To(limitMinutes),
+		Number: new(limitMinutes),
 	})
 
 	got, err := JobFromAccountingAPI(apiJob)

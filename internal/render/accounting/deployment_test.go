@@ -8,7 +8,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -138,7 +137,7 @@ func TestRenderDeploymentIdentityResolution(t *testing.T) {
 			assert.Equal(t, controller.ContainerSSSD.CustomEnv, sssd.Env)
 			assert.Equal(t, controller.ContainerSSSD.Resources, sssd.Resources.Requests)
 			assert.Equal(t, controller.ContainerSSSD.ReadinessProbe, sssd.ReadinessProbe)
-			assert.Equal(t, ptr.To(corev1.ContainerRestartPolicyAlways), sssd.RestartPolicy)
+			assert.Equal(t, new(corev1.ContainerRestartPolicyAlways), sssd.RestartPolicy)
 			assert.Contains(t, slurmdbd.Env, corev1.EnvVar{Name: "SOPERATOR_SSSD_ENABLED", Value: "true"})
 			require.NotNil(t, volumes[consts.VolumeNameSSSDSocket].EmptyDir)
 			require.NotNil(t, volumes[consts.VolumeNameSSSDConf].Secret)
