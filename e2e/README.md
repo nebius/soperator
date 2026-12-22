@@ -515,6 +515,12 @@ Requirements can restrict worker kind, NodeSet, names, Docker support and idle
 state. To reserve a whole NodeSet, pass all its logical worker names together.
 An existing reservation does not expand when the NodeSet scales.
 
+`AcquireAny` refreshes ordered alternative requirements on each retry and reserves
+one complete available set. Generic rollouts use it to prefer an available CPU
+NodeSet and immediately fall back to GPU capacity when CPU sets are unavailable.
+Their topology checks run only for available candidates; assertion baselines are
+refreshed after acquisition.
+
 Within a scope, `PickWorkers`, `PickCPUWorkers` and `PickGPUWorkers` acquire
 workers and wait for unavailable configured capacity. Outside a scope they
 select immediately. Snapshot selection is always read-only. Insufficient

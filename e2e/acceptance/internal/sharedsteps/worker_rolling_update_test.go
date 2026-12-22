@@ -328,6 +328,7 @@ type rolloutWorkersRuntime struct {
 	nodes                []corev1.Node
 	kubeResponses        map[string]string
 	instanceIDs          map[string]string
+	states               map[string]string
 	submissions          []string
 	local                func(...string) (string, error)
 	afterKubeRead        func(...string)
@@ -951,6 +952,9 @@ func (r *rolloutWorkersRuntime) Controller() framework.CommandScope {
 						if ordinal == 0 || ordinal == 3 {
 							state = "IDLE+CLOUD"
 						}
+					}
+					if value := r.states[name]; value != "" {
+						state = value
 					}
 					records = append(records, "NodeName="+name+" State="+state+" InstanceId="+r.instanceID(name))
 				}

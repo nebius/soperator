@@ -2,6 +2,8 @@ package framework
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -186,4 +188,124 @@ func TestAcquisitionTimeoutDoesNotReportParkedWorkersAsUnexpected(t *testing.T) 
 		require.NoError(t, FinishWorkerReservation(ctx, runtime))
 		require.NoError(t, FinishWorkerReservation(owner, runtime))
 	})
+}
+
+func rolloutAlternativesRuntime() *reservationRuntime {
+	runtime := newReservationRuntime()
+	runtime.authority.nodeSets = `{"items":[{"metadata":{"name":"cpu-a"},"spec":{"replicas":2}},{"metadata":{"name":"cpu-b"},"spec":{"replicas":3}},{"metadata":{"name":"gpu"},"spec":{"replicas":2,"gpu":{"enabled":true}}}]}`
+	runtime.authority.states = map[string]string{
+		"cpu-a-0": "IDLE", "cpu-a-1": "IDLE",
+		"cpu-b-0": "IDLE", "cpu-b-1": "IDLE", "cpu-b-2": "IDLE",
+		"gpu-0": "IDLE", "gpu-1": "IDLE",
+	}
+	return runtime
+}
+
+func rolloutAlternatives(context.Context) ([]WorkerRequirements, error) {
+	return []WorkerRequirements{
+		{NodeSet: "cpu-a", Names: []string{"cpu-a-0", "cpu-a-1"}, Count: 2, Idle: true},
+		{NodeSet: "cpu-b", Names: []string{"cpu-b-0", "cpu-b-1", "cpu-b-2"}, Count: 3, Idle: true},
+		{NodeSet: "gpu", Names: []string{"gpu-0", "gpu-1"}, Count: 2, Idle: true},
+	}, nil
+}
+
+func TestAcquireAnySelectsAnAvailableCompleteAlternative(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		busy        []string
+		held        []string
+		unsupported string
+		want        []string
+	}{
+		{name: "CPU preference", want: []string{"cpu-a-0", "cpu-a-1"}},
+		{name: "another complete CPU set", busy: []string{"cpu-a-0"}, want: []string{"cpu-b-0", "cpu-b-1", "cpu-b-2"}},
+		{name: "GPU fallback without waiting", busy: []string{"cpu-a-0", "cpu-b-0"}, want: []string{"gpu-0", "gpu-1"}},
+		{name: "another reservation owns CPU", held: []string{"cpu-a-0", "cpu-a-1"}, want: []string{"cpu-b-0", "cpu-b-1", "cpu-b-2"}},
+		{name: "unsupported CPU topology", unsupported: "cpu-a", want: []string{"cpu-b-0", "cpu-b-1", "cpu-b-2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := rolloutAlternativesRuntime()
+			if len(tc.held) > 0 {
+				owner := acquireNative(t, runtime, NewReservationManager(), tc.held...)
+				t.Cleanup(func() { require.NoError(t, FinishWorkerReservation(owner, runtime)) })
+			}
+			for _, name := range tc.busy {
+				runtime.authority.states[name] = "ALLOCATED"
+			}
+			ctx := WithWorkerReservation(t.Context(), NewReservationManager(), t.Name())
+			selector := NewWorkerSelector(NewKubectlClient(runtime), NewSlurmClient(runtime), "soperator")
+			workers, err := selector.AcquireAny(ctx, rolloutAlternatives, func(_ context.Context, needs WorkerRequirements) (bool, error) {
+				for _, name := range needs.Names {
+					assert.NotContains(t, tc.busy, name, "do not probe another scenario's unavailable workers")
+					assert.NotContains(t, tc.held, name)
+				}
+				return needs.NodeSet != tc.unsupported, nil
+			})
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.want, WorkerNames(workers))
+			require.NoError(t, FinishWorkerReservation(ctx, runtime))
+		})
+	}
+}
+
+func TestAcquireAnyRefreshesAlternativesWithoutPartialReservations(t *testing.T) {
+	for _, cancelWait := range []bool{false, true} {
+		t.Run(fmt.Sprint(cancelWait), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				runtime := rolloutAlternativesRuntime()
+				for _, name := range []string{"cpu-a-1", "cpu-b-1", "gpu-1"} {
+					runtime.authority.states[name] = "ALLOCATED"
+				}
+				ctx, cancel := context.WithCancel(WithWorkerReservation(t.Context(), NewReservationManager(), t.Name()))
+				defer cancel()
+				selector := NewWorkerSelector(NewKubectlClient(runtime), NewSlurmClient(runtime), "soperator")
+				done := make(chan workerSelectionResult, 1)
+				var sparse bool
+				go func() {
+					workers, err := selector.AcquireAny(ctx, func(ctx context.Context) ([]WorkerRequirements, error) {
+						choices, err := rolloutAlternatives(ctx)
+						runtime.authority.mu.Lock()
+						if sparse {
+							choices[0].Names = []string{"cpu-a-0", "cpu-a-2"}
+						}
+						runtime.authority.mu.Unlock()
+						return choices, err
+					}, nil)
+					done <- workerSelectionResult{workers: workers, err: err}
+				}()
+				synctest.Wait()
+				runtime.authority.mu.Lock()
+				assert.Empty(t, runtime.authority.leases, "free workers in different NodeSets must not form a partial allocation")
+				if !cancelWait {
+					sparse = true
+					runtime.authority.states["cpu-a-2"] = "IDLE"
+				}
+				runtime.authority.mu.Unlock()
+				if cancelWait {
+					cancel()
+				}
+				result := <-done
+				if cancelWait {
+					require.ErrorIs(t, result.err, context.Canceled)
+					assert.Empty(t, runtime.authority.leases)
+				} else {
+					require.NoError(t, result.err)
+					assert.ElementsMatch(t, []string{"cpu-a-0", "cpu-a-2"}, WorkerNames(result.workers))
+				}
+				require.NoError(t, FinishWorkerReservation(ctx, runtime))
+			})
+		})
+	}
+}
+
+func TestAcquireAnyDoesNotHideEligibilityErrors(t *testing.T) {
+	runtime := rolloutAlternativesRuntime()
+	ctx := WithWorkerReservation(t.Context(), NewReservationManager(), t.Name())
+	selector := NewWorkerSelector(NewKubectlClient(runtime), NewSlurmClient(runtime), "soperator")
+	_, err := selector.AcquireAny(ctx, rolloutAlternatives, func(context.Context, WorkerRequirements) (bool, error) {
+		return false, errors.New("provider state is unreadable")
+	})
+	require.ErrorContains(t, err, "provider state is unreadable")
+	assert.Empty(t, runtime.authority.leases)
+	require.NoError(t, FinishWorkerReservation(ctx, runtime))
 }
