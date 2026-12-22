@@ -986,7 +986,7 @@ func (s *SystemSettings) runLoginSSH(ctx context.Context, command string) (strin
 		framework.ShellQuote("127.0.0.1"),
 		framework.ShellQuote(command),
 	)
-	output, err := s.runtime.Jail().RunWithDefaultRetry(ctx, sshCommand)
+	output, err := framework.Login(s.runtime).RunWithDefaultRetry(ctx, sshCommand)
 	if err != nil {
 		return "", fmt.Errorf("collect settings over SSH from login node: %w", err)
 	}

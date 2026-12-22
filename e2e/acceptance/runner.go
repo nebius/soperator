@@ -122,7 +122,18 @@ func (r *Runner) Run(ctx context.Context) error {
 	return r.runConfiguredSuites(ctx, info, r.runtime, r.suites)
 }
 
-func (r *Runner) runConfiguredSuites(ctx context.Context, info *framework.ClusterInfo, runtime framework.Runtime, suites []SuiteConfig) error {
+func (r *Runner) runConfiguredSuites(ctx context.Context, info *framework.ClusterInfo, runtime framework.Runtime, suites []SuiteConfig) (result error) {
+	ctx = framework.WithLoginCoordination(ctx)
+	world, _ := runtime.(*world)
+	var commands *commandPod
+	defer func() {
+		if commands != nil {
+			result = errors.Join(result, commands.cleanup(ctx))
+		}
+		if world != nil {
+			world.commands = nil
+		}
+	}()
 	for _, suite := range suites {
 		if suite.WorkerReservations {
 			ctx = context.WithValue(ctx, reservationManagerContextKey{}, framework.NewReservationManager())
@@ -142,7 +153,38 @@ func (r *Runner) runConfiguredSuites(ctx context.Context, info *framework.Cluste
 			continue
 		}
 		selectedSuites++
-		if err := r.runSuite(ctx, info, runtime, suite, features); err != nil {
+		selected, err := (godog.TestSuite{Options: &godog.Options{
+			FS: suite.Source.FS, Paths: features, Tags: r.suiteTagFilter(suite),
+		}}).RetrieveFeatures()
+		if err != nil {
+			failures = append(failures, fmt.Errorf("filter suite %q scenarios: %w", suite.Name, err))
+			continue
+		}
+		var hasScenarios bool
+		for _, feature := range selected {
+			hasScenarios = hasScenarios || len(feature.Pickles) > 0
+		}
+		if !hasScenarios {
+			continue
+		}
+		if world != nil {
+			world.commands = nil
+			if suite.StableCommands {
+				if commands == nil {
+					commands = &commandPod{runtime: world, cluster: r.slurmClusterName}
+				}
+				world.commands = commands
+				if _, err := commands.ensure(ctx); err != nil {
+					failures = append(failures, fmt.Errorf("suite %q command endpoint: %w", suite.Name, err))
+					continue
+				}
+			}
+		}
+		suiteRuntime := runtime
+		if runtime != nil {
+			suiteRuntime = loginRuntime{Runtime: runtime, stableCommands: world != nil && suite.StableCommands}
+		}
+		if err := r.runSuite(ctx, info, suiteRuntime, suite, features); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -232,6 +274,7 @@ func normalizeSuites(suites []SuiteConfig) ([]SuiteConfig, error) {
 			ExcludeManual:      suite.ExcludeManual,
 			Concurrency:        suite.Concurrency,
 			WorkerReservations: suite.WorkerReservations,
+			StableCommands:     suite.StableCommands,
 		})
 	}
 	return out, nil
@@ -320,6 +363,7 @@ func (r *Runner) initializeSuiteScenario(
 	recordCleanupFailure func(string, error),
 ) {
 	sc.Before(func(ctx context.Context, scenario *godog.Scenario) (context.Context, error) {
+		ctx = framework.WithScenarioLoginAccess(ctx)
 		ctx = framework.WithReservationOptions(ctx, r.reservationOptions)
 		ctx = framework.WithWorkerAcquireTimeout(ctx, r.workerAcquireTimeout)
 		ctx = framework.WithWorkerCleanupTimeout(ctx, r.workerCleanupTimeout)
@@ -341,6 +385,7 @@ func (r *Runner) initializeSuiteScenario(
 		register(sc, info, runtime)
 	}
 	sc.After(func(ctx context.Context, scenario *godog.Scenario, scenarioErr error) (context.Context, error) {
+		defer framework.FinishLoginAccess(ctx)
 		original, _ := ctx.Value(scenarioErrorContextKey{}).(scenarioError)
 		cleanupErr := nonSkipError(cleanupHookError(scenarioErr, original.err))
 		framework.RecordWorkerCleanupError(ctx, cleanupErr)

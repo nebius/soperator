@@ -33,6 +33,9 @@ type loginWorkload struct {
 }
 
 func (s *loginWorkload) loginStatefulSet(ctx context.Context) (kubeobjects.LoginStatefulSet, error) {
+	if err := framework.AcquireLoginRead(ctx); err != nil {
+		return kubeobjects.LoginStatefulSet{}, err
+	}
 	var statefulSets kubeobjects.LoginStatefulSetList
 	if err := s.kubectl.GetJSON(ctx, &statefulSets,
 		"get", kruiseStatefulSetResource,
@@ -48,6 +51,9 @@ func (s *loginWorkload) loginStatefulSet(ctx context.Context) (kubeobjects.Login
 }
 
 func (s *loginWorkload) loginPods(ctx context.Context) ([]corev1.Pod, error) {
+	if err := framework.AcquireLoginRead(ctx); err != nil {
+		return nil, err
+	}
 	var pods corev1.PodList
 	if err := s.kubectl.GetJSON(ctx, &pods,
 		"get", "pods", "-n", framework.SoperatorNamespace,

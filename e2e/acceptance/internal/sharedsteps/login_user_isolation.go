@@ -376,7 +376,7 @@ func (s *LoginUserIsolation) installMemoryProbe(ctx context.Context) error {
 	command := "install -d -m 0755 " + framework.ShellQuote(s.workdir) +
 		" && printf %s " + framework.ShellQuote(loginMemoryProbe) + " > " + framework.ShellQuote(path.Join(s.workdir, "probe.py")) +
 		" && chmod 0644 " + framework.ShellQuote(path.Join(s.workdir, "probe.py"))
-	if _, err := s.runtime.Jail().Run(ctx, command); err != nil {
+	if _, err := framework.Login(s.runtime).Run(ctx, command); err != nil {
 		return fmt.Errorf("install login memory probe: %w", err)
 	}
 	return nil
@@ -448,7 +448,7 @@ func validateLoginMemoryEvents(events map[string]int64) error {
 
 func (s *LoginUserIsolation) startMemoryProcess(ctx context.Context, user, action, directory string, args ...string) error {
 	prepare := "install -d -m 0700 -o " + framework.ShellQuote(user) + " -- " + framework.ShellQuote(directory)
-	if _, err := s.runtime.Jail().Run(ctx, prepare); err != nil {
+	if _, err := framework.Login(s.runtime).Run(ctx, prepare); err != nil {
 		return fmt.Errorf("prepare login memory directory %s: %w", directory, err)
 	}
 	command := "nohup setsid " + s.probeCommand(action, append([]string{directory}, args...)...) +
@@ -466,13 +466,13 @@ func (s *LoginUserIsolation) holdNeighborMemory(ctx context.Context) error {
 	}
 	if err := s.runtime.WaitFor(ctx, "neighboring user holds 128Mi", time.Minute, framework.DefaultPollInterval,
 		func(waitCtx context.Context) (bool, error) {
-			_, err := s.runtime.Jail().Run(waitCtx, "test -s "+framework.ShellQuote(path.Join(directory, "ready")))
+			_, err := framework.Login(s.runtime).Run(waitCtx, "test -s "+framework.ShellQuote(path.Join(directory, "ready")))
 			return err == nil, err
 		}); err != nil {
 		diagnosticsCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		logPath := framework.ShellQuote(path.Join(directory, "hold.log"))
-		diagnostics, diagnosticsErr := s.runtime.Jail().Run(diagnosticsCtx,
+		diagnostics, diagnosticsErr := framework.Login(s.runtime).Run(diagnosticsCtx,
 			"ls -ld -- "+framework.ShellQuote(s.workdir)+" "+framework.ShellQuote(directory)+
 				" 2>&1; if [ -f "+logPath+" ]; then tail -n 50 -- "+logPath+" 2>&1; fi")
 		s.record("neighbor_holder_diagnostics", diagnostics)
@@ -579,7 +579,7 @@ func (s *LoginUserIsolation) checkNeighborMemory(ctx context.Context) error {
 	defer stop()
 	err := s.runtime.WaitFor(pollCtx, "neighboring login process verifies its memory", time.Minute, framework.DefaultPollInterval,
 		func(waitCtx context.Context) (bool, error) {
-			output, err := s.runtime.Jail().Run(waitCtx, s.probeCommand("survivor", path.Join(s.workdir, loginMemorySecondUser)))
+			output, err := framework.Login(s.runtime).Run(waitCtx, s.probeCommand("survivor", path.Join(s.workdir, loginMemorySecondUser)))
 			if err != nil {
 				return false, err
 			}
@@ -779,7 +779,7 @@ func (s *LoginUserIsolation) sshProbe(ctx context.Context, user, action, reportK
 }
 
 func (s *LoginUserIsolation) rootProbe(ctx context.Context, action, reportKey string, target any, args ...string) error {
-	output, err := s.runtime.Jail().Run(ctx, s.probeCommand(action, args...))
+	output, err := framework.Login(s.runtime).Run(ctx, s.probeCommand(action, args...))
 	if err != nil {
 		return fmt.Errorf("run login memory %s root probe: %w", action, err)
 	}
@@ -835,11 +835,11 @@ func (s *LoginUserIsolation) CleanupAndReset(ctx context.Context) {
 	if s.workdir != "" {
 		for _, user := range []string{loginMemoryFirstUser, loginMemorySecondUser} {
 			command := "pkill -u " + framework.ShellQuote(user) + " -f " + framework.ShellQuote(s.workdir) + " 2>/dev/null || true"
-			if _, err := s.runtime.Jail().Run(cleanupCtx, command); err != nil {
+			if _, err := framework.Login(s.runtime).Run(cleanupCtx, command); err != nil {
 				s.runtime.Logf("Cleanup login memory processes for %s: %v", user, err)
 			}
 		}
-		if _, err := s.runtime.Jail().Run(cleanupCtx, "rm -rf -- "+framework.ShellQuote(s.workdir)); err != nil {
+		if _, err := framework.Login(s.runtime).Run(cleanupCtx, "rm -rf -- "+framework.ShellQuote(s.workdir)); err != nil {
 			s.runtime.Logf("Cleanup login memory directory %s: %v", s.workdir, err)
 		}
 	}

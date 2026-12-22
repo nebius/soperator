@@ -3,6 +3,7 @@ package sharedsteps
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -58,6 +59,11 @@ func (s *Tailscale) RegisterSteps(sc *godog.ScenarioContext) {
 }
 
 func (s *Tailscale) CleanupAndReset(ctx context.Context) {
+	if s.restartedPodUID != "" {
+		if err := s.waitForRestartedLogin(ctx); err != nil {
+			reportCleanupErrorf(ctx, s.runtime, "recover Tailscale login pod: %w", err)
+		}
+	}
 	s.loginPods = nil
 	s.stateSecretUIDs = nil
 	s.restartedPod = corev1.Pod{}
@@ -73,7 +79,7 @@ func (s *Tailscale) tailscaleIsEnabledOnLoginPods(ctx context.Context) error {
 		s.runtime.Logf("Tailscale is not configured on login pods; skipping scenario")
 		return godog.ErrSkip
 	}
-	return nil
+	return framework.AcquireLoginMutation(ctx)
 }
 
 func (s *Tailscale) discoverTailscaleLoginPods(ctx context.Context) error {
@@ -143,14 +149,41 @@ func (s *Tailscale) restartOneTailscaleLoginPod(ctx context.Context) error {
 
 	pod := s.loginPods[0]
 	s.restartedPodUID = pod.UID
-	if _, err := s.runtime.Kubectl().Run(ctx,
+	if output, err := s.runtime.Kubectl().Run(ctx,
 		"delete", "pod", pod.Name,
 		"-n", framework.SoperatorNamespace,
 		"--wait=false",
 	); err != nil {
+		if tailscaleDeleteRejected(output, err) {
+			s.restartedPodUID = ""
+		}
 		return fmt.Errorf("restart Tailscale login pod %s: %w", pod.Name, err)
 	}
 
+	return s.waitForRestartedLogin(ctx)
+}
+
+// Only an explicit API rejection proves that a failed client request cannot
+// delete the Pod later. Opaque and transport failures retain the replacement wait.
+func tailscaleDeleteRejected(output string, err error) bool {
+	if output != "" || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var command *framework.CommandError
+	if !errors.As(err, &command) || command.Name != "kubectl" {
+		return false
+	}
+	message := strings.TrimSpace(command.Stderr)
+	for _, reason := range []string{"Forbidden", "Unauthorized", "BadRequest", "Invalid", "MethodNotAllowed", "Conflict"} {
+		if strings.HasPrefix(message, "Error from server ("+reason+"):") {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Tailscale) waitForRestartedLogin(ctx context.Context) error {
+	pod := s.loginPods[0]
 	return s.runtime.WaitFor(ctx, fmt.Sprintf("Tailscale login pod %s restarted and ready", pod.Name),
 		tailscaleRestartTimeout, 2*time.Second,
 		func(waitCtx context.Context) (bool, error) {
@@ -163,7 +196,7 @@ func (s *Tailscale) restartOneTailscaleLoginPod(ctx context.Context) error {
 			if current.UID == s.restartedPodUID {
 				return false, fmt.Errorf("login pod %s still has UID %s", pod.Name, current.UID)
 			}
-			if current.Status.Phase != corev1.PodRunning || !kubeobjects.PodReady(current) {
+			if current.DeletionTimestamp != nil || current.Status.Phase != corev1.PodRunning || !kubeobjects.PodReady(current) {
 				return false, fmt.Errorf("login pod %s phase=%s ready=%t", current.Name, current.Status.Phase, kubeobjects.PodReady(current))
 			}
 			if err := validateTailscaleSidecar(current); err != nil {
