@@ -40,7 +40,7 @@
     - nccl_tests
     - dcgmi
     - nvtop
-    # Remove this migration after the 6.0 upgrade cycle.
+    # TODO: Remove the docker_cli_migration role after Soperator 7.0 is released.
     - role: docker_cli_migration
       when: docker_cli_migration_enabled | default(true) | bool
       tags:
