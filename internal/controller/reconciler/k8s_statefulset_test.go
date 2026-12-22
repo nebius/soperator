@@ -266,18 +266,18 @@ func TestAdvancedStatefulSetPatchCopiesScaleStrategy(t *testing.T) {
 	}{
 		{
 			name:     "absolute MaxUnavailable is propagated",
-			existing: &kruisev1b1.StatefulSetScaleStrategy{MaxUnavailable: ptrIntOrString(intstr.FromInt32(100))},
-			desired:  &kruisev1b1.StatefulSetScaleStrategy{MaxUnavailable: ptrIntOrString(intstr.FromInt32(500))},
+			existing: &kruisev1b1.StatefulSetScaleStrategy{MaxUnavailable: new(intstr.FromInt32(100))},
+			desired:  &kruisev1b1.StatefulSetScaleStrategy{MaxUnavailable: new(intstr.FromInt32(500))},
 		},
 		{
 			name:     "percentage MaxUnavailable is propagated",
-			existing: &kruisev1b1.StatefulSetScaleStrategy{MaxUnavailable: ptrIntOrString(intstr.FromString("5%"))},
-			desired:  &kruisev1b1.StatefulSetScaleStrategy{MaxUnavailable: ptrIntOrString(intstr.FromString("25%"))},
+			existing: &kruisev1b1.StatefulSetScaleStrategy{MaxUnavailable: new(intstr.FromString("5%"))},
+			desired:  &kruisev1b1.StatefulSetScaleStrategy{MaxUnavailable: new(intstr.FromString("25%"))},
 		},
 		{
 			name:     "newly set ScaleStrategy is populated",
 			existing: nil,
-			desired:  &kruisev1b1.StatefulSetScaleStrategy{MaxUnavailable: ptrIntOrString(intstr.FromInt32(500))},
+			desired:  &kruisev1b1.StatefulSetScaleStrategy{MaxUnavailable: new(intstr.FromInt32(500))},
 		},
 	}
 
@@ -367,7 +367,8 @@ func TestAdvancedStatefulSetPatchUpdatesTopLevelMetadata(t *testing.T) {
 	}
 }
 
-func ptrIntOrString(v intstr.IntOrString) *intstr.IntOrString { return &v }
+//go:fix inline
+func ptrIntOrString(v intstr.IntOrString) *intstr.IntOrString { return new(v) }
 
 func TestStatefulSetPatchCopiesPVCDeletionPolicy(t *testing.T) {
 	existing := &appsv1.StatefulSet{

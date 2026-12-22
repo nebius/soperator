@@ -9,7 +9,6 @@ import (
 	api "github.com/SlinkyProject/slurm-client/api/v0044"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"k8s.io/utils/ptr"
 )
 
 func TestNodeFromAPI(t *testing.T) {
@@ -36,14 +35,14 @@ func TestNodeFromAPI(t *testing.T) {
 				Address:             "10.0.0.1",
 				BootTime:            time.Unix(1747752894, 0),
 				Comment:             "comment",
-				CPUs:                ptr.To(int32(16)),
-				AllocCPUs:           ptr.To(int32(0)),
-				AllocIdleCPUs:       ptr.To(int32(16)),
-				EffectiveCPUs:       ptr.To(int32(16)),
-				AllocMemoryMB:       ptr.To(int64(0)),
-				RealMemoryMB:        ptr.To(int64(191356)),
-				FreeMemoryMB:        ptr.To(int64(168840)),
-				SpecializedMemoryMB: ptr.To(int64(0)),
+				CPUs:                new(int32(16)),
+				AllocCPUs:           new(int32(0)),
+				AllocIdleCPUs:       new(int32(16)),
+				EffectiveCPUs:       new(int32(16)),
+				AllocMemoryMB:       new(int64(0)),
+				RealMemoryMB:        new(int64(191356)),
+				FreeMemoryMB:        new(int64(168840)),
+				SpecializedMemoryMB: new(int64(0)),
 			},
 			wantErr: false,
 		},

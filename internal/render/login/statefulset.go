@@ -150,8 +150,8 @@ func renderUpdateStrategy(login *values.SlurmLogin) (kruisev1b1.StatefulSetUpdat
 			RollingUpdate: &kruisev1b1.RollingUpdateStatefulSetStrategy{
 				MaxUnavailable:  &login.StatefulSet.MaxUnavailable,
 				PodUpdatePolicy: kruisev1b1.RecreatePodUpdateStrategyType,
-				Partition:       ptr.To(int32(0)),
-				MinReadySeconds: ptr.To(int32(0)),
+				Partition:       new(int32(0)),
+				MinReadySeconds: new(int32(0)),
 			},
 		}, nil
 	default:

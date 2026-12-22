@@ -159,12 +159,12 @@ func TestIsEphemeralNodesEnabled(t *testing.T) {
 		},
 		{
 			name:           "false ephemeralNodes returns false",
-			ephemeralNodes: ptrBool(false),
+			ephemeralNodes: new(false),
 			expected:       false,
 		},
 		{
 			name:           "true ephemeralNodes returns true",
-			ephemeralNodes: ptrBool(true),
+			ephemeralNodes: new(true),
 			expected:       true,
 		},
 	}
@@ -180,6 +180,7 @@ func TestIsEphemeralNodesEnabled(t *testing.T) {
 	}
 }
 
+//go:fix inline
 func ptrBool(b bool) *bool {
-	return &b
+	return new(b)
 }

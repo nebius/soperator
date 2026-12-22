@@ -143,7 +143,7 @@ func TestRenderDeploymentIdentityResolution(t *testing.T) {
 			require.NotNil(t, volumes[consts.VolumeNameSSSDSocket].EmptyDir)
 			require.NotNil(t, volumes[consts.VolumeNameSSSDConf].Secret)
 			assert.Equal(t, tt.secretName, volumes[consts.VolumeNameSSSDConf].Secret.SecretName)
-			assert.Equal(t, ptr.To(int32(0600)), volumes[consts.VolumeNameSSSDConf].Secret.DefaultMode)
+			assert.Equal(t, new(int32(0600)), volumes[consts.VolumeNameSSSDConf].Secret.DefaultMode)
 			for _, container := range []corev1.Container{slurmdbd, *sssd} {
 				assert.Contains(t, container.VolumeMounts, corev1.VolumeMount{
 					Name: consts.VolumeNameSSSDSocket, MountPath: "/var/lib/sss/pipes",

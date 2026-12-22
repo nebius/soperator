@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 )
@@ -26,7 +25,7 @@ func TestBuildPAMSlurmAdoptFrom(t *testing.T) {
 
 	t.Run("preserves configuration", func(t *testing.T) {
 		config := &slurmv1.PAMSlurmAdopt{
-			Enabled:      ptr.To(true),
+			Enabled:      new(true),
 			ExemptUsers:  []string{"service-user"},
 			ExemptGroups: []string{"cluster-admins"},
 		}
@@ -44,7 +43,7 @@ func TestBuildPAMSlurmAdoptFrom(t *testing.T) {
 	})
 
 	t.Run("preserves explicit disabled configuration", func(t *testing.T) {
-		result := buildPAMSlurmAdoptFrom(&slurmv1.PAMSlurmAdopt{Enabled: ptr.To(false)})
+		result := buildPAMSlurmAdoptFrom(&slurmv1.PAMSlurmAdopt{Enabled: new(false)})
 
 		assert.False(t, result.Enabled)
 	})

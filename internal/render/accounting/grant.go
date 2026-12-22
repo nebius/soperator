@@ -5,7 +5,6 @@ import (
 
 	mariadbv1alpha1 "github.com/mariadb-operator/mariadb-operator/v25/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	"nebius.ai/slurm-operator/internal/consts"
 	"nebius.ai/slurm-operator/internal/naming"
@@ -46,7 +45,7 @@ func RenderMariaDbGrant(
 			Username:    consts.MariaDbUsername,
 			Table:       consts.MariaDbTable,
 			GrantOption: true,
-			Host:        ptr.To("%"),
+			Host:        new("%"),
 			SQLTemplate: mariadbv1alpha1.SQLTemplate{
 				RequeueInterval: &metav1.Duration{
 					Duration: 30,

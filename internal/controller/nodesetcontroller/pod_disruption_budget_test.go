@@ -47,7 +47,7 @@ func TestReconcileWorkerDisruptionBudgetLifecycle(t *testing.T) {
 	require.NoError(t, r.Get(ctx, key, pdb))
 	assert.Equal(t, version, pdb.ResourceVersion)
 
-	pdb.Spec.MaxUnavailable = ptr.To(intstr.FromInt32(1))
+	pdb.Spec.MaxUnavailable = new(intstr.FromInt32(1))
 	pdb.Spec.UnhealthyPodEvictionPolicy = ptr.To(policyv1.AlwaysAllow)
 	require.NoError(t, r.Update(ctx, pdb))
 	require.NoError(t, r.reconcilePodDisruptionBudget(ctx, owner, nodeSet))
@@ -72,7 +72,7 @@ func TestReconcileWorkerDisruptionBudgetLifecycle(t *testing.T) {
 
 	// A PDB owned by somebody else must survive disabling this feature.
 	pdb = &policyv1.PodDisruptionBudget{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace,
-		OwnerReferences: []metav1.OwnerReference{{APIVersion: slurmv1alpha1.GroupVersion.String(), Kind: "NodeSet", Name: "other", UID: "other-uid", Controller: ptr.To(true)}},
+		OwnerReferences: []metav1.OwnerReference{{APIVersion: slurmv1alpha1.GroupVersion.String(), Kind: "NodeSet", Name: "other", UID: "other-uid", Controller: new(true)}},
 	}}
 	require.NoError(t, r.Create(ctx, pdb))
 	require.NoError(t, r.reconcilePodDisruptionBudget(ctx, owner, nodeSet))

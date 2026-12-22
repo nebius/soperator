@@ -3,7 +3,6 @@ package soperatorchecks
 import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
@@ -57,7 +56,7 @@ func renderPodTemplateSpec(check *slurmv1alpha1.ActiveCheck, labels map[string]s
 			Affinity:              check.Spec.Affinity,
 			NodeSelector:          check.Spec.NodeSelector,
 			Tolerations:           check.Spec.Tolerations,
-			ActiveDeadlineSeconds: ptr.To(check.Spec.ActiveDeadlineSeconds),
+			ActiveDeadlineSeconds: new(check.Spec.ActiveDeadlineSeconds),
 			RestartPolicy:         corev1.RestartPolicyNever,
 			Volumes:               renderVolumes(check),
 			Containers:            []corev1.Container{renderContainerK8sCronjob(check)},
@@ -107,7 +106,7 @@ func renderVolumes(check *slurmv1alpha1.ActiveCheck) []corev1.Volume {
 						{
 							Key:  "script.sh",
 							Path: "entrypoint.sh",
-							Mode: ptr.To(int32(0755)),
+							Mode: new(int32(0755)),
 						},
 					},
 				},
@@ -135,7 +134,7 @@ func renderVolumes(check *slurmv1alpha1.ActiveCheck) []corev1.Volume {
 						{
 							Key:  consts.ConfigMapKeySoperatorcheckSbatch,
 							Path: consts.ConfigMapKeySoperatorcheckSbatch,
-							Mode: ptr.To(int32(0755)),
+							Mode: new(int32(0755)),
 						},
 					},
 				},

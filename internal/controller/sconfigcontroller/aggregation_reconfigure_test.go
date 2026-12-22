@@ -18,7 +18,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -575,7 +574,7 @@ func prepareSlurmApiWithoutRestart(slurmapi *slurmapifake.MockClient) {
 				Nodes: v0044.V0044Nodes{{
 					Name: &nodeName,
 					SlurmdStartTime: &v0044.V0044Uint64NoValStruct{
-						Infinite: ptr.To(false), Number: ptr.To(int64(1)), Set: ptr.To(true),
+						Infinite: new(false), Number: new(int64(1)), Set: new(true),
 					},
 					State: &[]v0044.V0044NodeState{v0044.V0044NodeStateIDLE},
 				}},
@@ -608,7 +607,7 @@ func prepareFailingSlurmApi(slurmapi *slurmapifake.MockClient) {
 				Nodes: v0044.V0044Nodes{{
 					Name: &nodeName,
 					SlurmdStartTime: &v0044.V0044Uint64NoValStruct{
-						Infinite: ptr.To(false), Number: ptr.To(int64(1)), Set: ptr.To(true),
+						Infinite: new(false), Number: new(int64(1)), Set: new(true),
 					},
 					State: &[]v0044.V0044NodeState{v0044.V0044NodeStateIDLE},
 				}},

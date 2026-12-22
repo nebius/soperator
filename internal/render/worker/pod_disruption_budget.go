@@ -24,7 +24,7 @@ func RenderPodDisruptionBudget(nodeSet *values.SlurmNodeSet) *policyv1.PodDisrup
 			Labels:    labels,
 		},
 		Spec: policyv1.PodDisruptionBudgetSpec{
-			MaxUnavailable:             ptr.To(intstr.FromInt32(0)),
+			MaxUnavailable:             new(intstr.FromInt32(0)),
 			UnhealthyPodEvictionPolicy: ptr.To(policyv1.IfHealthyBudget),
 			Selector: &metav1.LabelSelector{
 				MatchLabels: matchLabels,

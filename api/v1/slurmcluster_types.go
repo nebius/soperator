@@ -5,7 +5,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	"nebius.ai/slurm-operator/internal/consts"
 
@@ -1833,37 +1832,37 @@ func init() {
 // SetDefaults sets default values for PluginConfigPyxis
 func (p *PluginConfigPyxis) SetDefaults() {
 	if p.Required == nil {
-		p.Required = ptr.To(true)
+		p.Required = new(true)
 	}
 	if p.UseSquashfuse == nil {
-		p.UseSquashfuse = ptr.To(false)
+		p.UseSquashfuse = new(false)
 	}
 }
 
 // SetDefaults sets default values for PluginConfigNcclDebug
 func (p *PluginConfigNcclDebug) SetDefaults() {
 	if p.Enabled == nil {
-		p.Enabled = ptr.To(false)
+		p.Enabled = new(false)
 	}
 }
 
 // SetDefaults sets default values for PluginConfigNcclInspectorPreConf
 func (p *PluginConfigNcclInspectorPreConf) SetDefaults() {
 	if p.Required == nil {
-		p.Required = ptr.To(false)
+		p.Required = new(false)
 	}
 	if p.Enabled == nil {
-		p.Enabled = ptr.To(true)
+		p.Enabled = new(true)
 	}
 	if p.DumpVerbose == nil {
-		p.DumpVerbose = ptr.To(false)
+		p.DumpVerbose = new(false)
 	}
 }
 
 // SetDefaults sets default values for SlurmExporter
 func (s *SlurmExporter) SetDefaults() {
 	if s.Enabled == nil {
-		s.Enabled = ptr.To(false)
+		s.Enabled = new(false)
 	}
 	if s.JobSource == "" {
 		s.JobSource = "controller"

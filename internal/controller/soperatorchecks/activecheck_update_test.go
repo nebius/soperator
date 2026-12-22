@@ -51,7 +51,7 @@ func newActiveCheckUpdateFixture(t *testing.T, runAfterCreation bool, funcs inte
 			Name:                key.Name,
 			SlurmClusterRefName: "slurm",
 			CheckType:           "k8sJob",
-			RunAfterCreation:    ptr.To(runAfterCreation),
+			RunAfterCreation:    new(runAfterCreation),
 			UpdateStrategy:      slurmv1alpha1.ActiveCheckUpdateStrategyRunOnJobSpecChange,
 			K8sJobSpec: slurmv1alpha1.K8sJobSpec{
 				JobContainer: slurmv1alpha1.ContainerSpec{
@@ -145,7 +145,7 @@ func TestActiveCheckUpdateStrategy_OnlyJobSpecChangesTrigger(t *testing.T) {
 			name: "schedule suspend and history only",
 			update: func(check *slurmv1alpha1.ActiveCheck) {
 				check.Spec.Schedule = "*/5 * * * *"
-				check.Spec.Suspend = ptr.To(false)
+				check.Spec.Suspend = new(false)
 				check.Spec.SuccessfulJobsHistoryLimit = 5
 				check.Spec.FailedJobsHistoryLimit = 7
 			},
@@ -387,7 +387,7 @@ func TestActiveCheckUpdateStrategy_AppliesReferencedPodTemplateMetadata(t *testi
 	}
 	require.NoError(t, f.client.Create(f.ctx, podTemplate))
 	f.update(t, func(check *slurmv1alpha1.ActiveCheck) {
-		check.Spec.PodTemplateNameRef = ptr.To(podTemplate.Name)
+		check.Spec.PodTemplateNameRef = new(podTemplate.Name)
 	})
 	f.reconcile(t)
 	jobs := f.jobs(t)

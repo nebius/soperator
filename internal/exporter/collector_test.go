@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
@@ -334,14 +333,14 @@ func TestMetricsCollector_Collect_Success(t *testing.T) {
 				Tres:                "cpu=16,mem=191356M,gres/gpu=2",
 				Address:             "10.0.0.1",
 				Reservation:         longReservation,
-				CPUs:                ptr.To(int32(16)),
-				AllocCPUs:           ptr.To(int32(8)),
-				AllocIdleCPUs:       ptr.To(int32(8)),
-				EffectiveCPUs:       ptr.To(int32(16)),
-				AllocMemoryMB:       ptr.To(int64(64000)),
-				RealMemoryMB:        ptr.To(int64(191356)),
-				FreeMemoryMB:        ptr.To(int64(120000)),
-				SpecializedMemoryMB: ptr.To(int64(0)),
+				CPUs:                new(int32(16)),
+				AllocCPUs:           new(int32(8)),
+				AllocIdleCPUs:       new(int32(8)),
+				EffectiveCPUs:       new(int32(16)),
+				AllocMemoryMB:       new(int64(64000)),
+				RealMemoryMB:        new(int64(191356)),
+				FreeMemoryMB:        new(int64(120000)),
+				SpecializedMemoryMB: new(int64(0)),
 				Partitions:          []string{"gpu"},
 			},
 			{
@@ -353,14 +352,14 @@ func TestMetricsCollector_Collect_Success(t *testing.T) {
 				},
 				Tres:                "cpu=8,mem=64000M,gres/gpu=1",
 				Address:             "10.0.0.2",
-				CPUs:                ptr.To(int32(8)),
-				AllocCPUs:           ptr.To(int32(0)),
-				AllocIdleCPUs:       ptr.To(int32(8)),
-				EffectiveCPUs:       ptr.To(int32(8)),
-				AllocMemoryMB:       ptr.To(int64(0)),
-				RealMemoryMB:        ptr.To(int64(64000)),
-				FreeMemoryMB:        ptr.To(int64(50000)),
-				SpecializedMemoryMB: ptr.To(int64(0)),
+				CPUs:                new(int32(8)),
+				AllocCPUs:           new(int32(0)),
+				AllocIdleCPUs:       new(int32(8)),
+				EffectiveCPUs:       new(int32(8)),
+				AllocMemoryMB:       new(int64(0)),
+				RealMemoryMB:        new(int64(64000)),
+				FreeMemoryMB:        new(int64(50000)),
+				SpecializedMemoryMB: new(int64(0)),
 				Partitions:          []string{"main"},
 			},
 		}
@@ -400,7 +399,7 @@ func TestMetricsCollector_Collect_Success(t *testing.T) {
 				StartTime:      &startTime,
 				EndTime:        nil, // Job is still running
 				TresAllocated:  "cpu=4,mem=64000M",
-				CPUs:           ptr.To(int32(4)),
+				CPUs:           new(int32(4)),
 			},
 		}
 
@@ -1654,8 +1653,8 @@ func TestJobAllocatedResources_MemoryFallback(t *testing.T) {
 
 	t.Run("MemoryPerNode with NodeCount → memory reported", func(t *testing.T) {
 		job := slurmapi.Job{
-			MemoryPerNode: ptr.To(int64(8192)),
-			NodeCount:     ptr.To(int32(4)),
+			MemoryPerNode: new(int64(8192)),
+			NodeCount:     new(int32(4)),
 		}
 		_, _, mem, memOK := jobAllocatedResources(logger, job)
 		assert.True(t, memOK)
@@ -1666,7 +1665,7 @@ func TestJobAllocatedResources_MemoryFallback(t *testing.T) {
 		// Typical accounting-mode pending multi-node job: AllocationNodes=0 leaves NodeCount nil.
 		// Reporting MemoryPerNode×1 would silently undercount; better to omit the metric.
 		job := slurmapi.Job{
-			MemoryPerNode: ptr.To(int64(8192)),
+			MemoryPerNode: new(int64(8192)),
 			NodeCount:     nil,
 		}
 		_, _, _, memOK := jobAllocatedResources(logger, job)
@@ -1677,7 +1676,7 @@ func TestJobAllocatedResources_MemoryFallback(t *testing.T) {
 		// For running jobs the TRES path takes precedence and the NodeCount fallback is irrelevant.
 		job := slurmapi.Job{
 			TresAllocated: "cpu=4,mem=16384M",
-			MemoryPerNode: ptr.To(int64(8192)),
+			MemoryPerNode: new(int64(8192)),
 			NodeCount:     nil,
 		}
 		_, _, mem, memOK := jobAllocatedResources(logger, job)
@@ -1691,7 +1690,7 @@ func TestJobAllocatedResources_MemoryFallback(t *testing.T) {
 		// reflect what the user actually requested.
 		job := slurmapi.Job{
 			TresRequested: "cpu=192,mem=64000M,gres/gpu=8",
-			CPUs:          ptr.To(int32(1)),
+			CPUs:          new(int32(1)),
 		}
 		cpu, cpuOK, mem, memOK := jobAllocatedResources(logger, job)
 		assert.True(t, cpuOK)

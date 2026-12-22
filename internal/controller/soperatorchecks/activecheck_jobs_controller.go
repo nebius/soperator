@@ -16,7 +16,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -493,12 +492,12 @@ func updateSlurmNodeWithReactions(
 		updateReq := api.V0044UpdateNodeMsg{}
 		if reactions.DrainSlurmNode != nil && reactions.DrainSlurmNode.DrainReasonPrefix != "" {
 			drainReason := fmt.Sprintf("%s %s", reactions.DrainSlurmNode.DrainReasonPrefix, failureMessage)
-			updateReq.Reason = ptr.To(drainReason)
-			updateReq.State = ptr.To([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateDRAIN})
+			updateReq.Reason = new(drainReason)
+			updateReq.State = new([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateDRAIN})
 		}
 		if reactions.CommentSlurmNode != nil && reactions.CommentSlurmNode.CommentPrefix != "" {
 			comment := fmt.Sprintf("%s %s", reactions.CommentSlurmNode.CommentPrefix, failureMessage)
-			updateReq.Comment = ptr.To(comment)
+			updateReq.Comment = new(comment)
 		}
 
 		resp, err := slurmAPIClient.SlurmV0044PostNodeWithResponse(ctx, node, updateReq)

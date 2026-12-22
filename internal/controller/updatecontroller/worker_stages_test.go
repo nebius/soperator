@@ -12,7 +12,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -30,7 +29,7 @@ func requireWorkerCounts(t *testing.T, f *metricFixture, expected map[string]int
 func TestWorkerStagesPartitionMixedRolloutAndClearDisappearedWorkers(t *testing.T) {
 	f := newMetricFixture(t)
 	sts := f.sts(t)
-	sts.Spec.Replicas, sts.Status.ReadyReplicas = ptr.To(int32(7)), 5
+	sts.Spec.Replicas, sts.Status.ReadyReplicas = new(int32(7)), 5
 	setMaxUnavailable(sts, intstr.FromInt32(5))
 	require.NoError(t, f.r.Update(t.Context(), sts))
 	base := &corev1.Pod{}
@@ -42,7 +41,7 @@ func TestWorkerStagesPartitionMixedRolloutAndClearDisappearedWorkers(t *testing.
 		node := slurmapi.Node{Name: pod.Name, States: nodeStates(api.V0044NodeStateREBOOTREQUESTED)}
 		switch i {
 		case 1:
-			node.AllocCPUs = ptr.To(int32(4))
+			node.AllocCPUs = new(int32(4))
 		case 3:
 			node.States = nodeStates(api.V0044NodeStateREBOOTISSUED)
 		case 4, 5:
@@ -81,9 +80,9 @@ func TestWorkerStagesRequireAllocationEvidenceForWaitingJobs(t *testing.T) {
 		stage      string
 	}{
 		{name: "unknown allocations", stage: "waiting_for_slurm"},
-		{name: "zero allocations", cpu: ptr.To(int32(0)), memory: ptr.To(int64(0)), stage: "waiting_for_slurm"},
-		{name: "CPU allocation", cpu: ptr.To(int32(2)), stage: "waiting_for_jobs"},
-		{name: "memory allocation", memory: ptr.To(int64(1024)), stage: "waiting_for_jobs"},
+		{name: "zero allocations", cpu: new(int32(0)), memory: new(int64(0)), stage: "waiting_for_slurm"},
+		{name: "CPU allocation", cpu: new(int32(2)), stage: "waiting_for_jobs"},
+		{name: "memory allocation", memory: new(int64(1024)), stage: "waiting_for_jobs"},
 		{name: "completing", completing: true, stage: "waiting_for_jobs"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

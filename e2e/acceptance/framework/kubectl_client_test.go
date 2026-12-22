@@ -239,7 +239,7 @@ func TestKubectlClientPatchSlurmClusterCustomConfig(t *testing.T) {
 		patch string
 	}{
 		"set": {
-			value: ptrTo("JobRequeue=0\n"),
+			value: new("JobRequeue=0\n"),
 			patch: `{"spec":{"customSlurmConfig":"JobRequeue=0\n"}}`,
 		},
 		"remove": {
@@ -265,8 +265,9 @@ func TestKubectlClientPatchSlurmClusterCustomConfigRejectsEmptyName(t *testing.T
 	assert.ErrorContains(t, err, "name is empty")
 }
 
+//go:fix inline
 func ptrTo[T any](value T) *T {
-	return &value
+	return new(value)
 }
 
 func TestKubectlClientNodeSetsFiltersByClusterName(t *testing.T) {

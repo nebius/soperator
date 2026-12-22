@@ -20,7 +20,7 @@ func RenderVolumeProjectionSlurmdbdConfigs(clusterName string) *corev1.VolumePro
 				{
 					Key:  consts.SlurmdbdConfFile,
 					Path: consts.SlurmdbdConfFile,
-					Mode: ptr.To(int32(0600)),
+					Mode: new(int32(0600)),
 				},
 			},
 		},

@@ -282,7 +282,7 @@ func (r SlurmClusterReconciler) ReconcileLogin(
 						}
 					}
 
-					desiredReplicas := ptr.To(clusterValues.NodeLogin.StatefulSet.Replicas)
+					desiredReplicas := new(clusterValues.NodeLogin.StatefulSet.Replicas)
 					if maintenanceActive {
 						desiredReplicas = ptr.To(consts.ZeroReplicas)
 					} else if autoscalingActive {
@@ -293,7 +293,7 @@ func (r SlurmClusterReconciler) ReconcileLogin(
 						if currentReplicas == 0 {
 							// HPA pauses scaling when the target's desired replica count is zero (for example, after maintenance).
 							// Set it to minReplicas to reactivate autoscaling.
-							desiredReplicas = ptr.To(clusterValues.NodeLogin.Autoscaling.MinReplicas)
+							desiredReplicas = new(clusterValues.NodeLogin.Autoscaling.MinReplicas)
 						} else {
 							// A nil override tells the StatefulSet reconciler to preserve the live HPA-managed replica count.
 							desiredReplicas = nil

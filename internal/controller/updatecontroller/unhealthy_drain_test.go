@@ -11,7 +11,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"nebius.ai/slurm-operator/internal/consts"
@@ -68,7 +67,7 @@ func TestUnhealthyDrainDefersCrashLoopRecoveryDeletion(t *testing.T) {
 				if state != "" {
 					f.nodes[0].States[state] = struct{}{}
 				}
-				f.nodes[0].AllocCPUs, f.nodes[0].AllocMemoryMB = ptr.To(int32(0)), ptr.To(int64(0))
+				f.nodes[0].AllocCPUs, f.nodes[0].AllocMemoryMB = new(int32(0)), new(int64(0))
 				f.pod(t, func(pod *corev1.Pod) {
 					status := []corev1.ContainerStatus{crashLoopingContainerStatus(container)}
 					if container == consts.ContainerNameWorkerInit {
@@ -95,7 +94,7 @@ func TestUnhealthyDrainLeavesCapacityForHealthyPeers(t *testing.T) {
 		t.Run(fmt.Sprintf("unhealthy pod ready=%t", ready), func(t *testing.T) {
 			f, slurm := newUnhealthyDrainFixture(t)
 			sts := f.sts(t)
-			sts.Spec.Replicas, sts.Status.ReadyReplicas = ptr.To(int32(3)), 3
+			sts.Spec.Replicas, sts.Status.ReadyReplicas = new(int32(3)), 3
 			setMaxUnavailable(sts, intstr.FromInt32(2))
 			require.NoError(t, f.r.Update(t.Context(), sts))
 			base := &corev1.Pod{}
@@ -166,7 +165,7 @@ func TestUnhealthyDrainKeepsAcceptedHandoffBudgetReserved(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f, slurm := newUnhealthyDrainFixture(t)
 			sts := f.sts(t)
-			sts.Spec.Replicas, sts.Status.ReadyReplicas = ptr.To(int32(3)), 3
+			sts.Spec.Replicas, sts.Status.ReadyReplicas = new(int32(3)), 3
 			setMaxUnavailable(sts, intstr.FromInt32(2))
 			require.NoError(t, f.r.Update(t.Context(), sts))
 			base := &corev1.Pod{}

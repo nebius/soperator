@@ -10,7 +10,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -250,14 +249,14 @@ func newTestLogin(dockerEnabled, withStorage bool) *values.SlurmLogin {
 			},
 		}},
 		ContainerMunge:    values.Container{NodeContainer: slurmv1.NodeContainer{Image: "test-munge-image"}},
-		VolumeJail:        slurmv1.NodeVolume{VolumeSourceName: ptr.To("test-volume")},
+		VolumeJail:        slurmv1.NodeVolume{VolumeSourceName: new("test-volume")},
 		StatefulSet:       values.StatefulSet{Name: "test-login", Replicas: 1},
 		HeadlessService:   values.Service{Name: "test-headless"},
 		SSHDConfigMapName: "test-sshd-config",
 		DockerEnabled:     dockerEnabled,
 	}
 	if dockerEnabled {
-		login.UserIsolation = &slurmv1.LoginUserIsolation{Enabled: ptr.To(true)}
+		login.UserIsolation = &slurmv1.LoginUserIsolation{Enabled: new(true)}
 	}
 	if withStorage {
 		login.JailSubMounts = []slurmv1.NodeVolumeMount{{
@@ -323,7 +322,7 @@ func TestRenderStatefulSetUpdateStrategy(t *testing.T) {
 			login := newTestLogin(false, false)
 			login.UpdateStrategy = tt.strategy
 			login.StatefulSet.MaxUnavailable = intstr.FromString("40%")
-			for _, replicas := range []*int32{ptr.To(int32(3)), nil} {
+			for _, replicas := range []*int32{new(int32(3)), nil} {
 				result, err := RenderStatefulSet(
 					"test-namespace", "test-cluster", false,
 					[]slurmv1.K8sNodeFilter{{Name: "test-filter"}}, &slurmv1.Secrets{},

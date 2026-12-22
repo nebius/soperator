@@ -10,7 +10,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"nebius.ai/slurm-operator/internal/consts"
@@ -90,7 +89,7 @@ func (r *RollingUpdateReconciler) reconcileWorkerRecovery(ctx context.Context, p
 			PodName:               pod.Name,
 			Containers:            []kruisev1alpha1.ContainerRecreateRequestContainer{{Name: consts.ContainerNameSlurmd}},
 			Strategy:              &kruisev1alpha1.ContainerRecreateRequestStrategy{FailurePolicy: kruisev1alpha1.ContainerRecreateRequestFailurePolicyFail},
-			ActiveDeadlineSeconds: ptr.To(int64(300)),
+			ActiveDeadlineSeconds: new(int64(300)),
 		},
 	}
 	// Keep the request until Pod garbage collection so a lost Create response is

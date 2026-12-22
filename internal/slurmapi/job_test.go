@@ -22,17 +22,17 @@ func TestJobFromAPI(t *testing.T) {
 		{
 			name: "complete job",
 			apiJob: api.V0044JobInfo{
-				JobId:          ptr.To(int32(12345)),
-				Name:           ptr.To("test_job"),
+				JobId:          new(int32(12345)),
+				Name:           new("test_job"),
 				JobState:       &[]api.V0044JobInfoJobState{api.V0044JobInfoJobStateCOMPLETED},
-				StateReason:    ptr.To("None"),
-				Partition:      ptr.To("gpu"),
-				UserName:       ptr.To("testuser"),
-				StandardError:  ptr.To("/path/to/stderr"),
-				StandardOutput: ptr.To("/path/to/stdout"),
-				Nodes:          ptr.To("gpu[001-003]"),
-				ScheduledNodes: ptr.To("gpu001,gpu002"),
-				RequiredNodes:  ptr.To("gpu[001-005]"),
+				StateReason:    new("None"),
+				Partition:      new("gpu"),
+				UserName:       new("testuser"),
+				StandardError:  new("/path/to/stderr"),
+				StandardOutput: new("/path/to/stdout"),
+				Nodes:          new("gpu[001-003]"),
+				ScheduledNodes: new("gpu001,gpu002"),
+				RequiredNodes:  new("gpu[001-005]"),
 			},
 			want: Job{
 				ID:             12345,
@@ -52,7 +52,7 @@ func TestJobFromAPI(t *testing.T) {
 		{
 			name: "minimal job",
 			apiJob: api.V0044JobInfo{
-				JobId:    ptr.To(int32(123)),
+				JobId:    new(int32(123)),
 				JobState: &[]api.V0044JobInfoJobState{api.V0044JobInfoJobStateCOMPLETED},
 			},
 			want: Job{
@@ -64,7 +64,7 @@ func TestJobFromAPI(t *testing.T) {
 		{
 			name: "job without ID",
 			apiJob: api.V0044JobInfo{
-				Name: ptr.To("test"),
+				Name: new("test"),
 			},
 			want:    Job{},
 			wantErr: true,
@@ -72,7 +72,7 @@ func TestJobFromAPI(t *testing.T) {
 		{
 			name: "job without State",
 			apiJob: api.V0044JobInfo{
-				JobId: ptr.To(int32(123)),
+				JobId: new(int32(123)),
 			},
 			want:    Job{},
 			wantErr: true,
@@ -103,20 +103,20 @@ func TestJobFromAccountingAPI(t *testing.T) {
 		{
 			name: "complete accounting job",
 			apiJob: api.V0044Job{
-				JobId:     ptr.To(int32(54321)),
-				Name:      ptr.To("accounting_job"),
-				Partition: ptr.To("main"),
-				User:      ptr.To("testuser"),
-				Nodes:     ptr.To("worker-[1,2]"),
+				JobId:     new(int32(54321)),
+				Name:      new("accounting_job"),
+				Partition: new("main"),
+				User:      new("testuser"),
+				Nodes:     new("worker-[1,2]"),
 				State: &struct {
 					Current *[]api.V0044JobStateCurrent `json:"current,omitempty"`
 					Reason  *string                     `json:"reason,omitempty"`
 				}{
 					Current: &[]api.V0044JobStateCurrent{api.V0044JobStateCurrentRUNNING},
-					Reason:  ptr.To("None"),
+					Reason:  new("None"),
 				},
-				Stderr: ptr.To("/tmp/stderr"),
-				Stdout: ptr.To("/tmp/stdout"),
+				Stderr: new("/tmp/stderr"),
+				Stdout: new("/tmp/stdout"),
 				Array: &struct {
 					JobId  *int32 `json:"job_id,omitempty"`
 					Limits *struct {
@@ -129,22 +129,22 @@ func TestJobFromAccountingAPI(t *testing.T) {
 					Task   *string                     `json:"task,omitempty"`
 					TaskId *api.V0044Uint32NoValStruct `json:"task_id,omitempty"`
 				}{
-					JobId: ptr.To(int32(54000)),
+					JobId: new(int32(54000)),
 					TaskId: &api.V0044Uint32NoValStruct{
-						Set:    ptr.To(true),
-						Number: ptr.To(int32(7)),
+						Set:    new(true),
+						Number: new(int32(7)),
 					},
 				},
-				AllocationNodes: ptr.To(int32(2)),
+				AllocationNodes: new(int32(2)),
 				Required: &struct {
 					CPUs          *int32                      `json:"CPUs,omitempty"`
 					MemoryPerCpu  *api.V0044Uint64NoValStruct `json:"memory_per_cpu,omitempty"`
 					MemoryPerNode *api.V0044Uint64NoValStruct `json:"memory_per_node,omitempty"`
 				}{
-					CPUs: ptr.To(int32(8)),
+					CPUs: new(int32(8)),
 					MemoryPerNode: &api.V0044Uint64NoValStruct{
-						Set:    ptr.To(true),
-						Number: ptr.To(int64(32768)),
+						Set:    new(true),
+						Number: new(int64(32768)),
 					},
 				},
 				Time: &struct {
@@ -169,9 +169,9 @@ func TestJobFromAccountingAPI(t *testing.T) {
 						Seconds      *int64 `json:"seconds,omitempty"`
 					} `json:"user,omitempty"`
 				}{
-					Submission: ptr.To(int64(1722697200)),
-					Start:      ptr.To(int64(1722697230)),
-					End:        ptr.To(int64(1722697290)),
+					Submission: new(int64(1722697200)),
+					Start:      new(int64(1722697230)),
+					End:        new(int64(1722697290)),
 				},
 			},
 			want: Job{
@@ -184,26 +184,26 @@ func TestJobFromAccountingAPI(t *testing.T) {
 				StandardError:  "/tmp/stderr",
 				StandardOutput: "/tmp/stdout",
 				Nodes:          "worker-[1,2]",
-				NodeCount:      ptr.To(int32(2)),
-				ArrayJobID:     ptr.To(int32(54000)),
-				ArrayTaskID:    ptr.To(int32(7)),
-				CPUs:           ptr.To(int32(8)),
-				MemoryPerNode:  ptr.To(int64(32768)),
+				NodeCount:      new(int32(2)),
+				ArrayJobID:     new(int32(54000)),
+				ArrayTaskID:    new(int32(7)),
+				CPUs:           new(int32(8)),
+				MemoryPerNode:  new(int64(32768)),
 			},
 			wantErr: false,
 		},
 		{
 			name: "job without state",
 			apiJob: api.V0044Job{
-				JobId: ptr.To(int32(123)),
+				JobId: new(int32(123)),
 			},
 			wantErr: true,
 		},
 		{
 			name: "user falls back to association user",
 			apiJob: api.V0044Job{
-				JobId: ptr.To(int32(123)),
-				Group: ptr.To("group-name"),
+				JobId: new(int32(123)),
+				Group: new("group-name"),
 				Association: &api.V0044AssocShort{
 					User: "association-user",
 				},
@@ -235,9 +235,9 @@ func TestJobFromAccountingAPI(t *testing.T) {
 						Seconds      *int64 `json:"seconds,omitempty"`
 					} `json:"user,omitempty"`
 				}{
-					Submission: ptr.To(int64(1722697200)),
-					Start:      ptr.To(int64(1722697230)),
-					End:        ptr.To(int64(1722697290)),
+					Submission: new(int64(1722697200)),
+					Start:      new(int64(1722697230)),
+					End:        new(int64(1722697290)),
 				},
 			},
 			want: Job{
@@ -250,23 +250,23 @@ func TestJobFromAccountingAPI(t *testing.T) {
 		{
 			name: "pending job leaves NodeCount nil",
 			apiJob: api.V0044Job{
-				JobId: ptr.To(int32(125)),
+				JobId: new(int32(125)),
 				State: &struct {
 					Current *[]api.V0044JobStateCurrent `json:"current,omitempty"`
 					Reason  *string                     `json:"reason,omitempty"`
 				}{
 					Current: &[]api.V0044JobStateCurrent{api.V0044JobStateCurrentPENDING},
 				},
-				AllocationNodes: ptr.To(int32(0)),
+				AllocationNodes: new(int32(0)),
 				Required: &struct {
 					CPUs          *int32                      `json:"CPUs,omitempty"`
 					MemoryPerCpu  *api.V0044Uint64NoValStruct `json:"memory_per_cpu,omitempty"`
 					MemoryPerNode *api.V0044Uint64NoValStruct `json:"memory_per_node,omitempty"`
 				}{
-					CPUs: ptr.To(int32(4)),
+					CPUs: new(int32(4)),
 					MemoryPerNode: &api.V0044Uint64NoValStruct{
-						Set:    ptr.To(true),
-						Number: ptr.To(int64(8192)),
+						Set:    new(true),
+						Number: new(int64(8192)),
 					},
 				},
 				Time: &struct {
@@ -291,24 +291,24 @@ func TestJobFromAccountingAPI(t *testing.T) {
 						Seconds      *int64 `json:"seconds,omitempty"`
 					} `json:"user,omitempty"`
 				}{
-					Submission: ptr.To(int64(1722697200)),
-					Start:      ptr.To(int64(1722697230)),
-					End:        ptr.To(int64(1722697290)),
+					Submission: new(int64(1722697200)),
+					Start:      new(int64(1722697230)),
+					End:        new(int64(1722697290)),
 				},
 			},
 			want: Job{
 				ID:            125,
 				State:         "PENDING",
 				NodeCount:     nil,
-				CPUs:          ptr.To(int32(4)),
-				MemoryPerNode: ptr.To(int64(8192)),
+				CPUs:          new(int32(4)),
+				MemoryPerNode: new(int64(8192)),
 			},
 			wantErr: false,
 		},
 		{
 			name: "tres fields",
 			apiJob: api.V0044Job{
-				JobId: ptr.To(int32(124)),
+				JobId: new(int32(124)),
 				State: &struct {
 					Current *[]api.V0044JobStateCurrent `json:"current,omitempty"`
 					Reason  *string                     `json:"reason,omitempty"`
@@ -320,12 +320,12 @@ func TestJobFromAccountingAPI(t *testing.T) {
 					Requested *api.V0044TresList `json:"requested,omitempty"`
 				}{
 					Allocated: &api.V0044TresList{
-						{Type: "cpu", Count: ptr.To(int64(4))},
-						{Type: "mem", Count: ptr.To(int64(8192))},
-						{Type: "gres", Name: ptr.To("gpu"), Count: ptr.To(int64(2))},
+						{Type: "cpu", Count: new(int64(4))},
+						{Type: "mem", Count: new(int64(8192))},
+						{Type: "gres", Name: new("gpu"), Count: new(int64(2))},
 					},
 					Requested: &api.V0044TresList{
-						{Type: "mem", Count: ptr.To(int64(8192))},
+						{Type: "mem", Count: new(int64(8192))},
 					},
 				},
 				Time: &struct {
@@ -350,9 +350,9 @@ func TestJobFromAccountingAPI(t *testing.T) {
 						Seconds      *int64 `json:"seconds,omitempty"`
 					} `json:"user,omitempty"`
 				}{
-					Submission: ptr.To(int64(1722697200)),
-					Start:      ptr.To(int64(1722697230)),
-					End:        ptr.To(int64(1722697290)),
+					Submission: new(int64(1722697200)),
+					Start:      new(int64(1722697230)),
+					End:        new(int64(1722697290)),
 				},
 			},
 			want: Job{
@@ -406,7 +406,7 @@ func TestJobFromAccountingAPI(t *testing.T) {
 func runningJobWithTimeLimit(t *testing.T, start int64, limit *api.V0044Uint32NoValStruct) api.V0044Job {
 	t.Helper()
 	return api.V0044Job{
-		JobId: ptr.To(int32(900)),
+		JobId: new(int32(900)),
 		State: &struct {
 			Current *[]api.V0044JobStateCurrent `json:"current,omitempty"`
 			Reason  *string                     `json:"reason,omitempty"`
@@ -436,7 +436,7 @@ func runningJobWithTimeLimit(t *testing.T, start int64, limit *api.V0044Uint32No
 			} `json:"user,omitempty"`
 		}{
 			Start: &start,
-			End:   ptr.To(int64(0)),
+			End:   new(int64(0)),
 			Limit: limit,
 		},
 	}
@@ -447,7 +447,7 @@ func TestJobFromAccountingAPI_RunningProjectsEndTime(t *testing.T) {
 	const limitMinutes = int32(120)
 
 	apiJob := runningJobWithTimeLimit(t, start, &api.V0044Uint32NoValStruct{
-		Set:    ptr.To(true),
+		Set:    new(true),
 		Number: ptr.To(limitMinutes),
 	})
 
@@ -460,7 +460,7 @@ func TestJobFromAccountingAPI_RunningProjectsEndTime(t *testing.T) {
 
 func TestJobFromAccountingAPI_RunningWithUnlimitedTimeLeavesEndNil(t *testing.T) {
 	apiJob := runningJobWithTimeLimit(t, int64(1722697230), &api.V0044Uint32NoValStruct{
-		Infinite: ptr.To(true),
+		Infinite: new(true),
 	})
 
 	got, err := JobFromAccountingAPI(apiJob)
@@ -490,14 +490,14 @@ func TestJobFromAccountingAPI_NormalizesUnallocatedNodes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			apiJob := api.V0044Job{
-				JobId: ptr.To(int32(901)),
+				JobId: new(int32(901)),
 				State: &struct {
 					Current *[]api.V0044JobStateCurrent `json:"current,omitempty"`
 					Reason  *string                     `json:"reason,omitempty"`
 				}{
 					Current: &[]api.V0044JobStateCurrent{api.V0044JobStateCurrentPENDING},
 				},
-				Nodes: ptr.To(tt.nodes),
+				Nodes: new(tt.nodes),
 			}
 			got, err := JobFromAccountingAPI(apiJob)
 			require.NoError(t, err)
@@ -543,11 +543,11 @@ func TestIsStaleAccountingPending(t *testing.T) {
 		want bool
 	}{
 		{name: "no Time field", job: api.V0044Job{}, want: false},
-		{name: "all zero", job: mkJob(ptr.To(int64(0)), ptr.To(int64(0)), ptr.To(int64(0))), want: false},
-		{name: "submitted within window, never started", job: mkJob(ptr.To(int64(0)), ptr.To(int64(0)), ptr.To(now-60*60)), want: false},
-		{name: "submitted long ago, never started, never ended → stale zombie", job: mkJob(ptr.To(int64(0)), ptr.To(int64(0)), ptr.To(now-48*60*60)), want: true},
-		{name: "actually started → not zombie", job: mkJob(ptr.To(now-24*60*60), ptr.To(int64(0)), ptr.To(now-48*60*60)), want: false},
-		{name: "actually ended → not zombie", job: mkJob(ptr.To(int64(0)), ptr.To(now-60*60), ptr.To(now-48*60*60)), want: false},
+		{name: "all zero", job: mkJob(new(int64(0)), new(int64(0)), new(int64(0))), want: false},
+		{name: "submitted within window, never started", job: mkJob(new(int64(0)), new(int64(0)), new(now-60*60)), want: false},
+		{name: "submitted long ago, never started, never ended → stale zombie", job: mkJob(new(int64(0)), new(int64(0)), new(now-48*60*60)), want: true},
+		{name: "actually started → not zombie", job: mkJob(new(now-24*60*60), new(int64(0)), new(now-48*60*60)), want: false},
+		{name: "actually ended → not zombie", job: mkJob(new(int64(0)), new(now-60*60), new(now-48*60*60)), want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -585,7 +585,7 @@ func TestJobFromAPI_SmokeTest(t *testing.T) {
 				Nodes:          "worker-[1,0]",
 				ScheduledNodes: "",
 				RequiredNodes:  "",
-				NodeCount:      ptr.To(int32(2)),
+				NodeCount:      new(int32(2)),
 			},
 			wantErr: false,
 		},
@@ -753,8 +753,8 @@ func TestJob_GetArrayTaskIDString(t *testing.T) {
 		want string
 	}{
 		{name: "non-array job", job: Job{}, want: ""},
-		{name: "exploded task wins", job: Job{ArrayTaskID: ptr.To(int32(3)), ArrayTaskString: "1-5"}, want: "3"},
-		{name: "exploded task without range", job: Job{ArrayTaskID: ptr.To(int32(7))}, want: "7"},
+		{name: "exploded task wins", job: Job{ArrayTaskID: new(int32(3)), ArrayTaskString: "1-5"}, want: "3"},
+		{name: "exploded task without range", job: Job{ArrayTaskID: new(int32(7))}, want: "7"},
 		{name: "collapsed master record falls back to range", job: Job{ArrayTaskString: "1-5"}, want: "1-5"},
 		{name: "complex range expression", job: Job{ArrayTaskString: "1,3,5-9:2"}, want: "1,3,5-9:2"},
 	}
@@ -767,7 +767,7 @@ func TestJob_GetArrayTaskIDString(t *testing.T) {
 
 func TestJobFromAccountingAPI_PreservesArrayTaskString(t *testing.T) {
 	apiJob := api.V0044Job{
-		JobId: ptr.To(int32(901)),
+		JobId: new(int32(901)),
 		State: &struct {
 			Current *[]api.V0044JobStateCurrent `json:"current,omitempty"`
 			Reason  *string                     `json:"reason,omitempty"`
@@ -786,8 +786,8 @@ func TestJobFromAccountingAPI_PreservesArrayTaskString(t *testing.T) {
 			Task   *string                     `json:"task,omitempty"`
 			TaskId *api.V0044Uint32NoValStruct `json:"task_id,omitempty"`
 		}{
-			JobId: ptr.To(int32(900)),
-			Task:  ptr.To("1-5"),
+			JobId: new(int32(900)),
+			Task:  new("1-5"),
 			// TaskId intentionally unset — slurmdbd's master-record shape.
 		},
 	}

@@ -136,7 +136,7 @@ func renderVolumeLoginState() corev1.Volume {
 		Name: consts.VolumeNameLoginState,
 		VolumeSource: corev1.VolumeSource{
 			DownwardAPI: &corev1.DownwardAPIVolumeSource{
-				DefaultMode: ptr.To(int32(0444)),
+				DefaultMode: new(int32(0444)),
 				Items: []corev1.DownwardAPIVolumeFile{
 					{
 						Path: "announced-at",
@@ -222,7 +222,7 @@ func renderVolumeServiceAccount() corev1.Volume {
 		Name: volumeNameServiceAccount,
 		VolumeSource: corev1.VolumeSource{
 			Projected: &corev1.ProjectedVolumeSource{
-				DefaultMode: ptr.To(int32(0400)),
+				DefaultMode: new(int32(0400)),
 				Sources: []corev1.VolumeProjection{
 					{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token"}},
 					{ConfigMap: &corev1.ConfigMapProjection{

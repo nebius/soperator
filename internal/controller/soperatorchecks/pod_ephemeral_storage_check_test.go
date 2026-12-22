@@ -1022,7 +1022,7 @@ func TestUndrainSlurmNode(t *testing.T) {
 			name: "API returns response with errors",
 			setupMock: func(m *slurmapifake.MockClient) {
 				errs := api.V0044OpenapiErrors{
-					{Description: strPtr("node not found"), ErrorNumber: int32Ptr(404)},
+					{Description: new("node not found"), ErrorNumber: int32Ptr(404)},
 				}
 				m.EXPECT().
 					SlurmV0044PostNodeWithResponse(mock.Anything, nodeName, mock.Anything).
@@ -1073,5 +1073,8 @@ func TestUndrainSlurmNode_ClusterNotFound(t *testing.T) {
 	assert.Contains(t, err.Error(), "not found")
 }
 
-func strPtr(s string) *string { return &s }
-func int32Ptr(i int32) *int32 { return &i }
+//go:fix inline
+func strPtr(s string) *string { return new(s) }
+
+//go:fix inline
+func int32Ptr(i int32) *int32 { return new(i) }

@@ -12,7 +12,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -39,7 +38,7 @@ func TestReconcileBatchUndrainPreservesBudgetAndOtherHandoffs(t *testing.T) {
 			ctx := t.Context()
 			slurmClient := &slurmapifake.MockClient{}
 			r, sts, firstPod, _ := testK8sNodeRolloutReconciler(t, slurmClient)
-			sts.Spec.Replicas = ptr.To(int32(4))
+			sts.Spec.Replicas = new(int32(4))
 			sts.Status.ReadyReplicas = 4
 			setMaxUnavailable(sts, intstr.FromInt32(tt.maxUnavailable))
 			require.NoError(t, r.Update(ctx, sts))
@@ -93,7 +92,7 @@ func TestReconcileBatchUndrainReselectsNodesAfterPartialFailure(t *testing.T) {
 	r, sts, pod, node := testK8sNodeRolloutReconciler(t, slurmClient)
 	node.Spec.Unschedulable = false
 	require.NoError(t, r.Update(ctx, node))
-	sts.Spec.Replicas = ptr.To(int32(3))
+	sts.Spec.Replicas = new(int32(3))
 	sts.Status.ReadyReplicas = 3
 	sts.Status.UpdatedReplicas = 3
 	require.NoError(t, r.Update(ctx, sts))

@@ -17,7 +17,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
-	"k8s.io/utils/ptr"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
@@ -73,7 +72,7 @@ func readyPowerObservation(generation int64, active []int32) slurmv1alpha1.NodeS
 	return slurmv1alpha1.NodeSet{
 		TypeMeta:   metav1.TypeMeta{APIVersion: slurmv1alpha1.GroupVersion.String(), Kind: "NodeSet"},
 		ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "test", ResourceVersion: "1", Generation: 2},
-		Spec:       slurmv1alpha1.NodeSetSpec{EphemeralNodes: ptr.To(true)},
+		Spec:       slurmv1alpha1.NodeSetSpec{EphemeralNodes: new(true)},
 		Status: slurmv1alpha1.NodeSetStatus{
 			AppliedPowerState: &slurmv1alpha1.AppliedPowerState{UID: "power", Generation: generation, ActiveNodes: active},
 			Conditions: []metav1.Condition{{

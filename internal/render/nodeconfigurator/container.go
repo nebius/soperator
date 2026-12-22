@@ -3,7 +3,6 @@ package nodeconfigurator
 import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/utils/ptr"
 
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -88,12 +87,12 @@ func createSecurityContext(privileged bool, runAsUser, runAsGroup int64, readOnl
 		allowPrivilegeEscalation = true
 	}
 	return &corev1.SecurityContext{
-		Privileged:               ptr.To(privileged),
-		RunAsUser:                ptr.To(runAsUser),
-		RunAsGroup:               ptr.To(runAsGroup),
-		RunAsNonRoot:             ptr.To(!privileged),
-		ReadOnlyRootFilesystem:   ptr.To(readOnlyRootFilesystem),
-		AllowPrivilegeEscalation: ptr.To(allowPrivilegeEscalation),
+		Privileged:               new(privileged),
+		RunAsUser:                new(runAsUser),
+		RunAsGroup:               new(runAsGroup),
+		RunAsNonRoot:             new(!privileged),
+		ReadOnlyRootFilesystem:   new(readOnlyRootFilesystem),
+		AllowPrivilegeEscalation: new(allowPrivilegeEscalation),
 		Capabilities: &corev1.Capabilities{
 			Drop: dropCapabilities,
 		},

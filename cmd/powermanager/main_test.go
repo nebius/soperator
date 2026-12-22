@@ -29,7 +29,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/utils/ptr"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -44,8 +43,8 @@ func TestNodeSetIsEphemeral(t *testing.T) {
 		missingNodeSet bool
 		want           bool
 	}{
-		{name: "ephemeral", ephemeral: ptr.To(true), want: true},
-		{name: "non-ephemeral", ephemeral: ptr.To(false)},
+		{name: "ephemeral", ephemeral: new(true), want: true},
+		{name: "non-ephemeral", ephemeral: new(false)},
 		{name: "unset defaults to non-ephemeral"},
 		{name: "missing nodeset", missingNodeSet: true},
 	} {
@@ -79,7 +78,7 @@ func TestNodeSetIsEphemeralRetriesTransientErrors(t *testing.T) {
 	} {
 		t.Run(transient.Error(), func(t *testing.T) {
 			nodeSet := &slurmv1alpha1.NodeSet{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "test"}}
-			nodeSet.Spec.EphemeralNodes = ptr.To(true)
+			nodeSet.Spec.EphemeralNodes = new(true)
 			calls := 0
 			client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(nodeSet).WithInterceptorFuncs(interceptor.Funcs{
 				Get: func(ctx context.Context, c ctrlclient.WithWatch, key ctrlclient.ObjectKey, obj ctrlclient.Object, opts ...ctrlclient.GetOption) error {

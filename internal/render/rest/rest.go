@@ -42,7 +42,7 @@ func RenderDeploymentREST(
 		return nil, err
 	}
 
-	replicas := ptr.To(valuesREST.Size)
+	replicas := new(valuesREST.Size)
 	if check.IsMaintenanceActive(valuesREST.Maintenance) {
 		replicas = ptr.To(consts.ZeroReplicas)
 	}

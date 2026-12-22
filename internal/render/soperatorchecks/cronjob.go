@@ -39,14 +39,14 @@ func RenderK8sCronJob(check *slurmv1alpha1.ActiveCheck, foundPodTemplate *corev1
 			Suspend:  check.Spec.Suspend,
 			JobTemplate: batchv1.JobTemplateSpec{
 				Spec: batchv1.JobSpec{
-					Parallelism:  ptr.To(int32(1)),
-					Completions:  ptr.To(int32(1)),
+					Parallelism:  new(int32(1)),
+					Completions:  new(int32(1)),
 					BackoffLimit: ptr.To(consts.ZeroReplicas),
 					Template:     podTemplateSpec,
 				},
 			},
-			SuccessfulJobsHistoryLimit: ptr.To(check.Spec.SuccessfulJobsHistoryLimit),
-			FailedJobsHistoryLimit:     ptr.To(check.Spec.FailedJobsHistoryLimit),
+			SuccessfulJobsHistoryLimit: new(check.Spec.SuccessfulJobsHistoryLimit),
+			FailedJobsHistoryLimit:     new(check.Spec.FailedJobsHistoryLimit),
 			ConcurrencyPolicy:          batchv1.ForbidConcurrent,
 		},
 	}, nil

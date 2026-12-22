@@ -507,11 +507,11 @@ func (r *SlurmClusterReconciler) setUpStatus(ctx context.Context, cluster *slurm
 	}
 
 	if status.ReadyLogin == nil {
-		status.ReadyLogin = ptr.To(int32(0))
+		status.ReadyLogin = new(int32(0))
 		needToUpdate = true
 	}
 	if status.ReadySConfigController == nil {
-		status.ReadySConfigController = ptr.To(int32(0))
+		status.ReadySConfigController = new(int32(0))
 		needToUpdate = true
 	}
 

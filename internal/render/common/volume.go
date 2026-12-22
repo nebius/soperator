@@ -217,7 +217,7 @@ func RenderVolumeMungeKey(clusterName string) corev1.Volume {
 						Mode: ptr.To(consts.SecretMungeKeyFileMode),
 					},
 				},
-				DefaultMode: ptr.To(DefaultFileMode),
+				DefaultMode: new(DefaultFileMode),
 			},
 		},
 	}
@@ -266,7 +266,7 @@ func RenderVolumeSecurityLimits(clusterName string, componentType consts.Compone
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: naming.BuildConfigMapSecurityLimitsName(componentType, clusterName),
 				},
-				DefaultMode: ptr.To(DefaultFileMode),
+				DefaultMode: new(DefaultFileMode),
 			},
 		},
 	}
@@ -281,7 +281,7 @@ func RenderVolumeSecurityLimitsForNodeSet(clusterName, nodeSetName string) corev
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: naming.BuildConfigMapSecurityLimitsForNodeSetName(clusterName, nodeSetName),
 				},
-				DefaultMode: ptr.To(DefaultFileMode),
+				DefaultMode: new(DefaultFileMode),
 			},
 		},
 	}
@@ -314,7 +314,7 @@ func RenderVolumeRESTJWTKey(clusterName string) corev1.Volume {
 						Mode: ptr.To(consts.SecretRESTJWTKeyFileMode),
 					},
 				},
-				DefaultMode: ptr.To(DefaultFileMode),
+				DefaultMode: new(DefaultFileMode),
 			},
 		},
 	}
@@ -344,7 +344,7 @@ func RenderVolumeSshdRootKeys(clusterName string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: naming.BuildConfigMapSshRootPublicKeysName(clusterName),
 				},
-				DefaultMode: ptr.To(int32(384)),
+				DefaultMode: new(int32(384)),
 			},
 		},
 	}
@@ -403,7 +403,7 @@ func RenderVolumeSshdKeys(sshdKeysSecretName string) corev1.Volume {
 						Mode: ptr.To(consts.SecretSshdKeysPublicFileMode),
 					},
 				},
-				DefaultMode: ptr.To(DefaultFileMode),
+				DefaultMode: new(DefaultFileMode),
 			},
 		},
 	}
@@ -562,7 +562,7 @@ func RenderVolumeSSSDLdapCA(configMapName string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: configMapName,
 				},
-				DefaultMode: ptr.To(DefaultFileMode),
+				DefaultMode: new(DefaultFileMode),
 			},
 		},
 	}

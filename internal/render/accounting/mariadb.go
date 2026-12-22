@@ -98,7 +98,7 @@ func RenderMariaDb(
 				},
 				Generate: generateSecret,
 			},
-			RootEmptyPassword: ptr.To(false),
+			RootEmptyPassword: new(false),
 			RootPasswordSecretKeyRef: mariadbv1alpha1.GeneratedSecretKeyRef{
 				SecretKeySelector: mariadbv1alpha1.SecretKeySelector{
 					LocalObjectReference: mariadbv1alpha1.LocalObjectReference{
@@ -126,13 +126,13 @@ func RenderMariaDb(
 				Affinity:           affinityConfig,
 				Tolerations:        nodeFilter.Tolerations,
 				PodSecurityContext: mariaDb.PodSecurityContext,
-				PriorityClassName:  ptr.To(mariaDb.PriorityClassName),
+				PriorityClassName:  new(mariaDb.PriorityClassName),
 				ImagePullSecrets:   convertImagePullSecrets(mariaDb.ImagePullSecrets),
 			},
 			Metrics: &mariadbv1alpha1.MariadbMetrics{
 				Enabled: mariaDb.Metrics.Enabled,
 			},
-			MyCnf: ptr.To(fmt.Sprintf(consts.MariaDbMyCnfTemplate, deriveMariaDbBufferPoolSizeMi(mariaDb.Resources.Memory()))),
+			MyCnf: new(fmt.Sprintf(consts.MariaDbMyCnfTemplate, deriveMariaDbBufferPoolSizeMi(mariaDb.Resources.Memory()))),
 		},
 	}, nil
 }
@@ -154,7 +154,7 @@ func convertImagePullSecrets(refs []corev1.LocalObjectReference) []mariadbv1alph
 func getMariaDbConfig(mariaDb slurmv1.MariaDbOperator) (int32, int32, *bool) {
 	port := int32(consts.MariaDbPort)
 	replicas := int32(1)
-	antiAffinityEnabled := ptr.To(false)
+	antiAffinityEnabled := new(false)
 
 	if mariaDb.Port != 0 {
 		port = mariaDb.Port
@@ -163,7 +163,7 @@ func getMariaDbConfig(mariaDb slurmv1.MariaDbOperator) (int32, int32, *bool) {
 		replicas = mariaDb.Replicas
 	}
 	if replicas > 1 {
-		antiAffinityEnabled = ptr.To(true)
+		antiAffinityEnabled = new(true)
 	}
 
 	return port, replicas, antiAffinityEnabled

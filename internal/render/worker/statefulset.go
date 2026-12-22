@@ -76,7 +76,7 @@ func RenderNodeSetStatefulSet(
 						LocalObjectReference: corev1.LocalObjectReference{
 							Name: consts.ConfigMapNameTopologyNodeLabels,
 						},
-						Optional: ptr.To(true),
+						Optional: new(true),
 					},
 				},
 			},
@@ -201,8 +201,8 @@ func renderUpdateStrategies(nodeSet *values.SlurmNodeSet) (kruisev1b1.StatefulSe
 				RollingUpdate: &kruisev1b1.RollingUpdateStatefulSetStrategy{
 					MaxUnavailable:  &nodeSet.StatefulSet.MaxUnavailable,
 					PodUpdatePolicy: kruisev1b1.InPlaceIfPossiblePodUpdateStrategyType,
-					Partition:       ptr.To(int32(0)),
-					MinReadySeconds: ptr.To(int32(0)),
+					Partition:       new(int32(0)),
+					MinReadySeconds: new(int32(0)),
 				},
 			},
 			kruisev1b1.VolumeClaimUpdateStrategy{
@@ -236,7 +236,7 @@ func renderNodeSetAnnotations(nodeSet *values.SlurmNodeSet) map[string]string {
 // This way, OpenKruise will create pods at ordinals 0, 3, 5, 7, 12 only.
 func calculateReplicasAndReserveOrdinals(activeNodes []int32) (*int32, []intstr.IntOrString) {
 	if len(activeNodes) == 0 {
-		return ptr.To(int32(0)), nil
+		return new(int32(0)), nil
 	}
 
 	// Sort activeNodes to find the max ordinal
