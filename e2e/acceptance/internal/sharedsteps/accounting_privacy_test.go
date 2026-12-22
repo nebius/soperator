@@ -157,13 +157,13 @@ func TestAccountingPrivacyConfigAndOriginalFieldRestoration(t *testing.T) {
 	flags, err = accountingPrivacyConfigFlags("")
 	require.NoError(t, err)
 	assert.Empty(t, flags)
-	for _, value := range []*string{nil, stringPointer(""), stringPointer("none")} {
+	for _, value := range []*string{nil, new(""), new("none")} {
 		assert.Empty(t, accountingPrivacyFlags(value))
 	}
 	for _, tc := range []struct {
 		value *string
 		want  string
-	}{{nil, "null"}, {stringPointer(""), `""`}, {stringPointer("jobs,usage,users"), `"jobs,usage,users"`}} {
+	}{{nil, "null"}, {new(""), `""`}, {new("jobs,usage,users"), `"jobs,usage,users"`}} {
 		patch, err := accountingPrivacyPatch(tc.value)
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"spec":{"slurmNodes":{"accounting":{"slurmdbdConfig":{"privateData":`+tc.want+`}}}}}`, string(patch))
@@ -464,7 +464,7 @@ func newPrivacyCleanupTest(r *privacyCleanupRuntime) *Accounting {
 }
 
 func TestAccountingPrivacyCleanupRestoresAbsentFieldAfterCancelledPartialSetup(t *testing.T) {
-	runtime := &privacyCleanupRuntime{privateData: stringPointer("jobs,usage,users")}
+	runtime := &privacyCleanupRuntime{privateData: new("jobs,usage,users")}
 	s := newPrivacyCleanupTest(runtime)
 	state := s.privacy
 	ctx, cancel := context.WithCancel(t.Context())
@@ -483,7 +483,7 @@ func TestAccountingPrivacyCleanupRestoresAbsentFieldAfterCancelledPartialSetup(t
 }
 
 func TestAccountingPrivacyCleanupContinuesAndCanRetry(t *testing.T) {
-	runtime := &privacyCleanupRuntime{privateData: stringPointer("jobs,usage,users"), ready: true, failUser: "e2epunitalice"}
+	runtime := &privacyCleanupRuntime{privateData: new("jobs,usage,users"), ready: true, failUser: "e2epunitalice"}
 	s := newPrivacyCleanupTest(runtime)
 	require.ErrorContains(t, s.restoreAccountingPrivacy(t.Context()), "injected error")
 	assert.Nil(t, runtime.privateData)
@@ -503,12 +503,12 @@ func TestAccountingPrivacyCleanupRestoresEveryOriginalSetting(t *testing.T) {
 		original *string
 	}{
 		{name: "absent"},
-		{name: "explicitly empty", original: stringPointer("")},
-		{name: "other flags", original: stringPointer("events,users")},
-		{name: "already private", original: stringPointer("jobs,usage,users")},
+		{name: "explicitly empty", original: new("")},
+		{name: "other flags", original: new("events,users")},
+		{name: "already private", original: new("jobs,usage,users")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runtime := &privacyCleanupRuntime{privateData: stringPointer("jobs,usage,users"), ready: true}
+			runtime := &privacyCleanupRuntime{privateData: new("jobs,usage,users"), ready: true}
 			s := newPrivacyCleanupTest(runtime)
 			s.privacy.OriginalPrivateData = tc.original
 			require.NoError(t, s.restoreAccountingPrivacy(t.Context()))
@@ -564,7 +564,7 @@ func TestAccountingPrivacyNSSRecoversWhenWorkerIsReplacedDuringExec(t *testing.T
 }
 
 func TestAccountingPrivacyCleanupWaitsForLoginAfterRestoringConfiguration(t *testing.T) {
-	runtime := &privacyCleanupRuntime{privateData: stringPointer("jobs,usage,users"), ready: true,
+	runtime := &privacyCleanupRuntime{privateData: new("jobs,usage,users"), ready: true,
 		waitAttempts: 5, clientsPendingAfterPatch: 3}
 	s := newPrivacyCleanupTest(runtime)
 	s.worker.Name = "worker-0"
@@ -660,7 +660,7 @@ func TestAccountingPrivacyTogglesWaitForWorkerRollout(t *testing.T) {
 		run     func(*Accounting, context.Context) error
 	}{
 		{"enable", nil, (*Accounting).enableAccountingPrivacy},
-		{"disable", stringPointer("jobs,usage,users"), (*Accounting).disableAccountingPrivacy},
+		{"disable", new("jobs,usage,users"), (*Accounting).disableAccountingPrivacy},
 	} {
 		t.Run(step.name, func(t *testing.T) {
 			runtime := &privacyCleanupRuntime{

@@ -34,7 +34,6 @@ import (
 	"k8s.io/client-go/rest"
 	k8srest "k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/events"
-	"k8s.io/utils/ptr"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 
@@ -269,9 +268,9 @@ func prepareSlurmApi(
 		nodesBefore = append(nodesBefore, v0044.V0044Node{
 			Name: &nodeName,
 			SlurmdStartTime: &v0044.V0044Uint64NoValStruct{
-				Infinite: ptr.To(false),
+				Infinite: new(false),
 				Number:   &slurmdStartTimeBefore,
-				Set:      ptr.To(true),
+				Set:      new(true),
 			},
 			State: &[]v0044.V0044NodeState{v0044.V0044NodeStateALLOCATED},
 		})
@@ -287,9 +286,9 @@ func prepareSlurmApi(
 		nodesOneDone = append(nodesOneDone, v0044.V0044Node{
 			Name: &nodeName,
 			SlurmdStartTime: &v0044.V0044Uint64NoValStruct{
-				Infinite: ptr.To(false),
+				Infinite: new(false),
 				Number:   &slurmdStartTime,
-				Set:      ptr.To(true),
+				Set:      new(true),
 			},
 			State: &[]v0044.V0044NodeState{v0044.V0044NodeStateALLOCATED},
 		})
@@ -300,9 +299,9 @@ func prepareSlurmApi(
 		nodesAfter = append(nodesAfter, v0044.V0044Node{
 			Name: &nodeName,
 			SlurmdStartTime: &v0044.V0044Uint64NoValStruct{
-				Infinite: ptr.To(false),
+				Infinite: new(false),
 				Number:   &slurmdStartTimeAfter,
-				Set:      ptr.To(true),
+				Set:      new(true),
 			},
 			State: &[]v0044.V0044NodeState{v0044.V0044NodeStateALLOCATED},
 		})
@@ -468,7 +467,7 @@ func TestJailedConfigReconciler_Mode(t *testing.T) {
 		},
 		{
 			name:        "single file, defaultMode",
-			defaultMode: ptr.To(int32(0o700)),
+			defaultMode: new(int32(0o700)),
 			files: []testFile{{
 				fileName:     "a",
 				mode:         nil,
@@ -480,22 +479,22 @@ func TestJailedConfigReconciler_Mode(t *testing.T) {
 			defaultMode: nil,
 			files: []testFile{{
 				fileName:     "a",
-				mode:         ptr.To(int32(0o700)),
+				mode:         new(int32(0o700)),
 				expectedMode: 0o700,
 			}},
 		},
 		{
 			name:        "two files, all modes different",
-			defaultMode: ptr.To(int32(0o755)),
+			defaultMode: new(int32(0o755)),
 			files: []testFile{
 				{
 					fileName:     "a",
-					mode:         ptr.To(int32(0o750)),
+					mode:         new(int32(0o750)),
 					expectedMode: 0o750,
 				},
 				{
 					fileName:     "b",
-					mode:         ptr.To(int32(0o740)),
+					mode:         new(int32(0o740)),
 					expectedMode: 0o740,
 				},
 			},

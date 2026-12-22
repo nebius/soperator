@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -90,8 +89,8 @@ func TestRenderContainerSConfigController(t *testing.T) {
 						Resources:       corev1.ResourceList{},
 					},
 				},
-				ReconfigurePollInterval: ptr.To("30s"),
-				ReconfigureWaitTimeout:  ptr.To("2m"),
+				ReconfigurePollInterval: new("30s"),
+				ReconfigureWaitTimeout:  new("2m"),
 			},
 			expectedCommand: []string{"/usr/bin/sconfigcontroller"},
 			expectedArgs: []string{

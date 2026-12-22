@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -100,8 +99,8 @@ func TestRenderedPowerActions(t *testing.T) {
 
 	cluster := &values.SlurmCluster{}
 	for _, config := range []slurmv1.SlurmConfig{
-		{ResumeTimeout: ptr.To[int32](1800), SuspendTimeout: ptr.To[int32](90)},
-		{ResumeTimeout: ptr.To[int32](3600), SuspendTimeout: ptr.To[int32](300)},
+		{ResumeTimeout: new(int32(1800)), SuspendTimeout: new(int32(90))},
+		{ResumeTimeout: new(int32(3600)), SuspendTimeout: new(int32(300))},
 	} {
 		cluster.SlurmConfig = config
 		rendered := common.RenderConfigMapSlurmConfigs(cluster).Data[consts.ConfigMapKeySlurmBaseConfig]

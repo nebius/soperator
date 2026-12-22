@@ -9,6 +9,7 @@ import (
 
 	api "github.com/SlinkyProject/slurm-client/api/v0044"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 )
 
 type Job struct {
@@ -434,17 +435,10 @@ func isStaleAccountingPending(j api.V0044Job, submitCutoff int64) bool {
 	if j.Time == nil {
 		return false
 	}
-	end := derefInt64(j.Time.End)
-	start := derefInt64(j.Time.Start)
-	submit := derefInt64(j.Time.Submission)
+	end := ptr.Deref(j.Time.End, 0)
+	start := ptr.Deref(j.Time.Start, 0)
+	submit := ptr.Deref(j.Time.Submission, 0)
 	return end == 0 && start == 0 && submit > 0 && submit < submitCutoff
-}
-
-func derefInt64(p *int64) int64 {
-	if p == nil {
-		return 0
-	}
-	return *p
 }
 
 // isUnallocatedNodeList reports whether the given Slurm "nodes" string represents an unallocated

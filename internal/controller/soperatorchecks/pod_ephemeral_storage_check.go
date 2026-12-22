@@ -13,7 +13,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -551,7 +550,7 @@ func (c *PodEphemeralStorageCheck) undrainSlurmNode(
 
 	resp, err := slurmAPIClient.SlurmV0044PostNodeWithResponse(ctx, slurmNodeName,
 		api.V0044UpdateNodeMsg{
-			State: ptr.To([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateRESUME}),
+			State: new([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateRESUME}),
 		},
 	)
 	if err != nil {
@@ -594,8 +593,8 @@ func (c *PodEphemeralStorageCheck) drainSlurmNode(
 
 	resp, err := slurmAPIClient.SlurmV0044PostNodeWithResponse(ctx, slurmNodeName,
 		api.V0044UpdateNodeMsg{
-			Reason: ptr.To(string(reason)),
-			State:  ptr.To([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateDRAIN}),
+			Reason: new(string(reason)),
+			State:  new([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateDRAIN}),
 		},
 	)
 	if err != nil {

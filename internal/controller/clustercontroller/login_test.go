@@ -15,7 +15,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -37,19 +36,19 @@ func TestReconcileLoginAutoscalingReplicas(t *testing.T) {
 		expectedHPAExists   bool
 	}{
 		{testName: "create at minimum", expectedReplicas: 2, expectedHPAExists: true},
-		{testName: "resume from zero", currentReplicas: ptr.To(int32(0)), expectedReplicas: 2, expectedHPAExists: true},
-		{testName: "preserve HPA scale", currentReplicas: ptr.To(int32(5)), expectedReplicas: 5, expectedHPAExists: true},
-		{testName: "leave positive count below minimum to HPA", currentReplicas: ptr.To(int32(1)), expectedReplicas: 1, expectedHPAExists: true},
-		{testName: "maintenance overrides autoscaling", currentReplicas: ptr.To(int32(5)), maintenanceEnabled: true, expectedReplicas: 0, expectedHPAExists: false},
-		{testName: "disabled uses configured count", currentReplicas: ptr.To(int32(5)), autoscalingDisabled: true, expectedReplicas: 3, expectedHPAExists: false},
-		{testName: "omitted uses configured count", currentReplicas: ptr.To(int32(5)), autoscalingOmitted: true, expectedReplicas: 3, expectedHPAExists: false},
-		{testName: "maintenance overrides fixed count", currentReplicas: ptr.To(int32(3)), autoscalingDisabled: true, maintenanceEnabled: true, expectedReplicas: 0, expectedHPAExists: false},
+		{testName: "resume from zero", currentReplicas: new(int32(0)), expectedReplicas: 2, expectedHPAExists: true},
+		{testName: "preserve HPA scale", currentReplicas: new(int32(5)), expectedReplicas: 5, expectedHPAExists: true},
+		{testName: "leave positive count below minimum to HPA", currentReplicas: new(int32(1)), expectedReplicas: 1, expectedHPAExists: true},
+		{testName: "maintenance overrides autoscaling", currentReplicas: new(int32(5)), maintenanceEnabled: true, expectedReplicas: 0, expectedHPAExists: false},
+		{testName: "disabled uses configured count", currentReplicas: new(int32(5)), autoscalingDisabled: true, expectedReplicas: 3, expectedHPAExists: false},
+		{testName: "omitted uses configured count", currentReplicas: new(int32(5)), autoscalingOmitted: true, expectedReplicas: 3, expectedHPAExists: false},
+		{testName: "maintenance overrides fixed count", currentReplicas: new(int32(3)), autoscalingDisabled: true, maintenanceEnabled: true, expectedReplicas: 0, expectedHPAExists: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.testName, func(t *testing.T) {
 			r, cluster, clusterValues := newLoginTestReconciler(t)
 			if tt.maintenanceEnabled {
-				clusterValues.NodeLogin.Maintenance = ptr.To(consts.ModeDownscale)
+				clusterValues.NodeLogin.Maintenance = new(consts.ModeDownscale)
 			}
 			clusterValues.NodeLogin.Autoscaling.Enabled = !tt.autoscalingDisabled
 			if tt.autoscalingOmitted {
@@ -78,12 +77,12 @@ func TestReconcileLoginAutoscalingMaintenanceRecovery(t *testing.T) {
 	current := &kruisev1b1.StatefulSet{}
 	key := types.NamespacedName{Namespace: clusterValues.Namespace, Name: clusterValues.NodeLogin.StatefulSet.Name}
 	require.NoError(t, r.Get(context.Background(), key, current))
-	current.Spec.Replicas = ptr.To(int32(5))
+	current.Spec.Replicas = new(int32(5))
 	require.NoError(t, r.Update(context.Background(), current))
 	reconcileLoginAndCheckReplicas(t, r, cluster, clusterValues, 5, true)
 
 	// Enter maintenance: remove the HPA and keep replicas at zero across reconciliations.
-	clusterValues.NodeLogin.Maintenance = ptr.To(consts.ModeDownscale)
+	clusterValues.NodeLogin.Maintenance = new(consts.ModeDownscale)
 	reconcileLoginAndCheckReplicas(t, r, cluster, clusterValues, 0, false)
 	reconcileLoginAndCheckReplicas(t, r, cluster, clusterValues, 0, false)
 
@@ -180,7 +179,7 @@ func TestReconcileLoginControlledUpdates(t *testing.T) {
 	current, err := renderlogin.RenderStatefulSet(
 		clusterValues.Namespace, clusterValues.Name, clusterValues.ClusterWithGPU,
 		clusterValues.NodeFilters, &clusterValues.Secrets, clusterValues.VolumeSources,
-		&clusterValues.NodeLogin, ptr.To(int32(5)),
+		&clusterValues.NodeLogin, new(int32(5)),
 	)
 	require.NoError(t, err)
 	current.Spec.UpdateStrategy = kruisev1b1.StatefulSetUpdateStrategy{
@@ -249,7 +248,7 @@ func TestReconcileLoginSwitchesUpdateStrategyPreservingAutoscaling(t *testing.T)
 	current := &kruisev1b1.StatefulSet{}
 	key := client.ObjectKey{Namespace: cluster.Namespace, Name: clusterValues.NodeLogin.StatefulSet.Name}
 	require.NoError(t, r.Get(t.Context(), key, current))
-	current.Spec.Replicas = ptr.To(int32(5))
+	current.Spec.Replicas = new(int32(5))
 	current.Annotations[consts.AnnotationLoginUpdateInProgress] = current.Name + "-0/original-uid"
 	require.NoError(t, r.Update(t.Context(), current))
 	originalTemplate := current.Spec.Template.DeepCopy()

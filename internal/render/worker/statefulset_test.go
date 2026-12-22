@@ -11,7 +11,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
@@ -583,7 +582,7 @@ func TestRenderNodeSetStatefulSet_TopologyPlugin(t *testing.T) {
 		},
 		{
 			name:                       "topology plugin enabled with zero timeout uses default",
-			ephemeralNodes:             ptr.To(true),
+			ephemeralNodes:             new(true),
 			waitTimeout:                0,
 			topologyPluginEnabled:      true,
 			expectedInitContainerCount: 2, // munge + worker-init
@@ -593,7 +592,7 @@ func TestRenderNodeSetStatefulSet_TopologyPlugin(t *testing.T) {
 		},
 		{
 			name:                       "topology plugin disabled",
-			ephemeralNodes:             ptr.To(false),
+			ephemeralNodes:             new(false),
 			waitTimeout:                300,
 			topologyPluginEnabled:      false,
 			expectedInitContainerCount: 2, // munge + worker-init
@@ -602,7 +601,7 @@ func TestRenderNodeSetStatefulSet_TopologyPlugin(t *testing.T) {
 		},
 		{
 			name:                       "topology plugin disabled with ephemeral nodes",
-			ephemeralNodes:             ptr.To(true),
+			ephemeralNodes:             new(true),
 			waitTimeout:                300,
 			topologyPluginEnabled:      false,
 			expectedInitContainerCount: 2,     // munge + worker-init
@@ -1151,20 +1150,20 @@ func TestRenderNodeSetStatefulSet_PersistentVolumeClaimRetentionPolicy(t *testin
 	}{
 		{
 			name:                "default delete for non-ephemeral nodes when no explicit policy is set",
-			nodeSet:             createNodeSet(ptr.To(false), nil, nil),
+			nodeSet:             createNodeSet(new(false), nil, nil),
 			expectedWhenDeleted: kruisev1b1.DeletePersistentVolumeClaimRetentionPolicyType,
 			expectedWhenScaled:  kruisev1b1.DeletePersistentVolumeClaimRetentionPolicyType,
 		},
 		{
 			name:                "default delete for ephemeral nodes when no explicit policy is set",
-			nodeSet:             createNodeSet(ptr.To(true), nil, nil),
+			nodeSet:             createNodeSet(new(true), nil, nil),
 			expectedWhenDeleted: kruisev1b1.DeletePersistentVolumeClaimRetentionPolicyType,
 			expectedWhenScaled:  kruisev1b1.DeletePersistentVolumeClaimRetentionPolicyType,
 		},
 		{
 			name: "delete when nodeSet policy requests delete on scale down",
 			nodeSet: func() *values.SlurmNodeSet {
-				ns := createNodeSet(ptr.To(true), nil, nil)
+				ns := createNodeSet(new(true), nil, nil)
 				ns.PersistentVolumeClaimRetentionPolicy = &kruisev1b1.StatefulSetPersistentVolumeClaimRetentionPolicy{
 					WhenDeleted: kruisev1b1.DeletePersistentVolumeClaimRetentionPolicyType,
 					WhenScaled:  kruisev1b1.DeletePersistentVolumeClaimRetentionPolicyType,
@@ -1177,7 +1176,7 @@ func TestRenderNodeSetStatefulSet_PersistentVolumeClaimRetentionPolicy(t *testin
 		{
 			name: "retain when nodeSet policy is retain",
 			nodeSet: func() *values.SlurmNodeSet {
-				ns := createNodeSet(ptr.To(true), nil, nil)
+				ns := createNodeSet(new(true), nil, nil)
 				ns.PersistentVolumeClaimRetentionPolicy = &kruisev1b1.StatefulSetPersistentVolumeClaimRetentionPolicy{
 					WhenDeleted: kruisev1b1.RetainPersistentVolumeClaimRetentionPolicyType,
 					WhenScaled:  kruisev1b1.RetainPersistentVolumeClaimRetentionPolicyType,

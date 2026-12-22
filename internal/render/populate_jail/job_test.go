@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/render/populate_jail"
@@ -70,7 +69,7 @@ func Test_RenderPopulateJailJob_PriorityClass(t *testing.T) {
 					},
 				},
 				VolumeJail: slurmv1.NodeVolume{
-					VolumeSourceName: ptr.To("test-volume-source"),
+					VolumeSourceName: new("test-volume-source"),
 				},
 			}
 

@@ -2,7 +2,6 @@ package nodeconfigurator
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -27,7 +26,7 @@ func renderPodSpec(nodeConfigurator slurmv1alpha1.NodeConfiguratorSpec) corev1.P
 	return corev1.PodSpec{
 		HostNetwork:           nodeConfigurator.HostNetwork,
 		HostIPC:               nodeConfigurator.HostIPC,
-		ShareProcessNamespace: ptr.To(nodeConfigurator.ShareProcessNamespace),
+		ShareProcessNamespace: new(nodeConfigurator.ShareProcessNamespace),
 		HostUsers:             hostUsers,
 		HostPID:               hostPID,
 		Affinity:              affinity,

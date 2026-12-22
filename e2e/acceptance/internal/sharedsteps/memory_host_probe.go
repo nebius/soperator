@@ -11,7 +11,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	"github.com/nebius/soperator/e2e/acceptance/framework"
 	"github.com/nebius/soperator/e2e/acceptance/internal/kubeobjects"
@@ -57,18 +56,18 @@ func (s *MemoryIsolation) prepareHostProbe(ctx context.Context) error {
 			NodeName:                      s.health.Pod.Spec.NodeName,
 			HostPID:                       true,
 			RestartPolicy:                 corev1.RestartPolicyNever,
-			ActiveDeadlineSeconds:         ptr.To(int64(3600)),
-			TerminationGracePeriodSeconds: ptr.To(int64(1)),
-			AutomountServiceAccountToken:  ptr.To(false),
+			ActiveDeadlineSeconds:         new(int64(3600)),
+			TerminationGracePeriodSeconds: new(int64(1)),
+			AutomountServiceAccountToken:  new(false),
 			ImagePullSecrets:              s.health.Pod.Spec.ImagePullSecrets,
 			Containers: []corev1.Container{{
 				Name: "probe", Image: image, ImagePullPolicy: corev1.PullIfNotPresent,
 				Command:         []string{"sleep", "3600"},
-				SecurityContext: &corev1.SecurityContext{Privileged: ptr.To(true), RunAsUser: ptr.To(int64(0))},
+				SecurityContext: &corev1.SecurityContext{Privileged: new(true), RunAsUser: new(int64(0))},
 				VolumeMounts:    []corev1.VolumeMount{{Name: "host", MountPath: "/host", ReadOnly: true}},
 			}},
 			Volumes: []corev1.Volume{{Name: "host", VolumeSource: corev1.VolumeSource{
-				HostPath: &corev1.HostPathVolumeSource{Path: "/", Type: ptr.To(corev1.HostPathDirectory)},
+				HostPath: &corev1.HostPathVolumeSource{Path: "/", Type: new(corev1.HostPathDirectory)},
 			}}},
 		},
 	}

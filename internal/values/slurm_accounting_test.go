@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -49,7 +48,7 @@ func TestBuildAccountingFrom(t *testing.T) {
 		},
 	}
 
-	result := buildAccountingFrom(defaultNameCluster, defaultNameCluster, ptr.To(consts.ModeNone), accounting)
+	result := buildAccountingFrom(defaultNameCluster, defaultNameCluster, new(consts.ModeNone), accounting)
 
 	assert.Equal(t, *accounting.SlurmNode.DeepCopy(), result.SlurmNode)
 	assert.Equal(t, buildContainerFrom(accounting.Munge, consts.ContainerNameMunge).Name, result.ContainerMunge.Name)
@@ -63,5 +62,5 @@ func TestBuildAccountingFrom(t *testing.T) {
 	assert.Equal(t, buildDeploymentFrom(naming.BuildDeploymentName(consts.ComponentTypeAccounting, defaultNameCluster)), result.Deployment)
 	assert.Equal(t, accounting.ExternalDB, result.ExternalDB)
 	assert.Equal(t, accounting.Enabled, result.Enabled)
-	assert.Equal(t, slurmv1.NodeVolume{VolumeSourceName: ptr.To(consts.VolumeNameJail)}, result.VolumeJail)
+	assert.Equal(t, slurmv1.NodeVolume{VolumeSourceName: new(consts.VolumeNameJail)}, result.VolumeJail)
 }

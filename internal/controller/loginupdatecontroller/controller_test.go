@@ -17,7 +17,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
 	clocktesting "k8s.io/utils/clock/testing"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -41,10 +40,10 @@ func TestReconcileSchedulesAtOrAfterMinimumNotice(t *testing.T) {
 			name: "notice without cron preserves exact time", announced: "2026-10-15T12:34:56.123456789Z", scheduled: "2026-10-16T12:34:56.123456789Z",
 			policy: &slurmv1.LoginUpdatePolicy{MinNotice: &metav1.Duration{Duration: 24 * time.Hour}},
 		},
-		{name: "skip window inside notice", announced: "2026-10-15T12:00:00Z", scheduled: "2026-12-01T00:00:00Z", policy: &slurmv1.LoginUpdatePolicy{Schedule: ptr.To("0 0 1 * *")}},
-		{name: "include exact notice boundary", announced: "2026-09-01T00:00:00Z", scheduled: "2026-10-01T00:00:00Z", policy: &slurmv1.LoginUpdatePolicy{Schedule: ptr.To("0 0 1 * *")}},
-		{name: "preserve nanosecond notice boundary", announced: "2026-09-01T00:00:00.000000001Z", scheduled: "2026-11-01T00:00:00Z", policy: &slurmv1.LoginUpdatePolicy{Schedule: ptr.To("0 0 1 * *")}},
-		{name: "default to UTC with non-UTC clock", announced: "2026-09-01T02:00:00+02:00", scheduled: "2026-10-01T00:00:00Z", policy: &slurmv1.LoginUpdatePolicy{Schedule: ptr.To("0 0 1 * *")}},
+		{name: "skip window inside notice", announced: "2026-10-15T12:00:00Z", scheduled: "2026-12-01T00:00:00Z", policy: &slurmv1.LoginUpdatePolicy{Schedule: new("0 0 1 * *")}},
+		{name: "include exact notice boundary", announced: "2026-09-01T00:00:00Z", scheduled: "2026-10-01T00:00:00Z", policy: &slurmv1.LoginUpdatePolicy{Schedule: new("0 0 1 * *")}},
+		{name: "preserve nanosecond notice boundary", announced: "2026-09-01T00:00:00.000000001Z", scheduled: "2026-11-01T00:00:00Z", policy: &slurmv1.LoginUpdatePolicy{Schedule: new("0 0 1 * *")}},
+		{name: "default to UTC with non-UTC clock", announced: "2026-09-01T02:00:00+02:00", scheduled: "2026-10-01T00:00:00Z", policy: &slurmv1.LoginUpdatePolicy{Schedule: new("0 0 1 * *")}},
 		{
 			name: "honor explicit timezone", announced: "2026-10-15T12:00:00Z", scheduled: "2026-10-17T01:00:00Z",
 			policy: testClusterPolicy(24*time.Hour, "CRON_TZ=Europe/Amsterdam 0 3 * * *"),
@@ -203,13 +202,13 @@ func TestReconcilePreservesAvailabilityBeforeAnyRestart(t *testing.T) {
 			return pods
 		}},
 		{"another pod is terminating", func(_ *kruisev1b1.StatefulSet, pods []*corev1.Pod) []*corev1.Pod {
-			pods[1].DeletionTimestamp = ptr.To(metav1.NewTime(testNoticeTime.Add(-time.Second)))
+			pods[1].DeletionTimestamp = new(metav1.NewTime(testNoticeTime.Add(-time.Second)))
 			pods[1].Finalizers = []string{"test/hold-deletion"}
 			return pods
 		}},
 		{"target-revision pod is terminating", func(_ *kruisev1b1.StatefulSet, pods []*corev1.Pod) []*corev1.Pod {
 			pods[1].Labels[appsv1.ControllerRevisionHashLabelKey] = "new-revision"
-			pods[1].DeletionTimestamp = ptr.To(metav1.NewTime(testNoticeTime.Add(-time.Second)))
+			pods[1].DeletionTimestamp = new(metav1.NewTime(testNoticeTime.Add(-time.Second)))
 			pods[1].Finalizers = []string{"test/hold-deletion"}
 			return pods
 		}},
@@ -337,7 +336,7 @@ func TestReconcileKeepsActivePodAcrossRevisionChangesAndControllerRestarts(t *te
 
 func TestReconcileKeepsActiveLoginDuringScaleDownOfAnotherPod(t *testing.T) {
 	r, sts, pods := testLoginReconciler(t, func(sts *kruisev1b1.StatefulSet, pods []*corev1.Pod) []*corev1.Pod {
-		sts.Spec.Replicas = ptr.To(int32(3))
+		sts.Spec.Replicas = new(int32(3))
 		return append(pods, testLoginPod(sts, 2))
 	})
 	pods[1].Annotations = map[string]string{consts.AnnotationLoginUpdateRequested: string(pods[1].UID)}
@@ -347,7 +346,7 @@ func TestReconcileKeepsActiveLoginDuringScaleDownOfAnotherPod(t *testing.T) {
 
 	currentSTS := &kruisev1b1.StatefulSet{}
 	require.NoError(t, r.Get(t.Context(), client.ObjectKeyFromObject(sts), currentSTS))
-	currentSTS.Spec.Replicas = ptr.To(int32(2))
+	currentSTS.Spec.Replicas = new(int32(2))
 	require.NoError(t, r.Update(t.Context(), currentSTS))
 	result, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(sts)})
 	require.NoError(t, err)
@@ -376,7 +375,7 @@ func TestReconcileContinuesAfterActiveLoginIsScaledDown(t *testing.T) {
 
 	currentSTS := &kruisev1b1.StatefulSet{}
 	require.NoError(t, r.Get(t.Context(), client.ObjectKeyFromObject(sts), currentSTS))
-	currentSTS.Spec.Replicas = ptr.To(int32(1))
+	currentSTS.Spec.Replicas = new(int32(1))
 	require.NoError(t, r.Update(t.Context(), currentSTS))
 	result, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(sts)})
 	require.NoError(t, err)
@@ -411,7 +410,7 @@ func TestReconcileCanRestartSingleLoginPod(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r, sts, pods := testLoginReconciler(t, func(sts *kruisev1b1.StatefulSet, pods []*corev1.Pod) []*corev1.Pod {
-				sts.Spec.Replicas = ptr.To(int32(1))
+				sts.Spec.Replicas = new(int32(1))
 				pods[0].Status.Phase = tt.phase
 				if tt.ready == "" {
 					pods[0].Status.Conditions = nil
@@ -528,7 +527,7 @@ func TestReconcileIgnoresForeignStatefulSets(t *testing.T) {
 		{"missing cluster owner", func(sts *kruisev1b1.StatefulSet) { sts.OwnerReferences = nil }},
 		{"foreign owner kind", func(sts *kruisev1b1.StatefulSet) { sts.OwnerReferences[0].Kind = "Deployment" }},
 		{"foreign owner api", func(sts *kruisev1b1.StatefulSet) { sts.OwnerReferences[0].APIVersion = "another.example/v1" }},
-		{"owner is not controller", func(sts *kruisev1b1.StatefulSet) { sts.OwnerReferences[0].Controller = ptr.To(false) }},
+		{"owner is not controller", func(sts *kruisev1b1.StatefulSet) { sts.OwnerReferences[0].Controller = new(false) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -694,9 +693,9 @@ func TestPolicyEditsRecalculateFromOriginalAnnouncement(t *testing.T) {
 	}{
 		{"shorten notice", nil, &slurmv1.LoginUpdatePolicy{MinNotice: &metav1.Duration{Duration: 10 * 24 * time.Hour}}, "2026-10-25T12:00:00Z"},
 		{"extend notice", nil, &slurmv1.LoginUpdatePolicy{MinNotice: &metav1.Duration{Duration: 45 * 24 * time.Hour}}, "2026-11-29T12:00:00Z"},
-		{"add cron", nil, &slurmv1.LoginUpdatePolicy{Schedule: ptr.To("0 0 1 * *")}, "2026-12-01T00:00:00Z"},
+		{"add cron", nil, &slurmv1.LoginUpdatePolicy{Schedule: new("0 0 1 * *")}, "2026-12-01T00:00:00Z"},
 		{"change cron", testClusterPolicy(24*time.Hour, "0 3 * * *"), testClusterPolicy(24*time.Hour, "0 6 * * *"), "2026-10-17T06:00:00Z"},
-		{"remove cron", &slurmv1.LoginUpdatePolicy{Schedule: ptr.To("0 0 1 * *")}, nil, "2026-11-14T12:00:00Z"},
+		{"remove cron", &slurmv1.LoginUpdatePolicy{Schedule: new("0 0 1 * *")}, nil, "2026-11-14T12:00:00Z"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -947,7 +946,7 @@ func TestReconcileStopsRequeueingWhenNoRolloutIsPending(t *testing.T) {
 	}
 	t.Run("zero desired replicas", func(t *testing.T) {
 		r, sts, _ := testLoginReconciler(t, func(sts *kruisev1b1.StatefulSet, _ []*corev1.Pod) []*corev1.Pod {
-			sts.Spec.Replicas = ptr.To(int32(0))
+			sts.Spec.Replicas = new(int32(0))
 			return nil
 		})
 		result, err := r.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(sts)})
@@ -1009,7 +1008,7 @@ func TestClusterRequestsSelectsMatchingOwnedLoginStatefulSets(t *testing.T) {
 func testClusterPolicy(notice time.Duration, schedule string) *slurmv1.LoginUpdatePolicy {
 	return &slurmv1.LoginUpdatePolicy{
 		MinNotice: &metav1.Duration{Duration: notice},
-		Schedule:  ptr.To(schedule),
+		Schedule:  new(schedule),
 	}
 }
 
@@ -1035,10 +1034,10 @@ func testLoginReconciler(t *testing.T, changes ...func(*kruisev1b1.StatefulSet, 
 				consts.LabelInstanceKey:  "cluster",
 				consts.LabelComponentKey: "login",
 			},
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: slurmv1.GroupVersion.String(), Kind: slurmv1.KindSlurmCluster, Name: "cluster", UID: "cluster-uid", Controller: ptr.To(true)}},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: slurmv1.GroupVersion.String(), Kind: slurmv1.KindSlurmCluster, Name: "cluster", UID: "cluster-uid", Controller: new(true)}},
 		},
 		Spec: kruisev1b1.StatefulSetSpec{
-			Replicas:       ptr.To(int32(2)),
+			Replicas:       new(int32(2)),
 			Selector:       &metav1.LabelSelector{MatchLabels: map[string]string{consts.LabelComponentKey: "login", "test-cluster": "cluster"}},
 			UpdateStrategy: kruisev1b1.StatefulSetUpdateStrategy{Type: appsv1.OnDeleteStatefulSetStrategyType},
 		},
@@ -1065,7 +1064,7 @@ func testLoginPod(sts *kruisev1b1.StatefulSet, ordinal int) *corev1.Pod {
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name, Namespace: sts.Namespace, UID: types.UID(name + "-uid"),
 			Labels:          map[string]string{consts.LabelComponentKey: "login", "test-cluster": sts.Labels[consts.LabelInstanceKey], appsv1.ControllerRevisionHashLabelKey: "old-revision"},
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: kruisev1b1.SchemeGroupVersion.String(), Kind: "StatefulSet", Name: sts.Name, UID: sts.UID, Controller: ptr.To(true)}},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: kruisev1b1.SchemeGroupVersion.String(), Kind: "StatefulSet", Name: sts.Name, UID: sts.UID, Controller: new(true)}},
 		},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 	}

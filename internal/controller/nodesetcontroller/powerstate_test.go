@@ -10,7 +10,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -23,7 +22,7 @@ import (
 
 func readyPowerPod(name string) corev1.Pod {
 	return corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "test", OwnerReferences: []metav1.OwnerReference{{APIVersion: kruisev1b1.GroupVersion.String(), Kind: "StatefulSet", Name: "worker", UID: "sts", Controller: ptr.To(true)}}},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "test", OwnerReferences: []metav1.OwnerReference{{APIVersion: kruisev1b1.GroupVersion.String(), Kind: "StatefulSet", Name: "worker", UID: "sts", Controller: new(true)}}},
 		Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 	}
 }
@@ -63,7 +62,7 @@ func TestReconcilePowerStateReadyAndCleanup(t *testing.T) {
 	require.NoError(t, kruisev1b1.AddToScheme(scheme))
 	require.NoError(t, corev1.AddToScheme(scheme))
 	ns := &slurmv1alpha1.NodeSet{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "test", Generation: 7}}
-	sts := &kruisev1b1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "test", UID: "sts", Generation: 3}, Spec: kruisev1b1.StatefulSetSpec{Replicas: ptr.To(int32(1))}, Status: kruisev1b1.StatefulSetStatus{ObservedGeneration: 3}}
+	sts := &kruisev1b1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "test", UID: "sts", Generation: 3}, Spec: kruisev1b1.StatefulSetSpec{Replicas: new(int32(1))}, Status: kruisev1b1.StatefulSetStatus{ObservedGeneration: 3}}
 	pod := readyPowerPod("worker-1")
 	patches := 0
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ns, sts, &pod).
@@ -124,7 +123,7 @@ func TestReconcilePowerStateReadyInMaintenance(t *testing.T) {
 			ns := &slurmv1alpha1.NodeSet{ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "test", Generation: 7}}
 			sts := &kruisev1b1.StatefulSet{
 				ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "test", UID: "sts", Generation: 3},
-				Spec:       kruisev1b1.StatefulSetSpec{Replicas: ptr.To(int32(len(tt.active)))},
+				Spec:       kruisev1b1.StatefulSetSpec{Replicas: new(int32(len(tt.active)))},
 				Status:     kruisev1b1.StatefulSetStatus{ObservedGeneration: 3},
 			}
 			patches := 0
@@ -137,7 +136,7 @@ func TestReconcilePowerStateReadyInMaintenance(t *testing.T) {
 			if tt.pod {
 				pod := readyPowerPod("worker-1")
 				if tt.terminating {
-					pod.DeletionTimestamp = ptr.To(metav1.Now())
+					pod.DeletionTimestamp = new(metav1.Now())
 					pod.Finalizers = []string{"test.example.com/termination"}
 				}
 				builder.WithObjects(&pod)
@@ -147,7 +146,7 @@ func TestReconcilePowerStateReadyInMaintenance(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{UID: "power", Generation: 42},
 				Spec:       slurmv1alpha1.NodeSetPowerStateSpec{ActiveNodes: tt.active},
 			}
-			v := &values.SlurmNodeSet{Maintenance: ptr.To(consts.ModeDownscale)}
+			v := &values.SlurmNodeSet{Maintenance: new(consts.ModeDownscale)}
 			v.StatefulSet.Name = "worker"
 			for range 2 {
 				ready, err := r.reconcilePowerStateReady(ctx, ns, v, state)

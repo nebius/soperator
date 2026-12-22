@@ -13,7 +13,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/check"
@@ -76,7 +75,7 @@ func RenderNodeSetStatefulSet(
 						LocalObjectReference: corev1.LocalObjectReference{
 							Name: consts.ConfigMapNameTopologyNodeLabels,
 						},
-						Optional: ptr.To(true),
+						Optional: new(true),
 					},
 				},
 			},
@@ -94,7 +93,7 @@ func RenderNodeSetStatefulSet(
 	var reserveOrdinals []intstr.IntOrString
 
 	if check.IsMaintenanceActive(nodeSet.Maintenance) {
-		replicas = ptr.To(consts.ZeroReplicas)
+		replicas = new(consts.ZeroReplicas)
 	} else if isEphemeralNodesEnabled(nodeSet) {
 		// For ephemeral nodes, replicas and reserveOrdinals are calculated based on activeNodes.
 		// If activeNodes is empty, no pods will be created (replicas = 0).
@@ -127,7 +126,7 @@ func RenderNodeSetStatefulSet(
 			},
 		},
 		RestartPolicy:                 corev1.RestartPolicyAlways,
-		TerminationGracePeriodSeconds: ptr.To(common.DefaultPodTerminationGracePeriodSeconds),
+		TerminationGracePeriodSeconds: new(common.DefaultPodTerminationGracePeriodSeconds),
 		SecurityContext:               &corev1.PodSecurityContext{},
 		SchedulerName:                 corev1.DefaultSchedulerName,
 	}
@@ -201,8 +200,8 @@ func renderUpdateStrategies(nodeSet *values.SlurmNodeSet) (kruisev1b1.StatefulSe
 				RollingUpdate: &kruisev1b1.RollingUpdateStatefulSetStrategy{
 					MaxUnavailable:  &nodeSet.StatefulSet.MaxUnavailable,
 					PodUpdatePolicy: kruisev1b1.InPlaceIfPossiblePodUpdateStrategyType,
-					Partition:       ptr.To(int32(0)),
-					MinReadySeconds: ptr.To(int32(0)),
+					Partition:       new(int32(0)),
+					MinReadySeconds: new(int32(0)),
 				},
 			},
 			kruisev1b1.VolumeClaimUpdateStrategy{
@@ -236,7 +235,7 @@ func renderNodeSetAnnotations(nodeSet *values.SlurmNodeSet) map[string]string {
 // This way, OpenKruise will create pods at ordinals 0, 3, 5, 7, 12 only.
 func calculateReplicasAndReserveOrdinals(activeNodes []int32) (*int32, []intstr.IntOrString) {
 	if len(activeNodes) == 0 {
-		return ptr.To(int32(0)), nil
+		return new(int32(0)), nil
 	}
 
 	// Sort activeNodes to find the max ordinal

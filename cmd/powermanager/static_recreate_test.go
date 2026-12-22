@@ -10,7 +10,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -113,8 +112,8 @@ func TestRequestNodeRecreationWaitsForControllerCreation(t *testing.T) {
 func TestStartStaticRecreationsRequestsOnlyStaticNodeSets(t *testing.T) {
 	nodeSets := map[string]*slurmv1alpha1.NodeSet{
 		"cpu":  {ObjectMeta: metav1.ObjectMeta{Name: "cpu", Namespace: "test"}},
-		"cpu2": {ObjectMeta: metav1.ObjectMeta{Name: "cpu2", Namespace: "test"}, Spec: slurmv1alpha1.NodeSetSpec{EphemeralNodes: ptr.To(false)}},
-		"gpu":  {ObjectMeta: metav1.ObjectMeta{Name: "gpu", Namespace: "test"}, Spec: slurmv1alpha1.NodeSetSpec{EphemeralNodes: ptr.To(true)}},
+		"cpu2": {ObjectMeta: metav1.ObjectMeta{Name: "cpu2", Namespace: "test"}, Spec: slurmv1alpha1.NodeSetSpec{EphemeralNodes: new(false)}},
+		"gpu":  {ObjectMeta: metav1.ObjectMeta{Name: "gpu", Namespace: "test"}, Spec: slurmv1alpha1.NodeSetSpec{EphemeralNodes: new(true)}},
 	}
 	var powerStates []client.Object
 	for name := range nodeSets {
@@ -179,7 +178,7 @@ func TestApplyPowerActionRunsStaticRequestsBesideEphemeralUpdates(t *testing.T) 
 		t.Run(tt.name, func(t *testing.T) {
 			objects := []client.Object{
 				&slurmv1alpha1.NodeSet{ObjectMeta: metav1.ObjectMeta{Name: "cpu", Namespace: "test"}},
-				&slurmv1alpha1.NodeSet{ObjectMeta: metav1.ObjectMeta{Name: "gpu", Namespace: "test"}, Spec: slurmv1alpha1.NodeSetSpec{EphemeralNodes: ptr.To(true)}},
+				&slurmv1alpha1.NodeSet{ObjectMeta: metav1.ObjectMeta{Name: "gpu", Namespace: "test"}, Spec: slurmv1alpha1.NodeSetSpec{EphemeralNodes: new(true)}},
 				&slurmv1alpha1.NodeSetPowerState{ObjectMeta: metav1.ObjectMeta{Name: "cpu", Namespace: "test"}, Spec: slurmv1alpha1.NodeSetPowerStateSpec{ActiveNodes: []int32{0, 1, 2}}},
 				&slurmv1alpha1.NodeSetPowerState{ObjectMeta: metav1.ObjectMeta{Name: "gpu", Namespace: "test"}, Spec: slurmv1alpha1.NodeSetPowerStateSpec{ActiveNodes: []int32{0, 1}}},
 			}

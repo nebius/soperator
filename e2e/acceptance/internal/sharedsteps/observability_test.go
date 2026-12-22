@@ -13,7 +13,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 )
 
 func TestExpectedScrapePoolsUseKubernetesSelectorsAndPorts(t *testing.T) {
@@ -41,7 +40,7 @@ func TestExpectedScrapePoolsUseKubernetesSelectorsAndPorts(t *testing.T) {
 			Containers: []corev1.Container{{Ports: []corev1.ContainerPort{{Name: "metrics", ContainerPort: 8088}}}},
 			InitContainers: []corev1.Container{
 				{
-					RestartPolicy: ptr.To(corev1.ContainerRestartPolicyAlways),
+					RestartPolicy: new(corev1.ContainerRestartPolicyAlways),
 					Ports:         []corev1.ContainerPort{{Name: "node-exporter", ContainerPort: 9100}},
 				},
 				{Ports: []corev1.ContainerPort{{Name: "node-exporter", ContainerPort: 9101}}},
@@ -64,12 +63,12 @@ func TestExpectedScrapePoolsUseKubernetesSelectorsAndPorts(t *testing.T) {
 		},
 		slices: map[string][]discoveryv1.EndpointSlice{"monitoring-system/ksm": {{
 			Ports: []discoveryv1.EndpointPort{
-				{Name: ptr.To("http"), Port: ptr.To(int32(8080))},
-				{Name: ptr.To("metrics"), Port: ptr.To(int32(8081))},
+				{Name: new("http"), Port: new(int32(8080))},
+				{Name: new("metrics"), Port: new(int32(8081))},
 			},
 			Endpoints: []discoveryv1.Endpoint{
-				{Addresses: []string{"10.0.0.3"}, Conditions: discoveryv1.EndpointConditions{Ready: ptr.To(true)}},
-				{Addresses: []string{"10.0.0.33"}, Conditions: discoveryv1.EndpointConditions{Ready: ptr.To(false)}},
+				{Addresses: []string{"10.0.0.3"}, Conditions: discoveryv1.EndpointConditions{Ready: new(true)}},
+				{Addresses: []string{"10.0.0.33"}, Conditions: discoveryv1.EndpointConditions{Ready: new(false)}},
 			},
 		}}},
 	}
@@ -123,16 +122,16 @@ func TestExpectedVMAgentServiceScrapeTargets(t *testing.T) {
 		}},
 		slices: map[string][]discoveryv1.EndpointSlice{observabilityNamespace + "/" + name: {{
 			AddressType: discoveryv1.AddressTypeIPv6,
-			Ports:       []discoveryv1.EndpointPort{{Name: ptr.To("http"), Port: ptr.To(int32(8429))}},
+			Ports:       []discoveryv1.EndpointPort{{Name: new("http"), Port: new(int32(8429))}},
 			Endpoints: []discoveryv1.Endpoint{
 				{
 					Addresses:  []string{"fd00::4"},
-					Conditions: discoveryv1.EndpointConditions{Ready: ptr.To(true)},
+					Conditions: discoveryv1.EndpointConditions{Ready: new(true)},
 					TargetRef:  &corev1.ObjectReference{Kind: "Pod", Name: pod.Name, Namespace: pod.Namespace},
 				},
 				{
 					Addresses:  []string{"fd00::5"},
-					Conditions: discoveryv1.EndpointConditions{Ready: ptr.To(false)},
+					Conditions: discoveryv1.EndpointConditions{Ready: new(false)},
 					TargetRef:  &corev1.ObjectReference{Kind: "Pod", Name: unready.Name, Namespace: unready.Namespace},
 				},
 			},
@@ -150,17 +149,17 @@ func TestExpectedVMAgentServiceScrapeTargets(t *testing.T) {
 		},
 		{
 			name:      "container port exposed by the service",
-			endpoints: []scrapeEndpoint{{TargetPort: ptr.To(intstr.FromString("http"))}},
+			endpoints: []scrapeEndpoint{{TargetPort: new(intstr.FromString("http"))}},
 			want:      []string{serviceTarget},
 		},
 		{
 			name:      "named reloader port",
-			endpoints: []scrapeEndpoint{{Port: "http"}, {TargetPort: ptr.To(intstr.FromString("reloader-http"))}},
+			endpoints: []scrapeEndpoint{{Port: "http"}, {TargetPort: new(intstr.FromString("reloader-http"))}},
 			want:      []string{serviceTarget, reloaderTarget},
 		},
 		{
 			name:      "numeric reloader port",
-			endpoints: []scrapeEndpoint{{TargetPort: ptr.To(intstr.FromInt32(8435))}},
+			endpoints: []scrapeEndpoint{{TargetPort: new(intstr.FromInt32(8435))}},
 			want:      []string{reloaderTarget},
 		},
 	} {

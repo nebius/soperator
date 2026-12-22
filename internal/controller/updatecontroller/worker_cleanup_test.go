@@ -14,7 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	clocktesting "k8s.io/utils/clock/testing"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -164,7 +163,7 @@ func TestWorkerCleanupContinuesDuringNodeRollout(t *testing.T) {
 	ctx := t.Context()
 	slurmClient := &slurmapifake.MockClient{}
 	r, sts, drainingPod, _ := testK8sNodeRolloutReconciler(t, slurmClient)
-	sts.Spec.Replicas = ptr.To(int32(2))
+	sts.Spec.Replicas = new(int32(2))
 	sts.Status.ReadyReplicas = 2
 	require.NoError(t, r.Update(ctx, sts))
 	recoveredPod := drainingPod.DeepCopy()
@@ -203,7 +202,7 @@ func TestWorkerCleanupContinuesDuringNodeRollout(t *testing.T) {
 func TestWorkerCleanupDropsScaledDownWorkers(t *testing.T) {
 	slurmClient := &slurmapifake.MockClient{}
 	r, sts, pod, clock := testIdleWorkerCleanup(t, slurmClient)
-	sts.Spec.Replicas = ptr.To(int32(2))
+	sts.Spec.Replicas = new(int32(2))
 	require.NoError(t, r.Update(t.Context(), sts))
 	removed := pod.DeepCopy()
 	removed.Name = "worker-1"
@@ -218,7 +217,7 @@ func TestWorkerCleanupDropsScaledDownWorkers(t *testing.T) {
 	slurmClient.On("ListNodes", mock.Anything).Return(nodes, nil).Twice()
 	reconcileWorkerCleanupTick(t, r, sts)
 	require.NoError(t, r.Delete(t.Context(), removed))
-	sts.Spec.Replicas = ptr.To(int32(1))
+	sts.Spec.Replicas = new(int32(1))
 	require.NoError(t, r.Update(t.Context(), sts))
 	clock.Step(testRollingUpdateInterval)
 	reconcileWorkerCleanupTick(t, r, sts)

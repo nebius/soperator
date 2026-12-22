@@ -3,7 +3,6 @@ package values
 import (
 	prometheusv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -74,7 +73,7 @@ func buildSlurmExporterFrom(namePrefix string, maintenance *consts.MaintenanceMo
 		),
 		CustomInitContainers: exporter.CustomInitContainers,
 		VolumeJail: slurmv1.NodeVolume{
-			VolumeSourceName: ptr.To(consts.VolumeNameJail),
+			VolumeSourceName: new(consts.VolumeNameJail),
 		},
 		Maintenance:            maintenance,
 		Container:              *exporter.ExporterContainer.DeepCopy(),

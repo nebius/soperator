@@ -16,7 +16,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -111,7 +110,7 @@ func TestReconcileStaticNodeSetPowerState(t *testing.T) {
 			nodeSet := &slurmv1alpha1.NodeSet{
 				ObjectMeta: metav1.ObjectMeta{Name: "test-nodeset", Namespace: "test-namespace", UID: "test-uid"},
 				Spec: slurmv1alpha1.NodeSetSpec{
-					EphemeralNodes:              ptr.To(false),
+					EphemeralNodes:              new(false),
 					Replicas:                    3,
 					InitialNumberEphemeralNodes: 1,
 				},
@@ -154,7 +153,7 @@ func TestReconcileStaticNodeSetPowerStateRetriesConflict(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			nodeSet := &slurmv1alpha1.NodeSet{
 				ObjectMeta: metav1.ObjectMeta{Name: "test-nodeset", Namespace: "test-namespace", UID: "test-uid"},
-				Spec:       slurmv1alpha1.NodeSetSpec{EphemeralNodes: ptr.To(false), Replicas: 3},
+				Spec:       slurmv1alpha1.NodeSetSpec{EphemeralNodes: new(false), Replicas: 3},
 			}
 			existing := &slurmv1alpha1.NodeSetPowerState{
 				ObjectMeta: metav1.ObjectMeta{Name: nodeSet.Name, Namespace: nodeSet.Namespace},
@@ -171,7 +170,7 @@ func TestReconcileStaticNodeSetPowerStateRetriesConflict(t *testing.T) {
 					if tt.switchMode {
 						current := &slurmv1alpha1.NodeSet{}
 						require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(nodeSet), current))
-						current.Spec.EphemeralNodes = ptr.To(true)
+						current.Spec.EphemeralNodes = new(true)
 						require.NoError(t, c.Update(ctx, current))
 					}
 					return apierrors.NewConflict(schema.GroupResource{Resource: "nodesetpowerstates"}, obj.GetName(), errors.New("modified"))
@@ -228,7 +227,7 @@ func TestDropOrdinalsBeyondReplicas(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			nodeSet := &slurmv1alpha1.NodeSet{
 				ObjectMeta: metav1.ObjectMeta{Name: "worker", Namespace: "test-namespace"},
-				Spec:       slurmv1alpha1.NodeSetSpec{EphemeralNodes: ptr.To(true), Replicas: 3},
+				Spec:       slurmv1alpha1.NodeSetSpec{EphemeralNodes: new(true), Replicas: 3},
 				Status:     slurmv1alpha1.NodeSetStatus{Conditions: tt.conditions},
 			}
 			existing := newRecreatePowerState(nodeSet)
@@ -326,7 +325,7 @@ func TestRecreateRequestedPods(t *testing.T) {
 			ordinal:     1,
 			pod: func() *corev1.Pod {
 				pod := newRecreateWorkerPod(1, past.Add(-time.Hour))
-				pod.DeletionTimestamp = ptr.To(metav1.NewTime(past))
+				pod.DeletionTimestamp = new(metav1.NewTime(past))
 				pod.Finalizers = []string{"test/finalizer"}
 				return pod
 			}(),

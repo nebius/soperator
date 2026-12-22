@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -32,17 +31,17 @@ func Test_DeriveMariaDbBufferPoolSizeMi(t *testing.T) {
 		},
 		{
 			name:     "4Gi derives half",
-			memory:   ptr.To(resource.MustParse("4Gi")),
+			memory:   new(resource.MustParse("4Gi")),
 			expected: 2048,
 		},
 		{
 			name:     "1G floors to whole MiB",
-			memory:   ptr.To(resource.MustParse("1G")),
+			memory:   new(resource.MustParse("1G")),
 			expected: 476,
 		},
 		{
 			name:     "tiny memory falls back to legacy size",
-			memory:   ptr.To(resource.MustParse("1Mi")),
+			memory:   new(resource.MustParse("1Mi")),
 			expected: 32768,
 		},
 	}

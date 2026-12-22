@@ -5,7 +5,6 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/check"
@@ -42,9 +41,9 @@ func RenderDeploymentREST(
 		return nil, err
 	}
 
-	replicas := ptr.To(valuesREST.Size)
+	replicas := new(valuesREST.Size)
 	if check.IsMaintenanceActive(valuesREST.Maintenance) {
-		replicas = ptr.To(consts.ZeroReplicas)
+		replicas = new(consts.ZeroReplicas)
 	}
 
 	return &appsv1.Deployment{
