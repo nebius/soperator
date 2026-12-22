@@ -20,7 +20,8 @@ Feature: Slurm-aware worker rolling updates
     When all test jobs finish without interruption
     Then all active workers of the NodeSet are idle
     And the updated NodeSet accepts smoke jobs
-    When the original MK8s node group specification is restored
+    # The cluster keeps the changed max_pods; selected hosts must retain spare Pod capacity.
+    When the original MK8s rollout budget is restored
     Then the updated NodeSet accepts smoke jobs
 
   @heavy @soperator_version_>=5.0.0
