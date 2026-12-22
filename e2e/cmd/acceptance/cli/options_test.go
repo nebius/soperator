@@ -21,7 +21,7 @@ func TestParseRunOptionsDefaults(t *testing.T) {
 	assert.Empty(t, opts.ScenarioPaths)
 	assert.Equal(t, "artifacts", opts.OutputDir)
 	assert.Equal(t, 8, opts.Concurrency)
-	assert.Equal(t, time.Hour, opts.WorkerAcquireTimeout)
+	assert.Equal(t, 90*time.Minute, opts.WorkerAcquireTimeout)
 }
 
 func TestParseRunOptionsExplicitValues(t *testing.T) {
