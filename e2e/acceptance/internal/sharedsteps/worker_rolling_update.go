@@ -723,10 +723,7 @@ func workerRolloutCandidateProblem(nodeSet kubeobjects.NodeSet, clusterName stri
 	if reason := workerRolloutConfigurationProblem(nodeSet, clusterName); reason != "" {
 		return reason
 	}
-	if int(nodeSet.Status.Replicas) != activeCount || nodeSet.Status.Phase != kubeobjects.NodeSetPhaseReady {
-		return fmt.Sprintf("phase=%s ready=%d/%d", nodeSet.Status.Phase, nodeSet.Status.Replicas, activeCount)
-	}
-	return ""
+	return nodeSetReadinessProblem(nodeSet, activeCount)
 }
 
 func workerRolloutConfigurationProblem(nodeSet kubeobjects.NodeSet, clusterName string) string {

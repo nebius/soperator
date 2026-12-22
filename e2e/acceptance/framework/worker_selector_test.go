@@ -503,3 +503,90 @@ func TestWorkerSelectorWorkersReadsAllNodesInOneQuery(t *testing.T) {
 	assert.Equal(t, []string{"sinfo -hN -p main -o '%N'", "scontrol -o show node 'worker-1,worker-0'"}, runtime.calls,
 		"one node query keeps worker discovery cheap on large clusters")
 }
+
+func TestWorkerInfoIsParked(t *testing.T) {
+	for _, tc := range []struct {
+		state        string
+		manual       bool
+		parked       bool
+		usable       bool
+		readyForWork bool
+	}{
+		{state: "IDLE+CLOUD+POWERED_DOWN", manual: true, parked: true},
+		{state: "IDLE+CLOUD+POWERING_DOWN", manual: true, parked: true},
+		{state: "MIXED+CLOUD+DRAIN+POWER_DOWN", manual: true},
+		{state: "IDLE+CLOUD+POWER_DOWN", manual: true, parked: true},
+		{state: "IDLE+CLOUD+POWERING_UP", manual: true, usable: true},
+		{state: "IDLE+CLOUD", manual: true, usable: true, readyForWork: true},
+		{state: "DOWN+CLOUD+POWERED_DOWN", manual: true},
+		{state: "IDLE+CLOUD+POWERED_DOWN", usable: true},
+		{state: "IDLE+POWERED_DOWN", usable: true},
+		{state: "IDLE", usable: true, readyForWork: true},
+	} {
+		t.Run(fmt.Sprintf("%s manual=%t", tc.state, tc.manual), func(t *testing.T) {
+			worker := WorkerInfo{Name: "worker-0", ManualPower: tc.manual, SlurmNode: SlurmNodeInfo{State: tc.state}}
+			assert.Equal(t, tc.parked, worker.IsParked())
+			assert.Equal(t, tc.usable, worker.IsUsable())
+			assert.Equal(t, tc.readyForWork, worker.SlurmNode.IsReadyForImmediateWork())
+		})
+	}
+}
+
+func TestNewWorkerSnapshotMarksManualPowerWorkers(t *testing.T) {
+	snapshot, err := newWorkerSnapshot([]NodeSetInfo{
+		{Name: "worker-manual", Replicas: 1, Ephemeral: true},
+		{Name: "worker-auto", Replicas: 1, Ephemeral: true, AutoResume: true},
+		{Name: "worker", Replicas: 1},
+	}, []WorkerInfo{{Name: "worker-manual-0"}, {Name: "worker-auto-0"}, {Name: "worker-0"}})
+	require.NoError(t, err)
+	manual := make(map[string]bool)
+	for _, worker := range snapshot.Workers {
+		manual[worker.Name] = worker.ManualPower
+	}
+	assert.Equal(t, map[string]bool{"worker-manual-0": true, "worker-auto-0": false, "worker-0": false}, manual)
+}
+
+func ephemeralTestPool() []WorkerInfo {
+	return []WorkerInfo{
+		{Name: "worker-0", SlurmNode: SlurmNodeInfo{State: "IDLE"}},
+		{Name: "worker-manual-0", ManualPower: true, SlurmNode: SlurmNodeInfo{State: "IDLE+CLOUD"}},
+		{Name: "worker-manual-1", ManualPower: true, SlurmNode: SlurmNodeInfo{State: "IDLE+CLOUD+POWERED_DOWN"}},
+		{Name: "worker-auto-0", SlurmNode: SlurmNodeInfo{State: "IDLE+CLOUD+POWERED_DOWN"}},
+		{Name: "worker-auto-1", SlurmNode: SlurmNodeInfo{State: "IDLE+CLOUD+POWERED_DOWN"}},
+	}
+}
+
+func TestPickWorkersPrefersPoweredUpWorkersAndSkipsParked(t *testing.T) {
+	pool := ephemeralTestPool()
+	for range 20 {
+		workers, err := PickWorkers(pool, 5, 2, "workers", WorkerInfo.IsUsable)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"worker-0", "worker-manual-0"}, WorkerNames(workers))
+
+		workers, err = PickWorkers(pool, 5, 3, "workers", WorkerInfo.IsUsable)
+		require.NoError(t, err)
+		names := WorkerNames(workers)
+		assert.Subset(t, names, []string{"worker-0", "worker-manual-0"})
+		assert.NotContains(t, names, "worker-manual-1")
+	}
+
+	_, err := PickWorkers(pool, 5, 5, "workers", WorkerInfo.IsUsable)
+	require.Error(t, err)
+	assert.True(t, IsInsufficientWorkers(err), "a parked worker is not capacity, so the scenario skips")
+	assert.EqualError(t, err, "found 4 workers, need 5")
+}
+
+func TestRequireAllWorkersUsableRejectsParkedWorkers(t *testing.T) {
+	pool := ephemeralTestPool()
+	err := requireAllWorkersUsable(pool, 5, "workers")
+	require.Error(t, err, "callers target every worker, and Slurm does not run jobs on a parked one")
+	assert.EqualError(t, err, "found 4 usable workers, need 5 (5 configured, 5 discovered): powered down without auto resume: worker-manual-1")
+
+	pool[2].SlurmNode.State = "IDLE+CLOUD"
+	require.NoError(t, requireAllWorkersUsable(pool, 5, "workers"), "powered-down workers with auto resume are usable")
+
+	pool[0].SlurmNode.State = "IDLE+DRAIN"
+	err = requireAllWorkersUsable(pool, 5, "workers")
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "worker-0 state=IDLE+DRAIN")
+}

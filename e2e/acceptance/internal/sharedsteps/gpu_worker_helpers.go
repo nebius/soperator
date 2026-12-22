@@ -14,7 +14,8 @@ func pickIdleGPUWorkers(snapshot framework.WorkerSnapshot, count int, oneNodeSet
 	if count < 1 {
 		return nil, fmt.Errorf("select idle GPU workers: invalid count %d", count)
 	}
-	var configured int
+	// configured leaves parked workers out; replicas counts every worker for PickWorkers.
+	var configured, replicas int
 	var nodeSets []framework.NodeSetInfo
 	var allWorkers []framework.WorkerInfo
 	for _, nodeSet := range snapshot.NodeSets {
@@ -22,13 +23,15 @@ func pickIdleGPUWorkers(snapshot framework.WorkerSnapshot, count int, oneNodeSet
 			continue
 		}
 		workers := snapshot.WorkersByNodeSet[nodeSet.Name]
+		available := framework.AvailableCapacity(workers, nodeSet.Replicas)
 		if oneNodeSet {
-			configured = max(configured, nodeSet.Replicas)
-			if nodeSet.Replicas >= count {
+			configured = max(configured, available)
+			if available >= count {
 				nodeSets = append(nodeSets, nodeSet)
 			}
 		} else {
-			configured += nodeSet.Replicas
+			configured += available
+			replicas += nodeSet.Replicas
 			allWorkers = append(allWorkers, workers...)
 		}
 	}
@@ -44,7 +47,7 @@ func pickIdleGPUWorkers(snapshot framework.WorkerSnapshot, count int, oneNodeSet
 		}
 	}
 	if !oneNodeSet {
-		workers, err := framework.PickWorkers(allWorkers, configured, count, "GPU workers", framework.WorkerInfo.IsIdle)
+		workers, err := framework.PickWorkers(allWorkers, replicas, count, "GPU workers", framework.WorkerInfo.IsIdle)
 		if err == nil {
 			return workers, nil
 		}

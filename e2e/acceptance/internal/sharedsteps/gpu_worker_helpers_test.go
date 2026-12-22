@@ -281,3 +281,22 @@ func TestPickIdleGPUWorkersFromEveryNodeSetTopsUpFromOneNodeSet(t *testing.T) {
 	_, err = pickIdleGPUWorkersFromEveryNodeSet(snapshot, 0)
 	require.ErrorContains(t, err, "invalid minimum")
 }
+
+func TestPickIdleGPUWorkersSkipsWhenMissingWorkersAreParked(t *testing.T) {
+	snapshot := framework.WorkerSnapshot{
+		NodeSets: []framework.NodeSetInfo{{Name: "worker", Replicas: 2, HasGPU: true, Ephemeral: true}},
+		WorkersByNodeSet: map[string][]framework.WorkerInfo{"worker": {
+			{Name: "worker-0", ManualPower: true, SlurmNode: framework.SlurmNodeInfo{State: "IDLE+CLOUD"}},
+			{Name: "worker-1", ManualPower: true, SlurmNode: framework.SlurmNodeInfo{State: "IDLE+CLOUD+POWERED_DOWN"}},
+		}},
+	}
+	for _, oneNodeSet := range []bool{false, true} {
+		workers, err := pickIdleGPUWorkers(snapshot, 1, oneNodeSet)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"worker-0"}, framework.WorkerNames(workers))
+
+		_, err = pickIdleGPUWorkers(snapshot, 2, oneNodeSet)
+		require.Error(t, err)
+		assert.True(t, framework.IsInsufficientWorkers(err), "oneNodeSet=%t: a parked worker is not capacity", oneNodeSet)
+	}
+}

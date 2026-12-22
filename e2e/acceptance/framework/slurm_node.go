@@ -26,6 +26,7 @@ const slurmTimestampLayout = "2006-01-02T15:04:05"
 var (
 	unhealthySlurmNodeStateFlags = []string{"DRAIN", "DOWN", "FAIL", "NOT_RESPONDING", "INVALID_REG"}
 	inactiveSlurmNodeStateFlags  = []string{"POWERED_DOWN", "POWERING_UP", "POWERING_DOWN", "POWER_DOWN"}
+	powerDownSlurmNodeStateFlags = []string{"POWER_DOWN", "POWERING_DOWN", "POWERED_DOWN"}
 )
 
 type SlurmNodeInfo struct {
@@ -282,6 +283,11 @@ func (n SlurmNodeInfo) IsReadyForImmediateWork() bool {
 		return false
 	}
 	return !slices.ContainsFunc(inactiveSlurmNodeStateFlags, n.HasStateFlag)
+}
+
+// IsPoweringDownOrPoweredDown reports a node with a requested, running or finished power down.
+func (n SlurmNodeInfo) IsPoweringDownOrPoweredDown() bool {
+	return slices.ContainsFunc(powerDownSlurmNodeStateFlags, n.HasStateFlag)
 }
 
 // IsIdle reports a powered-up, healthy node without allocations.

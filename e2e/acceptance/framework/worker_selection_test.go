@@ -169,6 +169,27 @@ func TestAcquireSameNodeSetSkipsOnlyUnconfiguredPair(t *testing.T) {
 	require.NoError(t, FinishWorkerReservation(ctx, runtime))
 }
 
+func TestAcquisitionTimeoutDoesNotReportParkedWorkersAsUnexpected(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runtime := newReservationRuntime()
+		runtime.authority.states = map[string]string{
+			"worker-manual-0": "IDLE+CLOUD",
+			"worker-manual-1": "IDLE+CLOUD+POWERED_DOWN",
+		}
+		runtime.authority.nodeSets = `{"items":[{"metadata":{"name":"worker-manual"},"spec":{"replicas":2,"ephemeralNodes":true,"nodeConfig":{"autoResume":false}}}]}`
+		owner := acquireNative(t, runtime, NewReservationManager(), "worker-manual-0")
+		ctx := WithWorkerAcquireTimeout(t.Context(), 3*time.Second)
+		ctx = WithWorkerReservation(ctx, NewReservationManager(), t.Name())
+		_, err := NewWorkerSelector(NewKubectlClient(runtime), NewSlurmClient(runtime), "soperator").Acquire(ctx, WorkerRequirements{Count: 1})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Contains(t, err.Error(), "(2 configured, 2 discovered)")
+		assert.Contains(t, err.Error(), "powered down without auto resume: worker-manual-1")
+		assert.NotContains(t, err.Error(), "unexpected")
+		require.NoError(t, FinishWorkerReservation(ctx, runtime))
+		require.NoError(t, FinishWorkerReservation(owner, runtime))
+	})
+}
+
 func rolloutAlternativesRuntime() *reservationRuntime {
 	runtime := newReservationRuntime()
 	runtime.authority.nodeSets = `{"items":[{"metadata":{"name":"cpu-a"},"spec":{"replicas":2}},{"metadata":{"name":"cpu-b"},"spec":{"replicas":3}},{"metadata":{"name":"gpu"},"spec":{"replicas":2,"gpu":{"enabled":true}}}]}`

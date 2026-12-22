@@ -1,6 +1,7 @@
 package framework
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -205,17 +206,30 @@ func (s *WorkerSelector) reservationCandidates(ctx context.Context, needs Worker
 	if needs.Docker {
 		snapshot = snapshot.WithDocker()
 	}
-	var configured int
+	// Parked workers are not capacity for a general allocation; a named allocation may still take them.
+	skipParked := !allPoweredUp && len(needs.Names) == 0
+	parked := make(map[string]int)
+	if skipParked {
+		for _, worker := range snapshot.Workers {
+			if worker.IsParked() {
+				parked[worker.NodeSetName]++
+			}
+		}
+	}
+	var configured, replicas int
 	for _, nodeSet := range snapshot.NodeSets {
 		if needs.NodeSet != "" && nodeSet.Name != needs.NodeSet ||
 			strings.EqualFold(needs.Kind, "CPU") && nodeSet.HasGPU ||
 			strings.EqualFold(needs.Kind, "GPU") && !nodeSet.HasGPU {
 			continue
 		}
+		available := max(0, nodeSet.Replicas-parked[nodeSet.Name])
 		if needs.SameNodeSet {
-			configured = max(configured, nodeSet.Replicas)
+			configured = max(configured, available)
+			replicas = max(replicas, nodeSet.Replicas)
 		} else {
-			configured += max(0, nodeSet.Replicas)
+			configured += available
+			replicas += max(0, nodeSet.Replicas)
 		}
 	}
 	if configured < max(1, needs.Count) {
@@ -227,6 +241,7 @@ func (s *WorkerSelector) reservationCandidates(ctx context.Context, needs Worker
 	}
 	if len(needs.Names) != 0 {
 		configured = min(configured, len(needs.Names))
+		replicas = min(replicas, len(needs.Names))
 	}
 	ready := observed.ready
 	var candidates []workerCandidate
@@ -257,8 +272,15 @@ func (s *WorkerSelector) reservationCandidates(ctx context.Context, needs Worker
 		if needs.Idle && (!worker.IsIdle() || worker.SlurmNode.HasStateFlag("COMPLETING")) {
 			candidate.reason = "worker is not active and idle"
 		}
+		if skipParked && worker.IsParked() {
+			candidate.reason = "worker is powered down without auto resume"
+		}
 		candidates = append(candidates, candidate)
 	}
+	// Powered-up workers first, so a job does not wait for a power up needlessly.
+	slices.SortStableFunc(candidates, func(a, b workerCandidate) int {
+		return cmp.Compare(powerUpRank(a.worker), powerUpRank(b.worker))
+	})
 	count := needs.Count
 	if allPoweredUp {
 		if discovered != configured {
@@ -272,7 +294,14 @@ func (s *WorkerSelector) reservationCandidates(ctx context.Context, needs Worker
 	if needs.SameNodeSet {
 		candidates = candidatesInOneNodeSet(candidates, snapshot.NodeSets, count)
 	}
-	return workerDiscovery{candidates: candidates, configured: configured, count: count}, nil
+	return workerDiscovery{candidates: candidates, configured: configured, replicas: replicas, count: count}, nil
+}
+
+func powerUpRank(worker WorkerInfo) int {
+	if worker.SlurmNode.IsReadyForImmediateWork() {
+		return 0
+	}
+	return 1
 }
 
 func candidatesInOneNodeSet(candidates []workerCandidate, nodeSets []NodeSetInfo, count int) []workerCandidate {
