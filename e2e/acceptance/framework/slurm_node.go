@@ -11,14 +11,15 @@ import (
 )
 
 var (
-	slurmNodeStatePattern      = regexp.MustCompile(`\bState=([^\s]+)`)
-	slurmNodeReasonPattern     = regexp.MustCompile(`\bReason=([^\n]+)`)
-	slurmNodeInstanceIDPattern = regexp.MustCompile(`\bInstanceId=([^\s]+)`)
-	slurmNodeRealMemoryPattern = regexp.MustCompile(`\bRealMemory=(\d+)`)
-	slurmNodeGPUCountPattern   = regexp.MustCompile(`\bCfgTRES=[^\s]*\bgres/gpu=(\d+)`)
-	slurmNodeCPUAllocPattern   = regexp.MustCompile(`\bCPUAlloc=(\S+)`)
-	slurmNodeAllocMemPattern   = regexp.MustCompile(`\bAllocMem=(\S+)`)
-	slurmdStartTimePattern     = regexp.MustCompile(`\bSlurmdStartTime=([^\s]+)`)
+	slurmNodeStatePattern       = regexp.MustCompile(`\bState=([^\s]+)`)
+	slurmNodeReasonPattern      = regexp.MustCompile(`\bReason=([^\n]+)`)
+	slurmNodeInstanceIDPattern  = regexp.MustCompile(`\bInstanceId=([^\s]+)`)
+	slurmNodeRealMemoryPattern  = regexp.MustCompile(`\bRealMemory=(\d+)`)
+	slurmNodeGPUCountPattern    = regexp.MustCompile(`\bCfgTRES=[^\s]*\bgres/gpu=(\d+)`)
+	slurmNodeCPUAllocPattern    = regexp.MustCompile(`\bCPUAlloc=(\S+)`)
+	slurmNodeAllocMemPattern    = regexp.MustCompile(`\bAllocMem=(\S+)`)
+	slurmdStartTimePattern      = regexp.MustCompile(`\bSlurmdStartTime=([^\s]+)`)
+	slurmNodeSuspendTimePattern = regexp.MustCompile(`\bSuspendTime=(\S+)`)
 )
 
 const slurmTimestampLayout = "2006-01-02T15:04:05"
@@ -39,6 +40,8 @@ type SlurmNodeInfo struct {
 	SlurmdStartTime time.Time
 	CPUAlloc        *uint64
 	AllocMemoryMiB  *uint64
+	// SuspendTime is the idle time after which Slurm powers the node down, as Slurm applies it to this node.
+	SuspendTime string
 }
 
 func ParseSlurmNodeInfo(name, output string) SlurmNodeInfo {
@@ -68,6 +71,9 @@ func ParseSlurmNodeInfo(name, output string) SlurmNodeInfo {
 		if value, err := time.Parse(slurmTimestampLayout, match[1]); err == nil {
 			info.SlurmdStartTime = value
 		}
+	}
+	if match := slurmNodeSuspendTimePattern.FindStringSubmatch(output); len(match) == 2 {
+		info.SuspendTime = match[1]
 	}
 	info.CPUAlloc = parseSlurmAllocation(slurmNodeCPUAllocPattern, output)
 	info.AllocMemoryMiB = parseSlurmAllocation(slurmNodeAllocMemPattern, output)

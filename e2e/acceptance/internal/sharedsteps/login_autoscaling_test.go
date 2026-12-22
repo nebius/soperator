@@ -117,11 +117,11 @@ func TestRestoreLoginHelmValues(t *testing.T) {
 			path := []string{"slurmCluster", "overrideValues", "slurmNodes", "login"}
 			sizePath := append(slices.Clone(path), "size")
 			enabledPath := append(slices.Clone(path), "autoscaling", "enabled")
-			setLoginHelmValue(current, sizePath, 1)
-			setLoginHelmValue(current, enabledPath, false)
+			setValuesAt(current, 1, sizePath...)
+			setValuesAt(current, false, enabledPath...)
 			current["unrelated"] = "concurrent change"
-			restoreLoginHelmValue(current, original, sizePath)
-			restoreLoginHelmValue(current, original, enabledPath)
+			restoreValuesAt(current, original, sizePath)
+			restoreValuesAt(current, original, enabledPath)
 			assert.Equal(t, "concurrent change", current["unrelated"])
 			delete(current, "unrelated")
 			assert.Equal(t, original, current)
