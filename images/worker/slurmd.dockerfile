@@ -115,16 +115,10 @@ RUN cd /opt/ansible && \
 COPY ansible/nvidia_container_toolkit.yml /opt/ansible/nvidia_container_toolkit.yml
 COPY ansible/roles/nvidia_container_toolkit /opt/ansible/roles/nvidia_container_toolkit
 RUN cd /opt/ansible && \
-    ansible-playbook -i inventory/ -c local nvidia_container_toolkit.yml -t nvidia_container_toolkit
-
-# Install Docker
-COPY ansible/docker_engine.yml /opt/ansible/docker_engine.yml
-COPY ansible/roles/docker_engine /opt/ansible/roles/docker_engine
-RUN cd /opt/ansible && \
-    ansible-playbook -i inventory/ -c local docker_engine.yml && \
+    ansible-playbook -i inventory/ -c local nvidia_container_toolkit.yml -t nvidia_container_toolkit && \
     apt-get clean
 
-# Copy Docker daemon config
+# The worker bind-mounts this configuration for dockerd inside the jail.
 COPY images/worker/docker/daemon.json /etc/docker/daemon.json
 
 # Copy script for complementing jail filesystem in runtime

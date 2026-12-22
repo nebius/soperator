@@ -19,6 +19,17 @@
   gather_facts: true
   gather_subset:
     - min
+  pre_tasks:
+    - name: Gather the Ubuntu release for Docker-only upgrades
+      ansible.builtin.setup:
+        gather_subset:
+          - "!all"
+          - "!min"
+          - distribution
+      when: ansible_facts['distribution_release'] is not defined
+      tags:
+        - docker-cli
+        - docker-engine
   roles:
     - repos
     - python
@@ -29,7 +40,17 @@
     - nccl_tests
     - dcgmi
     - nvtop
-    - docker_cli
+    # TODO: Remove the docker_cli_migration role after Soperator 7.0 is released.
+    - role: docker_cli_migration
+      when: docker_cli_migration_enabled | default(true) | bool
+      tags:
+        - docker-cli
+        - docker-engine
+    - role: docker_engine
+      vars:
+        docker_engine_cache_valid_time: 3600
+      tags:
+        - docker-cli
     - doca_ofed
     - dcgmi
     - gdrcopy

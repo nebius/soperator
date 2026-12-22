@@ -12,3 +12,12 @@ docker_engine_docker_ce_version: >-
   {{ docker_engine_docker_ce_version_by_ubuntu_release[ansible_facts['distribution_release']] }}
 docker_engine_containerd_io_version: >-
   {{ docker_engine_containerd_io_version_by_ubuntu_release[ansible_facts['distribution_release']] }}
+
+docker_engine_packages:
+  - "docker-ce={{ docker_engine_docker_ce_version }}"
+  - "docker-ce-cli={{ docker_engine_docker_ce_version }}"
+  - "containerd.io={{ docker_engine_containerd_io_version }}"
+
+docker_engine_cli_plugins:
+  - docker-buildx-plugin
+  - docker-compose-plugin
