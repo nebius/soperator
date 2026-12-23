@@ -286,6 +286,8 @@ nodesets:
     configMapRefSupervisord: ""
     # Name of the custom SSHD config ConfigMap
     # Optional, defaults to empty string (use default SSHD config)
+    # A custom sshd_config must contain "UsePAM yes" and must not set ChrootDirectory:
+    # SSH sessions enter the jail through a PAM module
     configMapRefSshd: ""
     # Whether the worker pod containers can use the host user namespace
     # Optional, defaults to false

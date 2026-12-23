@@ -88,15 +88,22 @@ func TestRenderConfigMapPAMSlurmAdoptDisabled(t *testing.T) {
 	assert.Equal(t, "cluster-admins", result.Data[consts.ConfigMapKeyPAMSlurmAdoptGroups])
 }
 
-func TestGenerateSshdConfig_KeepsChrootFallbackForOldImages(t *testing.T) {
+func TestGenerateSshdConfig_UsesPAMJail(t *testing.T) {
 	login := &values.SlurmLogin{
 		ContainerSshd: values.Container{
 			NodeContainer: slurmv1.NodeContainer{Port: 22},
 		},
 	}
 
-	rendered := generateSshdConfig(login).Render()
-	assert.Contains(t, rendered, "UsePAM yes")
-	assert.Contains(t, rendered, "# Upgrade fallback for pre-PAM images")
-	assert.Contains(t, rendered, "ChrootDirectory /mnt/jail")
+	for _, withSSSD := range []bool{false, true} {
+		if withSSSD {
+			login.ContainerSSSD = &values.Container{
+				NodeContainer: slurmv1.NodeContainer{Image: "sssd-image"},
+			}
+		}
+
+		rendered := generateSshdConfig(login).Render()
+		assert.Contains(t, strings.Split(rendered, "\n"), "UsePAM yes")
+		assert.NotContains(t, strings.ToLower(rendered), "chrootdirectory")
+	}
 }
