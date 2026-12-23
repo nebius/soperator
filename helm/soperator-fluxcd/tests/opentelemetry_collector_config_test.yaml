@@ -185,6 +185,56 @@ tests:
           path: data["values.yaml"].initContainers
           value: []
 
+
+  - it: should append the host sysfs to profile mounts and preserve public logs
+    documentSelector: *baseConfigMap
+    set:
+      observability.infinibandAgent.enabled: true
+      observability.opentelemetry.logs.values.extraVolumes:
+        - {name: o11ytoken, secret: {secretName: writer}}
+        - {name: varlibotelcol, hostPath: {path: /var/lib/otelcol}}
+      observability.opentelemetry.logs.values.extraVolumeMounts:
+        - {name: o11ytoken, mountPath: /o11ytoken, readOnly: true}
+        - {name: varlibotelcol, mountPath: /var/lib/otelcol}
+      observability.opentelemetry.logs.values.config.service.pipelines.logs.exporters: [otlp_http/victoriametrics, otlp]
+    asserts:
+      - equal:
+          path: data["values.yaml"].extraVolumes
+          value:
+            - {name: o11ytoken, secret: {secretName: writer}}
+            - {name: varlibotelcol, hostPath: {path: /var/lib/otelcol}}
+            - {name: host-sys, hostPath: {path: /sys, type: Directory}}
+      - equal:
+          path: data["values.yaml"].extraVolumeMounts
+          value:
+            - {name: o11ytoken, mountPath: /o11ytoken, readOnly: true}
+            - {name: varlibotelcol, mountPath: /var/lib/otelcol}
+            - {name: host-sys, mountPath: /host/sys, readOnly: true}
+      - equal:
+          path: data["values.yaml"].config.receivers["nodeexporter/ib"]
+          value:
+            preset: none
+            enabled_collectors: [infiniband]
+            metrics_period: 20s
+            flags: ["--path.sysfs=/host/sys"]
+      - equal:
+          path: data["values.yaml"].config.service.pipelines["metrics/ib"]
+          value: {receivers: [nodeexporter/ib], processors: [memory_limiter], exporters: [prometheus/ib]}
+      - equal: {path: 'data["values.yaml"].config.exporters["prometheus/ib"].endpoint', value: '0.0.0.0:8889'}
+      - equal: {path: 'data["values.yaml"].ports.ibmetrics.containerPort', value: 8889}
+      - equal: {path: 'data["values.yaml"].podLabels["soperator.nebius.ai/infiniband"]', value: "true"}
+      - equal: {path: 'data["values.yaml"].config.service.pipelines.logs.exporters', value: [otlp_http/victoriametrics, otlp]}
+
+  - it: should omit the extra port and receiver without VMStack
+    documentSelector: *baseConfigMap
+    set:
+      observability.infinibandAgent.enabled: true
+      observability.vmStack.enabled: false
+    asserts:
+      - notExists: {path: 'data["values.yaml"].ports.ibmetrics'}
+      - notExists: {path: 'data["values.yaml"].config.receivers["nodeexporter/ib"]'}
+      - lengthEqual: {path: 'data["values.yaml"].extraVolumes', count: 4}
+
 ---
 suite: test opentelemetry collector events config
 postRenderer:

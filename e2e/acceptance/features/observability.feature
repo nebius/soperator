@@ -22,3 +22,11 @@ Feature: Observability stack
     Then Grafana is ready
     And Grafana has loaded the published Soperator dashboards
     And the Soperator Version panel returns the cluster version from VMSingle
+
+  @soperator_version_>=6.0.0
+  Scenario: InfiniBand metrics are available for GPU workers
+    Given VMStack is enabled
+    And InfiniBand monitoring through the logs agent is enabled
+    And a healthy GPU worker has active InfiniBand ports
+    Then VMSingle receives fresh traffic and error counters for each active port
+    And the counters match the worker's node_exporter labels without duplicate series

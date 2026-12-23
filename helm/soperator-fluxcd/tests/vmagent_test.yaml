@@ -252,3 +252,48 @@ tests:
       - equal:
           path: spec.dependsOn
           value: []
+
+  - it: should scrape the logs agent once per host and preserve existing objects and flags
+    documentSelector: *baseConfigMap
+    set:
+      observability.infinibandAgent.enabled: true
+      observability.opentelemetry.namespace: custom-logs
+      observability.vmStack.values.extraObjects: [{kind: ConfigMap, metadata: {name: custom}}]
+      observability.vmStack.values.prometheus-node-exporter.extraArgs:
+        - --collector.cpu.info
+        - '--collector.ethtool.device-exclude=ibp.*'
+        - --no-collector.infiniband
+    asserts:
+      - equal:
+          path: data["values.yaml"].prometheus-node-exporter.extraArgs
+          value: [--collector.cpu.info, '--collector.ethtool.device-exclude=ibp.*', --no-collector.infiniband]
+      - equal: {path: 'data["values.yaml"].extraObjects[0].metadata.name', value: custom}
+      - equal: {path: 'data["values.yaml"].extraObjects[1].kind', value: VMPodScrape}
+      - equal: {path: 'data["values.yaml"].extraObjects[1].spec.namespaceSelector.matchNames', value: [custom-logs]}
+      - equal: {path: 'data["values.yaml"].extraObjects[1].spec.selector.matchLabels["soperator.nebius.ai/infiniband"]', value: "true"}
+      - equal: {path: 'data["values.yaml"].extraObjects[1].spec.podMetricsEndpoints[0].port', value: ibmetrics}
+      - equal:
+          path: data["values.yaml"].extraObjects[1].spec.podMetricsEndpoints[0].relabelConfigs
+          value:
+            - {targetLabel: job, replacement: soperator-infiniband}
+            - {sourceLabels: [__meta_kubernetes_pod_host_ip], regex: '([0-9.]+)', targetLabel: instance, replacement: '${1}:9100'}
+            - {sourceLabels: [__meta_kubernetes_pod_host_ip], regex: '(.*:.*)', targetLabel: instance, replacement: '[${1}]:9100'}
+
+  - it: should leave node_exporter alone if OpenTelemetry is disabled
+    documentSelector: *baseConfigMap
+    set:
+      observability.infinibandAgent.enabled: true
+      observability.opentelemetry.enabled: false
+    asserts:
+      - notExists: {path: 'data["values.yaml"].extraObjects'}
+      - equal: {path: 'data["values.yaml"].prometheus-node-exporter.extraArgs', value: []}
+
+  - it: should disable standalone reads when only the agent switch is set
+    documentSelector: *baseConfigMap
+    set:
+      observability.infinibandAgent.enabled: true
+    asserts:
+      - equal:
+          path: data["values.yaml"].prometheus-node-exporter.extraArgs
+          value: ['--collector.ethtool.device-exclude=ibp.*', --no-collector.infiniband]
+      - lengthEqual: {path: 'data["values.yaml"].extraObjects', count: 1}

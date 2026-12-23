@@ -13,10 +13,12 @@ import (
 const observabilityNamespace = "monitoring-system"
 
 type Observability struct {
+	selector    *framework.WorkerSelector
 	kubectl     *framework.KubectlClient
 	runtime     framework.Runtime
 	clusterName string
 
+	ib           infinibandCheck
 	agent        vmAgent
 	pools        scrapePools
 	destinations []string
@@ -24,13 +26,17 @@ type Observability struct {
 	otelLogs     vmChartRelease
 }
 
-func NewObservability(kubectl *framework.KubectlClient, runtime framework.Runtime, clusterName string) *Observability {
-	return &Observability{kubectl: kubectl, runtime: runtime, clusterName: clusterName}
+func NewObservability(kubectl *framework.KubectlClient, runtime framework.Runtime, clusterName string, selector *framework.WorkerSelector) *Observability {
+	return &Observability{kubectl: kubectl, runtime: runtime, clusterName: clusterName, selector: selector}
 }
 
 func (s *Observability) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^the kube-state-metrics VMServiceScrape carries the soperator scrape endpoints$`, s.checkKubeStateMetricsScrape)
 	sc.Given(`^VMStack is enabled$`, s.requireVMStackEnabled)
+	sc.Given(`^InfiniBand monitoring through the logs agent is enabled$`, s.requireInfinibandAgent)
+	sc.Given(`^a healthy GPU worker has active InfiniBand ports$`, s.requireInfinibandWorker)
+	sc.Then(`^VMSingle receives fresh traffic and error counters for each active port$`, s.checkInfinibandCounters)
+	sc.Then(`^the counters match the worker's node_exporter labels without duplicate series$`, s.checkInfinibandLabels)
 	sc.Given(`^at least one remote write destination is configured$`, s.requireRemoteWriteDestinations)
 	sc.Then(`^every selected Prometheus monitor has a corresponding VictoriaMetrics scrape configuration$`, s.checkVMStackScrapeMonitors)
 	sc.Then(`^each VMAgent replica reports exactly the expected targets with fresh successful scrapes and samples where expected$`, s.checkVMStackScraping)
@@ -53,6 +59,7 @@ func (s *Observability) requireVMStackEnabled(ctx context.Context) error {
 }
 
 func (s *Observability) CleanupAndReset(context.Context) {
+	s.ib = infinibandCheck{}
 	s.agent = vmAgent{}
 	s.pools = nil
 	s.destinations = nil

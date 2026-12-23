@@ -365,6 +365,9 @@ observability:
       resources:
         requests:
           cpu: 50m
+  # Move InfiniBand collection from VMStack node_exporter to the logs DaemonSet.
+  infinibandAgent:
+    enabled: false
   opentelemetry:
     enabled: true
     namespace: logs-system
