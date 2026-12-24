@@ -192,6 +192,9 @@ tests:
         k8sNodeFilterName: "gpu"
     asserts:
       - equal:
+          path: spec.populateJail.image
+          value: cr.nebius.cloud/soperator/populate_jail:6.0.0-slurm26.05.6-nebius-1-build2-cuda13.4.3
+      - equal:
           path: spec.populateJail.imagePullPolicy
           value: "IfNotPresent"
       - equal:
@@ -206,9 +209,9 @@ tests:
       clusterName: test-cluster
       ubuntuVersion: "26.04"
     asserts:
-      - matchRegex:
+      - equal:
           path: spec.populateJail.image
-          pattern: -ubuntu26\.04-cuda13\.5\.0$
+          value: cr.nebius.cloud/soperator/populate_jail:6.0.0-slurm26.05.6-nebius-1-ubuntu26.04-cuda13.5.0
 
   - it: should use images.populateJail as is when set
     set:

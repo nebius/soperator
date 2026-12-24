@@ -121,8 +121,8 @@ spec:
   {{- $populateJail = $images.populateJail -}}
   {{- else -}}
   {{- $populateJailRepo := required "populateJail repository must be provided." $images.populateJailRepository -}}
-  {{- $populateJailTag := default $variant.tag $images.populateJailTag -}}
-  {{- $populateJail = printf "%s:%s%s-cuda%s" $populateJailRepo $populateJailTag $variant.os $variant.cuda -}}
+  {{- $populateJailTag := default $variant.populateJailTag $images.populateJailTag -}}
+  {{- $populateJail = printf "%s:%s" $populateJailRepo $populateJailTag -}}
   {{- end -}}
   populateJail:
     image: {{ required "populateJail image" $populateJail | quote }}

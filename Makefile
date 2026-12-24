@@ -232,6 +232,10 @@ get-image-version:
 get-jail-image-version:
 	@echo '$(JAIL_IMAGE_VERSION)'
 
+.PHONY: get-image-tag-suffix
+get-image-tag-suffix:
+	@echo '$(IMAGE_TAG_SUFFIX)'
+
 # cudaByUbuntu accepts a version or an ordered list whose first entry is the default.
 cuda_versions = [.] | flatten(1)
 default_cuda = $(cuda_versions) | .[0]
@@ -396,7 +400,7 @@ sync-version: validate-release ## Sync versions from file
 #
 	@for chart in slurm-cluster nodesets soperator-activechecks; do \
 		cp hack/helm/_image-variant.tpl "helm/$$chart/templates/_image-variant.tpl" && \
-		$(YQ) '{"defaultUbuntu": .defaults.ubuntu, "cudaByUbuntu": (.defaults.cudaByUbuntu | .[] |= ($(default_cuda))), "variants": [.baseImages.slurmTrainingDiag.variants[] | {"ubuntu": .ubuntu, "cuda": .cuda, "tag": "$(VERSION_BASE)-slurm" + .slurm + "$(IMAGE_TAG_SUFFIX)"}], "pyxis": .versions.libs.pyxis[0], "registry": "$(IMAGE_REPO)", "tag": "$(IMAGE_VERSION)"}' release.yaml > "helm/$$chart/image-release.yaml" || exit 1; \
+		$(YQ) '. as $$release | {"defaultUbuntu": $$release.defaults.ubuntu, "cudaByUbuntu": ($$release.defaults.cudaByUbuntu | .[] |= ($(default_cuda))), "variants": [$$release.baseImages.slurmTrainingDiag.variants[] | {"ubuntu": .ubuntu, "cuda": .cuda, "tag": ((select(.ubuntu == $$release.defaults.ubuntu) | "$(VERSION_BASE)-slurm" + .slurm + "$(IMAGE_TAG_SUFFIX)") // (select(.ubuntu != $$release.defaults.ubuntu) | "$(VERSION_BASE)-slurm" + .slurm + "-ubuntu" + .ubuntu + "$(IMAGE_TAG_SUFFIX)")), "pyxisTag": ((select(.ubuntu == $$release.defaults.ubuntu) | "$(VERSION_BASE)-slurm" + .slurm + "$(IMAGE_TAG_SUFFIX)") // (select(.ubuntu != $$release.defaults.ubuntu) | "$(VERSION_BASE)-slurm" + .slurm + "-ubuntu" + .ubuntu + "-pyxis" + $$release.versions.libs.pyxis[0] + "$(IMAGE_TAG_SUFFIX)")), "populateJailTag": ((select(.ubuntu == $$release.defaults.ubuntu) | "$(VERSION_BASE)-slurm" + .slurm + "-cuda" + .cuda + "$(IMAGE_TAG_SUFFIX)") // (select(.ubuntu != $$release.defaults.ubuntu) | "$(VERSION_BASE)-slurm" + .slurm + "-ubuntu" + .ubuntu + "-cuda" + .cuda + "$(IMAGE_TAG_SUFFIX)"))}], "registry": "$(IMAGE_REPO)"}' release.yaml > "helm/$$chart/image-release.yaml" || exit 1; \
 	done
 	@# region helm/slurm-cluster/values.yaml
 	@echo 'Syncing helm/slurm-cluster/values.yaml'

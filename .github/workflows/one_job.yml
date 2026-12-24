@@ -560,8 +560,9 @@ jobs:
           DEFAULT_PYXIS: ${{ matrix.variant.default_pyxis }}
         # language=bash
         run: |
-          version=$(make -s get-image-version SLURM_VERSION="$SLURM_VERSION")
-          tag=$version
+          version=$(make -s get-image-version SLURM_VERSION="$SLURM_VERSION" UNSTABLE=false)
+          tag_suffix=$(make -s get-image-tag-suffix UNSTABLE="$UNSTABLE")
+          tag=$version$tag_suffix
           alias=""
           suffix=""
           case "$KIND" in
@@ -597,7 +598,7 @@ jobs:
           fi
           {
             echo "IMAGES=${targets[*]}"
-            echo "TAG=$version-$suffix"
+            echo "TAG=$version-$suffix$tag_suffix"
             echo "ALIAS=$alias"
             echo "VARIANT_SUFFIX=$suffix"
           } >> "$GITHUB_ENV"
