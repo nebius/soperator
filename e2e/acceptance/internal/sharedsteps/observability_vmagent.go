@@ -49,8 +49,12 @@ type vmChartRelease struct {
 
 type vmStackFlags struct {
 	Observability struct {
-		Enabled *bool `json:"enabled" yaml:"enabled"`
-		VMStack struct {
+		Enabled         *bool `json:"enabled" yaml:"enabled"`
+		InfinibandAgent struct {
+			Enabled bool `json:"enabled" yaml:"enabled"`
+		} `json:"infinibandAgent"       yaml:"infinibandAgent"`
+		PublicEndpointEnabled bool `json:"publicEndpointEnabled" yaml:"publicEndpointEnabled"`
+		VMStack               struct {
 			Enabled *bool `json:"enabled" yaml:"enabled"`
 		} `json:"vmStack" yaml:"vmStack"`
 		OpenTelemetry struct {

@@ -32,7 +32,7 @@ func TestOTelLogFlow(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runtime := &otelLogFixture{snapshots: tc.snapshots}
-			steps := NewObservability(framework.NewKubectlClient(runtime), runtime, "slurm")
+			steps := NewObservability(framework.NewKubectlClient(runtime), runtime, "slurm", nil)
 			ctx := context.Background()
 			require.NoError(t, steps.requireOTelLogCollector(ctx, "logs"))
 			err := steps.checkOTelLogFlow(ctx)
@@ -62,7 +62,7 @@ func TestOTelLogCollectorChecksProfileWhenReleaseIsMissing(t *testing.T) {
 	} {
 		t.Run(tc.role+" "+tc.values, func(t *testing.T) {
 			runtime := &otelLogFixture{profile: tc.values}
-			steps := NewObservability(framework.NewKubectlClient(runtime), runtime, "slurm")
+			steps := NewObservability(framework.NewKubectlClient(runtime), runtime, "slurm", nil)
 			err := steps.requireOTelLogCollector(context.Background(), tc.role)
 			if tc.skip {
 				require.ErrorIs(t, err, godog.ErrSkip)

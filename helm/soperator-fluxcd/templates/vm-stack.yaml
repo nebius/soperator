@@ -38,6 +38,15 @@ spec:
   valuesFrom:
     {{- include "soperator-fluxcd.valuesFrom" (dict "name" $valuesName "references" .Values.observability.vmStack.valuesFrom) | nindent 4 }}
 ---
-{{- $valuesYaml := toYaml (.Values.observability.vmStack.values | default dict) }}
+{{- $values := deepCopy (.Values.observability.vmStack.values | default dict) }}
+{{- if and .Values.observability.infinibandAgent.enabled .Values.observability.opentelemetry.enabled }}
+  {{- $scrape := tpl (.Files.Get "files/infiniband-scrape.yaml") . | fromYaml }}
+  {{- $_ := set $values "extraObjects" (append ($values.extraObjects | default list) $scrape) }}
+  {{- $exporter := index $values "prometheus-node-exporter" | default dict }}
+  {{- $args := list "--collector.ethtool.device-exclude=ibp.*" "--no-collector.infiniband" }}
+  {{- $_ := set $exporter "extraArgs" (concat ($exporter.extraArgs | default list) $args | uniq) }}
+  {{- $_ := set $values "prometheus-node-exporter" $exporter }}
+{{- end }}
+{{- $valuesYaml := toYaml $values }}
 {{ include "soperator-fluxcd.valuesConfigMap" (dict "name" $valuesName "root" $ "yaml" $valuesYaml) }}
 {{- end }}

@@ -220,13 +220,23 @@ func (s *Observability) requireLocalVMSingleDatasource(ctx context.Context, ds g
 	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") {
 		return fmt.Errorf("Grafana datasource %q has an invalid HTTP endpoint", ds.UID)
 	}
-	stack := s.grafana.stack
+	services, err := s.localVMSingleServices(ctx, s.grafana.stack)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(services, func(service corev1.Service) bool { return isVMSingleServiceURL(service, endpoint) }) {
+		return fmt.Errorf("Grafana datasource %q does not point to the local VMSingle in %s (%d services found)", ds.UID, s.grafana.stack.targetNamespace(), len(services))
+	}
+	return nil
+}
+
+func (s *Observability) localVMSingleServices(ctx context.Context, stack vmChartRelease) ([]corev1.Service, error) {
 	namespace := stack.targetNamespace()
 	var vmsingles observationList[struct {
 		Metadata metav1.ObjectMeta `json:"metadata"`
 	}]
 	if err := s.kubectl.GetJSON(ctx, &vmsingles, "get", "vmsingles.operator.victoriametrics.com", "-n", namespace, "-o", "json"); err != nil {
-		return fmt.Errorf("list VMSingle resources in %s: %w", namespace, err)
+		return nil, fmt.Errorf("list VMSingle resources in %s: %w", namespace, err)
 	}
 	var names []string
 	for _, vm := range vmsingles.Items {
@@ -236,17 +246,14 @@ func (s *Observability) requireLocalVMSingleDatasource(ctx context.Context, ds g
 		}
 	}
 	if len(names) != 1 {
-		return fmt.Errorf("expected one VMSingle for VMStack release %s in %s, found %d", stack.Spec.ReleaseName, namespace, len(names))
+		return nil, fmt.Errorf("expected one VMSingle for VMStack release %s in %s, found %d", stack.Spec.ReleaseName, namespace, len(names))
 	}
 	var services corev1.ServiceList
 	selector := "app.kubernetes.io/name=vmsingle,app.kubernetes.io/instance=" + names[0]
 	if err := s.kubectl.GetJSON(ctx, &services, "get", "services", "-n", namespace, "-l", selector, "-o", "json"); err != nil {
-		return fmt.Errorf("list services for VMSingle %s/%s: %w", namespace, names[0], err)
+		return nil, fmt.Errorf("list services for VMSingle %s/%s: %w", namespace, names[0], err)
 	}
-	if !slices.ContainsFunc(services.Items, func(service corev1.Service) bool { return isVMSingleServiceURL(service, endpoint) }) {
-		return fmt.Errorf("Grafana datasource %q does not point to the local VMSingle %s/%s (%d services found)", ds.UID, namespace, names[0], len(services.Items))
-	}
-	return nil
+	return services.Items, nil
 }
 
 func isVMSingleServiceURL(service corev1.Service, endpoint *url.URL) bool {

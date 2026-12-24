@@ -195,6 +195,18 @@ observability:
 
 A nonempty legacy `overrideValues` replaced the entire umbrella configuration for VMStack. Migrating it to `values` adds defaults for omitted keys, including Grafana authentication and VMSingle storage. To keep a complete external configuration, set `observability.vmStack.values: null` and put the desired values in the external sources. Flux reads the empty generated ConfigMap first, then `terraform-victoria-metrics-operator`, then `victoria-metrics-operator`. A later source can replace just the `remoteWrite` list while inheriting the rest of the generated defaults.
 
+### InfiniBand metrics
+
+With observability, VMStack and OpenTelemetry enabled, set `observability.infinibandAgent.enabled: true` to collect InfiniBand counters in the existing Nebius logs DaemonSet. This option defaults to `false`. It requires the Nebius agent image with the `nodeexporter` receiver, the patched procfs dependency and the Prometheus exporter. The bundled image is `nebius-o11y-agent:2.0.22`.
+
+The agent reads host sysfs through a read-only `/host/sys` mount every 20 seconds. VMAgent scrapes port 8889 every 30 seconds and forwards the metrics to the configured destinations. Collector telemetry stays on 8888. The scrape keeps `node_infiniband_*` and collector health metrics. The `instance` label uses the host IP and port 9100 for joins with `node_uname_info`. Check this mapping if you customize the node_exporter address.
+
+The chart disables the standalone InfiniBand collector and excludes `ibp.*` from ethtool. These are independent kernel access paths. When using later Flux `valuesFrom` overrides, preserve the generated `extraVolumes`, `extraVolumeMounts`, VMStack `extraObjects` and node_exporter `extraArgs` lists. Check other host agents and exporters separately. Filtering samples after collection cannot prevent sysfs reads.
+
+Validate on one affected cluster before wider rollout. Inspect the host kernel log directly for `mlx5_core` messages containing `ACCESS_REG(0x805)` and `0x9a6171`. Record a baseline, then observe at least ten 30-second scrape intervals after startup. A restricted file can produce an initial error per agent process when a read returns `EINVAL`. Its counter can be absent. Check that errors stop, that every healthy port keeps reporting traffic and error counters, and that logs continue to flow. Restart the agent on the test host and repeat the check. The cache resets on restart. Verify hardware counters separately because the standard counter cache does not cover every read path.
+
+If errors recur or log collection degrades, set `observability.infinibandAgent.enabled: false` and retain both `--no-collector.infiniband` and `--collector.ethtool.device-exclude=ibp.*` on affected hosts. This restores the previous workaround and removes InfiniBand metrics from this pipeline.
+
 ### OpenTelemetry collector upgrades
 
 Each collector passes its own native OpenTelemetry chart values through `observability.opentelemetry.<component>.values`, where the component is `logs`, `jailLogs`, or `events`. All three target `observability.opentelemetry.namespace`. Move `logs.values.jailLogs.enabled` to `jailLogs.enabled` and configure any jail-logs HelmRelease settings such as `version`, `timeout`, and `postRenderers` under `jailLogs`.
