@@ -31,6 +31,9 @@ type SuiteConfig struct {
 	// WorkerReservations opts this suite into native Slurm ownership and finalization.
 	// Every worker-using caller in the suite must first acquire its complete set and bind every allocation to it.
 	WorkerReservations bool
+	// StableCommands uses a run-owned command Pod with the built-in runtime.
+	// Other runtimes coordinate commands that may use product logins instead.
+	StableCommands bool
 }
 
 // ConcurrentSuites partitions a suite into @sequential scenarios followed by
@@ -41,9 +44,11 @@ func ConcurrentSuites(suite SuiteConfig, concurrency int) []SuiteConfig {
 	sequential.Name = strings.TrimSpace(suite.Name)
 	sequential.Concurrency = 1
 	sequential.WorkerReservations = false
+	sequential.StableCommands = false
 	sequential.Tags = combineTags(suite.Tags, "@sequential")
 	parallel.Name = sequential.Name + "-parallel"
 	parallel.Concurrency = concurrency
+	parallel.StableCommands = true
 	parallel.Tags = combineTags(suite.Tags, "~@sequential")
 	return []SuiteConfig{sequential, parallel}
 }

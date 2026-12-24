@@ -548,6 +548,9 @@ func (s *ClusterCreation) checkJailUserHome(ctx context.Context, user string) er
 }
 
 func (s *ClusterCreation) checkWelcomeOutput(ctx context.Context) error {
+	if err := framework.AcquireLoginRead(ctx); err != nil {
+		return err
+	}
 	podName, err := s.kubectl.ReadyWorkloadPodName(ctx, s.info.SlurmClusterName, "login")
 	if err != nil {
 		return fmt.Errorf("find Ready login pod: %w", err)

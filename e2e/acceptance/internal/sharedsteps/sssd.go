@@ -85,6 +85,9 @@ func (s *SSSD) defaultConfigurationIsEnabled(ctx context.Context) (context.Conte
 		return ctx, framework.SkipIfInsufficientWorkers(s.runtime, err)
 	}
 	s.worker = workers[0]
+	if err := framework.AcquireLoginRead(ctx); err != nil {
+		return ctx, err
+	}
 	var components = []struct{ role, container string }{{"login", loginSSHDContainer}, {"controller", "slurmctld"}}
 	if cluster.Spec.SlurmNodes.Accounting.Enabled {
 		components = append(components, struct{ role, container string }{"accounting", "accounting"})
@@ -173,7 +176,7 @@ func (s *SSSD) checkUser(ctx context.Context) error {
 		return err
 	}
 	var expected string
-	for _, scope := range []framework.CommandScope{s.runtime.Jail(), s.runtime.Controller(), s.runtime.Worker(s.worker)} {
+	for _, scope := range []framework.CommandScope{framework.Login(s.runtime), s.runtime.Controller(), s.runtime.Worker(s.worker)} {
 		output, err := scope.Run(ctx, "getent passwd "+framework.ShellQuote(sshTestUserName))
 		if err != nil {
 			return err

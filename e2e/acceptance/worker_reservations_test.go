@@ -152,13 +152,14 @@ func TestRunnerWorkerReservationsAreOptIn(t *testing.T) {
 }
 func TestRunnerFinalizesAfterExternalRecoverySmoke(t *testing.T) {
 	runtime := &reservationRunnerRuntime{}
+	state := runtime
 	suite := reservationTestSuite("ordering", func(sc *godog.ScenarioContext, _ *framework.ClusterInfo, runtime framework.Runtime) {
 		sc.Step(`^the test runs$`, func(ctx context.Context) error {
 			_, err := framework.NewWorkerSelector(framework.NewKubectlClient(runtime), framework.NewSlurmClient(runtime), "soperator").Acquire(ctx, framework.WorkerRequirements{Count: 1})
 			return err
 		})
 		sc.After(func(ctx context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
-			runtime.(*reservationRunnerRuntime).events = append(runtime.(*reservationRunnerRuntime).events, "external recovery")
+			state.events = append(state.events, "external recovery")
 			_, err := framework.NewSlurmClient(runtime).SubmitBatch(ctx, framework.SbatchOptions{JobName: "recovery", Wrap: "true"})
 			return ctx, err
 		})
@@ -393,6 +394,7 @@ func TestConcurrentSuitesKeepSequentialScenariosUnleased(t *testing.T) {
 
 func TestRunnerRestoresAndFinalizesAfterCancellation(t *testing.T) {
 	runtime := &reservationRunnerRuntime{}
+	state := runtime
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	suite := reservationTestSuite("cancel", func(sc *godog.ScenarioContext, _ *framework.ClusterInfo, runtime framework.Runtime) {
@@ -406,7 +408,7 @@ func TestRunnerRestoresAndFinalizesAfterCancellation(t *testing.T) {
 		})
 		sc.After(func(ctx context.Context, _ *godog.Scenario, _ error) (context.Context, error) {
 			assert.ErrorIs(t, ctx.Err(), context.Canceled)
-			runtime.(*reservationRunnerRuntime).events = append(runtime.(*reservationRunnerRuntime).events, "external recovery")
+			state.events = append(state.events, "external recovery")
 			_, err := framework.NewSlurmClient(runtime).SubmitBatch(context.WithoutCancel(ctx), framework.SbatchOptions{JobName: "recovery", Wrap: "true"})
 			return ctx, err
 		})
