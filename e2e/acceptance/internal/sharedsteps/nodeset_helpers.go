@@ -45,6 +45,62 @@ func isEphemeralNodeSet(nodeSet kubeobjects.NodeSet) bool {
 	return nodeSet.Spec.EphemeralNodes != nil && *nodeSet.Spec.EphemeralNodes
 }
 
+// nodeSetAutoResume reports whether Slurm powers up a powered-down worker of the NodeSet for a job.
+func nodeSetAutoResume(nodeSet kubeobjects.NodeSet) bool {
+	return nodeSet.Spec.NodeConfig.AutoResume == nil || *nodeSet.Spec.NodeConfig.AutoResume
+}
+
+// isManualPowerNodeSet reports an ephemeral NodeSet whose workers change power state only on request:
+// Slurm does not power them up for jobs, and the NodeSet does not set its own SuspendTime.
+func isManualPowerNodeSet(nodeSet kubeobjects.NodeSet) bool {
+	return isEphemeralNodeSet(nodeSet) && !nodeSetAutoResume(nodeSet) && nodeSet.Spec.NodeConfig.AutoSuspendSeconds == nil
+}
+
+// pickNodeSet returns the first NodeSet with workers that fits, so scenarios choose by what a NodeSet
+// does rather than by its name. nodeSets come sorted from listClusterNodeSets.
+func pickNodeSet(nodeSets []kubeobjects.NodeSet, fits func(kubeobjects.NodeSet) bool) (kubeobjects.NodeSet, bool) {
+	for _, nodeSet := range nodeSets {
+		if nodeSet.Spec.Replicas > 0 && fits(nodeSet) {
+			return nodeSet, true
+		}
+	}
+	return kubeobjects.NodeSet{}, false
+}
+
+// nodeSetWorkerNames names every worker of the NodeSet, powered up or not.
+func nodeSetWorkerNames(nodeSet kubeobjects.NodeSet) []string {
+	names := make([]string, 0, nodeSet.Spec.Replicas)
+	for ordinal := range nodeSet.Spec.Replicas {
+		names = append(names, fmt.Sprintf("%s-%d", nodeSet.Metadata.Name, ordinal))
+	}
+	return names
+}
+
+func getNodeSet(ctx context.Context, kubectl *framework.KubectlClient, namespace, name string) (kubeobjects.NodeSet, error) {
+	var nodeSet kubeobjects.NodeSet
+	if err := kubectl.GetJSON(ctx, &nodeSet, "get", "nodeset", name, "-n", namespace, "-o", "json"); err != nil {
+		return kubeobjects.NodeSet{}, fmt.Errorf("get NodeSet %s: %w", name, err)
+	}
+	return nodeSet, nil
+}
+
+// nodeSetPodsBySlurmNode maps the existing worker pods of the NodeSet to their Slurm node names.
+func nodeSetPodsBySlurmNode(ctx context.Context, kubectl *framework.KubectlClient, nodeSet kubeobjects.NodeSet) (map[string]corev1.Pod, error) {
+	pods, err := nodeSetWorkerPods(ctx, kubectl, nodeSet)
+	if err != nil {
+		return nil, err
+	}
+	bySlurmNode := make(map[string]corev1.Pod, len(pods))
+	for _, pod := range pods {
+		name := pod.Spec.Hostname
+		if name == "" {
+			name = pod.Name
+		}
+		bySlurmNode[name] = pod
+	}
+	return bySlurmNode, nil
+}
+
 func activeNodeSetWorkerNames(ctx context.Context, kubectl *framework.KubectlClient, nodeSet kubeobjects.NodeSet) ([]string, error) {
 	var active []int32
 	if isEphemeralNodeSet(nodeSet) {

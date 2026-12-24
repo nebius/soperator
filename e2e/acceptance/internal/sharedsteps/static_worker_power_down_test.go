@@ -183,5 +183,5 @@ func TestCRDSpecHasField(t *testing.T) {
 }
 
 func TestStaticPowerDownCommandQuotesWorker(t *testing.T) {
-	assert.Equal(t, "scontrol power down 'cpu-0'", staticPowerDownCommand("cpu-0"))
+	assert.Equal(t, "scontrol power down 'cpu-0'", slurmPowerCommand(powerActionDown, "cpu-0"))
 }

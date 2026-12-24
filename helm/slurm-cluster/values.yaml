@@ -617,6 +617,8 @@ slurmNodes:
       command: []
       args: []
     # ConfigMap containing a custom sshd_config; empty uses the default configuration
+    # A custom sshd_config must contain "UsePAM yes" and must not set ChrootDirectory:
+    # SSH sessions enter the jail through a PAM module
     sshdConfigMapRefName: ""
     # Authorized keys required for SSH connection to Slurm login nodes
     sshRootPublicKeys:

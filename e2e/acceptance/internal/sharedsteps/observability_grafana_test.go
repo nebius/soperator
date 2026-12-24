@@ -43,7 +43,7 @@ func TestGrafanaObservability(t *testing.T) {
 			defer cancel()
 			runtime := &tc.fixture
 			runtime.t = t
-			steps := NewObservability(framework.NewKubectlClient(runtime), runtime, "slurm")
+			steps := NewObservability(framework.NewKubectlClient(runtime), runtime, "slurm", nil)
 			require.NoError(t, steps.requireGrafanaDeployment(ctx))
 			err := steps.checkGrafanaReady(ctx)
 			if err == nil {
@@ -74,7 +74,7 @@ func TestGrafanaSkipsOnlyExplicitlyDisabledComponents(t *testing.T) {
 	} {
 		t.Run(tc.values, func(t *testing.T) {
 			runtime := &grafanaFixture{t: t, stackValues: tc.values}
-			steps := NewObservability(framework.NewKubectlClient(runtime), runtime, "slurm")
+			steps := NewObservability(framework.NewKubectlClient(runtime), runtime, "slurm", nil)
 			err := steps.requireGrafanaDeployment(context.Background())
 			if tc.skip {
 				require.ErrorIs(t, err, godog.ErrSkip)
