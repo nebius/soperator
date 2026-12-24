@@ -4,10 +4,11 @@ templates:
 
 tests:
   - it: should use requested VictoriaMetrics stack chart version
+    documentSelector: {path: kind, value: HelmRelease}
     asserts:
       - equal:
           path: spec.chart.spec.version
-          value: 0.80.*
+          value: 0.100.2
 ---
 suite: test VictoriaMetrics operator CRD chart version
 templates:
@@ -15,10 +16,11 @@ templates:
 
 tests:
   - it: should use requested VictoriaMetrics operator CRD chart version
+    documentSelector: {path: kind, value: HelmRelease}
     asserts:
       - equal:
           path: spec.chart.spec.version
-          value: 0.10.1
+          value: 0.16.0
 ---
 suite: test VictoriaLogs chart version
 templates:
@@ -26,7 +28,8 @@ templates:
 
 tests:
   - it: should use requested VictoriaLogs chart version from values
+    documentSelector: {path: kind, value: HelmRelease}
     asserts:
       - equal:
           path: spec.chart.spec.version
-          value: 0.13.*
+          value: 0.13.15

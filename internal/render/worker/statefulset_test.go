@@ -1,6 +1,7 @@
 package worker_test
 
 import (
+	"slices"
 	"strconv"
 	"testing"
 
@@ -10,7 +11,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
@@ -218,7 +218,6 @@ func TestRenderNodeSetStatefulSet_SlurmdGPUEnv(t *testing.T) {
 			result, err := worker.RenderNodeSetStatefulSet(
 				nodeSet,
 				&slurmv1.Secrets{},
-				consts.CGroupV2,
 				tt.clusterWithGPU,
 				false,
 			)
@@ -270,7 +269,6 @@ func TestRenderNodeSetStatefulSet_NvidiaIMEXCLIMount(t *testing.T) {
 	result, err := worker.RenderNodeSetStatefulSet(
 		nodeSet,
 		&slurmv1.Secrets{},
-		consts.CGroupV2,
 		true,
 		false,
 	)
@@ -327,7 +325,6 @@ func TestRenderNodeSetStatefulSet_NvidiaIMEXNotMountedForCPUWorker(t *testing.T)
 	result, err := worker.RenderNodeSetStatefulSet(
 		nodeSet,
 		&slurmv1.Secrets{},
-		consts.CGroupV2,
 		false,
 		false,
 	)
@@ -444,7 +441,6 @@ func TestRenderNodeSetStatefulSet_HostJournalMount(t *testing.T) {
 	result, err := worker.RenderNodeSetStatefulSet(
 		nodeSet,
 		&slurmv1.Secrets{},
-		consts.CGroupV2,
 		false,
 		false,
 	)
@@ -586,7 +582,7 @@ func TestRenderNodeSetStatefulSet_TopologyPlugin(t *testing.T) {
 		},
 		{
 			name:                       "topology plugin enabled with zero timeout uses default",
-			ephemeralNodes:             ptr.To(true),
+			ephemeralNodes:             new(true),
 			waitTimeout:                0,
 			topologyPluginEnabled:      true,
 			expectedInitContainerCount: 2, // munge + worker-init
@@ -596,7 +592,7 @@ func TestRenderNodeSetStatefulSet_TopologyPlugin(t *testing.T) {
 		},
 		{
 			name:                       "topology plugin disabled",
-			ephemeralNodes:             ptr.To(false),
+			ephemeralNodes:             new(false),
 			waitTimeout:                300,
 			topologyPluginEnabled:      false,
 			expectedInitContainerCount: 2, // munge + worker-init
@@ -605,7 +601,7 @@ func TestRenderNodeSetStatefulSet_TopologyPlugin(t *testing.T) {
 		},
 		{
 			name:                       "topology plugin disabled with ephemeral nodes",
-			ephemeralNodes:             ptr.To(true),
+			ephemeralNodes:             new(true),
 			waitTimeout:                300,
 			topologyPluginEnabled:      false,
 			expectedInitContainerCount: 2,     // munge + worker-init
@@ -621,7 +617,6 @@ func TestRenderNodeSetStatefulSet_TopologyPlugin(t *testing.T) {
 			result, err := worker.RenderNodeSetStatefulSet(
 				nodeSet,
 				&slurmv1.Secrets{},
-				consts.CGroupV2,
 				true,
 				tt.topologyPluginEnabled,
 			)
@@ -643,13 +638,7 @@ func TestRenderNodeSetStatefulSet_TopologyPlugin(t *testing.T) {
 			}
 			assert.NotNil(t, workerInitContainer, "worker-init container should be present")
 
-			var hasWaitForTopology bool
-			for _, arg := range workerInitContainer.Command {
-				if arg == "wait-topology" {
-					hasWaitForTopology = true
-					break
-				}
-			}
+			hasWaitForTopology := slices.Contains(workerInitContainer.Command, "wait-topology")
 			assert.Equal(t, tt.expectTopologyEnv, hasWaitForTopology,
 				"wait-topology command presence mismatch")
 
@@ -789,7 +778,6 @@ func TestRenderNodeSetStatefulSet_DockerEnabled(t *testing.T) {
 			result, err := worker.RenderNodeSetStatefulSet(
 				createNodeSet(tt.dockerEnabled),
 				&slurmv1.Secrets{},
-				consts.CGroupV2,
 				false,
 				false,
 			)
@@ -844,7 +832,6 @@ func TestRenderNodeSetStatefulSet_PAMSlurmAdopt(t *testing.T) {
 			result, err := worker.RenderNodeSetStatefulSet(
 				createNodeSet(enabled),
 				&slurmv1.Secrets{},
-				consts.CGroupV2,
 				false,
 				false,
 			)
@@ -892,7 +879,6 @@ func TestRenderNodeSetStatefulSet_PAMSlurmAdopt(t *testing.T) {
 			statefulSet, err := worker.RenderNodeSetStatefulSet(
 				nodeSet,
 				&slurmv1.Secrets{},
-				consts.CGroupV2,
 				false,
 				false,
 			)
@@ -962,7 +948,6 @@ func TestRenderNodeSetStatefulSet_SupervisordConfig(t *testing.T) {
 			result, err := worker.RenderNodeSetStatefulSet(
 				createNodeSet(tt.configMapName),
 				&slurmv1.Secrets{},
-				consts.CGroupV2,
 				false,
 				false,
 			)
@@ -1036,7 +1021,6 @@ func TestRenderNodeSetStatefulSet_NodeRealMemoryMetadata(t *testing.T) {
 		result, err := worker.RenderNodeSetStatefulSet(
 			createNodeSet(),
 			&slurmv1.Secrets{},
-			consts.CGroupV2,
 			false,
 			false,
 		)
@@ -1073,7 +1057,6 @@ func TestRenderNodeSetStatefulSet_NodeRealMemoryMetadata(t *testing.T) {
 			_, err := worker.RenderNodeSetStatefulSet(
 				nodeSet,
 				&slurmv1.Secrets{},
-				consts.CGroupV2,
 				false,
 				false,
 			)
@@ -1086,7 +1069,7 @@ func TestRenderNodeSetStatefulSet_NodeRealMemoryMetadata(t *testing.T) {
 			nodeSet := createNodeSet()
 			nodeSet.GPU.Enabled = gpuEnabled
 			nodeSet.NodeStatic = "CPUs=128 Boards=1 SocketsPerBoard=2 CoresPerSocket=32 ThreadsPerCore=2 GRES=gpu:nvidia_h200:8"
-			result, err := worker.RenderNodeSetStatefulSet(nodeSet, &slurmv1.Secrets{}, consts.CGroupV2, true, false)
+			result, err := worker.RenderNodeSetStatefulSet(nodeSet, &slurmv1.Secrets{}, true, false)
 			if !assert.NoError(t, err) {
 				return
 			}
@@ -1167,20 +1150,20 @@ func TestRenderNodeSetStatefulSet_PersistentVolumeClaimRetentionPolicy(t *testin
 	}{
 		{
 			name:                "default delete for non-ephemeral nodes when no explicit policy is set",
-			nodeSet:             createNodeSet(ptr.To(false), nil, nil),
+			nodeSet:             createNodeSet(new(false), nil, nil),
 			expectedWhenDeleted: kruisev1b1.DeletePersistentVolumeClaimRetentionPolicyType,
 			expectedWhenScaled:  kruisev1b1.DeletePersistentVolumeClaimRetentionPolicyType,
 		},
 		{
 			name:                "default delete for ephemeral nodes when no explicit policy is set",
-			nodeSet:             createNodeSet(ptr.To(true), nil, nil),
+			nodeSet:             createNodeSet(new(true), nil, nil),
 			expectedWhenDeleted: kruisev1b1.DeletePersistentVolumeClaimRetentionPolicyType,
 			expectedWhenScaled:  kruisev1b1.DeletePersistentVolumeClaimRetentionPolicyType,
 		},
 		{
 			name: "delete when nodeSet policy requests delete on scale down",
 			nodeSet: func() *values.SlurmNodeSet {
-				ns := createNodeSet(ptr.To(true), nil, nil)
+				ns := createNodeSet(new(true), nil, nil)
 				ns.PersistentVolumeClaimRetentionPolicy = &kruisev1b1.StatefulSetPersistentVolumeClaimRetentionPolicy{
 					WhenDeleted: kruisev1b1.DeletePersistentVolumeClaimRetentionPolicyType,
 					WhenScaled:  kruisev1b1.DeletePersistentVolumeClaimRetentionPolicyType,
@@ -1193,7 +1176,7 @@ func TestRenderNodeSetStatefulSet_PersistentVolumeClaimRetentionPolicy(t *testin
 		{
 			name: "retain when nodeSet policy is retain",
 			nodeSet: func() *values.SlurmNodeSet {
-				ns := createNodeSet(ptr.To(true), nil, nil)
+				ns := createNodeSet(new(true), nil, nil)
 				ns.PersistentVolumeClaimRetentionPolicy = &kruisev1b1.StatefulSetPersistentVolumeClaimRetentionPolicy{
 					WhenDeleted: kruisev1b1.RetainPersistentVolumeClaimRetentionPolicyType,
 					WhenScaled:  kruisev1b1.RetainPersistentVolumeClaimRetentionPolicyType,
@@ -1210,7 +1193,6 @@ func TestRenderNodeSetStatefulSet_PersistentVolumeClaimRetentionPolicy(t *testin
 			result, err := worker.RenderNodeSetStatefulSet(
 				tt.nodeSet,
 				&slurmv1.Secrets{},
-				consts.CGroupV2,
 				true,
 				false,
 			)
@@ -1276,7 +1258,6 @@ func TestRenderNodeSetStatefulSet_ScaleStrategy(t *testing.T) {
 			result, err := worker.RenderNodeSetStatefulSet(
 				makeNodeSet(tt.maxUnavailable),
 				&slurmv1.Secrets{},
-				consts.CGroupV2,
 				true,
 				false,
 			)
@@ -1306,7 +1287,6 @@ func TestRenderNodeSetStatefulSet_ScaleStrategy(t *testing.T) {
 		result, err := worker.RenderNodeSetStatefulSet(
 			nodeSet,
 			&slurmv1.Secrets{},
-			consts.CGroupV2,
 			true,
 			false,
 		)
@@ -1325,7 +1305,6 @@ func TestRenderNodeSetStatefulSet_ScaleStrategy(t *testing.T) {
 		_, err := worker.RenderNodeSetStatefulSet(
 			nodeSet,
 			&slurmv1.Secrets{},
-			consts.CGroupV2,
 			true,
 			false,
 		)
@@ -1427,7 +1406,6 @@ func TestRenderNodeSetStatefulSet_EphemeralNodesReserveOrdinals(t *testing.T) {
 			result, err := worker.RenderNodeSetStatefulSet(
 				nodeSet,
 				&slurmv1.Secrets{},
-				consts.CGroupV2,
 				true,
 				false,
 			)

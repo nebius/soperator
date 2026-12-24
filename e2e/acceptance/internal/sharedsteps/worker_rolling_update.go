@@ -72,6 +72,8 @@ type workerRolloutPrerequisiteError struct{ error }
 
 type rolloutInvariantError struct{ error }
 
+func (e rolloutInvariantError) Unwrap() error { return e.error }
+
 // Exclusions protect the selected active workers without running extra jobs that
 // would block their handoff. Only additions owned by this scenario are removed.
 type workerRolloutPower struct {
@@ -96,7 +98,10 @@ func NewWorkerRollingUpdate(
 }
 
 func (s *WorkerRollingUpdate) RegisterSteps(sc *godog.ScenarioContext) {
-	sc.Step(`^test jobs are running on two workers of a NodeSet with slurmAwareRollingUpdate strategy and maxUnavailable at least 2$`, s.prepareRolloutWorkers)
+	sc.Step(`^test jobs are running on two workers of a NodeSet with slurmAwareRollingUpdate strategy and maxUnavailable at least 2$`, func(ctx context.Context) (context.Context, error) {
+		ctx = withDisruptiveReservation(ctx, "worker rolling update")
+		return ctx, s.prepareRolloutWorkers(ctx)
+	})
 	sc.Step(`^the Soperator system DaemonSets are restarted$`, s.restartSystemDaemonSets)
 	sc.Step(`^the worker template of the NodeSet is changed$`, s.changeWorkerTemplate)
 	sc.Step(`^all test jobs finish without interruption$`, s.finishRolloutJobs)
@@ -108,12 +113,18 @@ func (s *WorkerRollingUpdate) RegisterSteps(sc *godog.ScenarioContext) {
 
 // CleanupAndReset stops temporary jobs and waits for accepted rollouts and
 // maintenance to leave healthy workers before releasing suspension holds.
-// Worker template annotations are retained; MK8s node-group changes are restored
-// before releasing the suspension holds.
+// Worker template annotations and healthy MK8s Pod capacity are retained; the
+// temporary rollout budget is restored before releasing the suspension holds.
 func (s *WorkerRollingUpdate) CleanupAndReset(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx)
 	// Cancel every held job before waiting for either host's maintenance.
 	for _, target := range s.targets {
 		s.cleanupWorkerRolloutJob(ctx, target.job)
+	}
+	if s.nodeSet.Metadata.Name != "" && framework.HasWorkerReservation(ctx) {
+		if err := framework.DrainWorkerReservation(ctx); err != nil {
+			reportCleanupErrorf(ctx, s.runtime, "drain rollout jobs for NodeSet %s: %w", s.nodeSet.Metadata.Name, err)
+		}
 	}
 	for _, target := range s.targets {
 		s.waitForWorkerRolloutJobGone(ctx, target.job.job)
@@ -127,7 +138,7 @@ func (s *WorkerRollingUpdate) CleanupAndReset(ctx context.Context) {
 	if s.mk8s.requestedMaxPods != nil {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*workerMK8sTimeout)
 		if err := s.cleanupMK8sGroup(cleanupCtx); err != nil {
-			s.runtime.Logf("Cleanup: restore MK8s node group %s: %v", s.mk8s.groupID, err)
+			reportCleanupErrorf(ctx, s.runtime, "restore MK8s rollout budget for group %s: %w", s.mk8s.groupID, err)
 		}
 		cancel()
 	}
@@ -178,11 +189,14 @@ func (s *WorkerRollingUpdate) cleanupSystemDaemonSets(ctx context.Context) {
 			return true, nil
 		})
 	if err != nil {
-		s.runtime.Logf("Cleanup: wait for restarted Soperator system DaemonSets %v to become healthy: %v", s.restartedDaemonSets, err)
+		reportCleanupErrorf(ctx, s.runtime, "wait for restarted Soperator system DaemonSets %v to become healthy: %w", s.restartedDaemonSets, err)
 	}
 }
 
 func (s *WorkerRollingUpdate) waitForWorkerRolloutJobGone(ctx context.Context, job framework.SbatchJob) {
+	if framework.HasWorkerReservation(ctx) {
+		return
+	}
 	if job.IsZero() && job.JobName == "" {
 		return
 	}
@@ -273,7 +287,7 @@ func (s *WorkerRollingUpdate) cleanupRollout(ctx context.Context) {
 			if len(names) == 0 {
 				return true, nil
 			}
-			workers, err := s.slurm.NodeInfosOnce(waitCtx, names)
+			workers, err := s.slurm.NodeInfosNoRetries(waitCtx, names)
 			if err != nil {
 				return false, err
 			}
@@ -283,7 +297,7 @@ func (s *WorkerRollingUpdate) cleanupRollout(ctx context.Context) {
 			return true, nil
 		})
 	if err != nil {
-		s.runtime.Logf("Cleanup: wait for NodeSet %s/%s and MK8s group %s to reach a healthy baseline (retaining accepted changes): %v",
+		reportCleanupErrorf(ctx, s.runtime, "wait for NodeSet %s/%s and MK8s group %s to reach a healthy baseline (retaining accepted changes): %v",
 			s.nodeSet.Metadata.Namespace, s.nodeSet.Metadata.Name, s.mk8s.groupID, err)
 	}
 }
@@ -329,11 +343,114 @@ func (s *WorkerRollingUpdate) prepareRolloutWorkers(ctx context.Context) error {
 }
 
 func (s *WorkerRollingUpdate) selectNodeSet(ctx context.Context) error {
+	started := time.Now()
+	var selected *WorkerRollingUpdate
+	var candidates map[string]*WorkerRollingUpdate
+	discover := func(ctx context.Context) ([]framework.WorkerRequirements, error) {
+		choices, err := s.rolloutCandidates(ctx)
+		if err != nil {
+			return nil, err
+		}
+		candidates = make(map[string]*WorkerRollingUpdate, len(choices))
+		var requirements []framework.WorkerRequirements
+		for _, candidate := range choices {
+			name := candidate.nodeSet.Metadata.Name
+			candidates[name] = candidate
+			requirements = append(requirements, framework.WorkerRequirements{
+				NodeSet: name, Names: candidate.workerNames, Count: len(candidate.workerNames), Idle: true,
+			})
+		}
+		return requirements, nil
+	}
+	eligible := func(ctx context.Context, needs framework.WorkerRequirements) (bool, error) {
+		candidate := candidates[needs.NodeSet]
+		ok, err := candidate.checkRolloutTopology(ctx)
+		if ok && err == nil {
+			selected = candidate
+		}
+		return ok, err
+	}
+	if framework.HasWorkerReservation(ctx) {
+		if _, err := s.selector.AcquireAny(ctx, discover, eligible); err != nil {
+			return framework.SkipIfInsufficientWorkers(s.runtime, err)
+		}
+		if err := selected.kubectl.GetJSON(ctx, &selected.nodeSet, "get", "nodeset", selected.nodeSet.Metadata.Name,
+			"-n", selected.nodeSet.Metadata.Namespace, "-o", "json"); err != nil {
+			return err
+		}
+		currentNames, err := selected.rolloutWorkerNames(ctx, selected.nodeSet)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(selected.workerNames, currentNames) {
+			return fmt.Errorf("NodeSet %s active workers changed during acquisition: expected %v, observed %v", selected.nodeSet.Metadata.Name, selected.workerNames, currentNames)
+		}
+		if reason := workerRolloutCandidateProblem(selected.nodeSet, s.info.SlurmClusterName, len(currentNames)); reason != "" {
+			return fmt.Errorf("check reserved NodeSet %s: %s", selected.nodeSet.Metadata.Name, reason)
+		}
+		if budget, err := workerRolloutBudget(selected.nodeSet.Spec.MaxUnavailable, len(currentNames)); err != nil || budget < 2 {
+			return fmt.Errorf("check reserved NodeSet %s rollout budget: maxUnavailable=%d error=%v", selected.nodeSet.Metadata.Name, budget, err)
+		}
+		// Eligibility observations are not assertion baselines. Re-read them under ownership.
+		selected.mk8s = workerRolloutMK8s{}
+		if ok, err := selected.checkRolloutTopology(ctx); err != nil {
+			return err
+		} else if !ok {
+			return fmt.Errorf("check reserved NodeSet %s: rollout topology changed during acquisition", selected.nodeSet.Metadata.Name)
+		}
+	} else {
+		requirements, err := discover(ctx)
+		if err != nil {
+			return err
+		}
+		for _, needs := range requirements {
+			ok, err := eligible(ctx, needs)
+			if err != nil {
+				return err
+			}
+			if ok {
+				break
+			}
+		}
+		if selected == nil {
+			return godog.ErrSkip
+		}
+	}
+	*s = *selected
+	kind := "CPU"
+	if s.nodeSet.Spec.GPU.Enabled {
+		kind = "GPU"
+	}
+	s.runtime.Logf("Selected rollout NodeSet %s kind=%s workers=%v acquisition_duration=%s", s.nodeSet.Metadata.Name, kind, s.workerNames, time.Since(started).Round(time.Millisecond))
+	if isEphemeralNodeSet(s.nodeSet) {
+		if err := s.holdEphemeralWorkers(ctx, s.workerNames); err != nil {
+			return err
+		}
+		if err := s.checkRolloutWorkerSet(ctx); err != nil {
+			return err
+		}
+		if err := s.snapshotSelectedWorkers(ctx); err != nil {
+			return err
+		}
+	}
+	return s.waitForIdle(ctx, "selected NodeSet workers idle before the rollout", workerRolloutIdleTimeout)
+}
+
+func (s *WorkerRollingUpdate) rolloutCandidates(ctx context.Context) ([]*WorkerRollingUpdate, error) {
 	nodeSets, err := listClusterNodeSets(ctx, s.kubectl, s.info.SlurmClusterName)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
+	slices.SortStableFunc(nodeSets, func(a, b kubeobjects.NodeSet) int {
+		if a.Spec.GPU.Enabled == b.Spec.GPU.Enabled {
+			return 0
+		}
+		if a.Spec.GPU.Enabled {
+			return 1
+		}
+		return -1
+	})
+	var candidates []*WorkerRollingUpdate
 	var rejected []string
 	for _, nodeSet := range nodeSets {
 		if reason := workerRolloutConfigurationProblem(nodeSet, s.info.SlurmClusterName); reason != "" {
@@ -342,18 +459,18 @@ func (s *WorkerRollingUpdate) selectNodeSet(ctx context.Context) error {
 		}
 		names, err := s.rolloutWorkerNames(ctx, nodeSet)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if reason := workerRolloutCandidateProblem(nodeSet, s.info.SlurmClusterName, len(names)); reason != "" {
-			return fmt.Errorf("require configured rollout NodeSet %s to be healthy: %s", nodeSet.Metadata.Name, reason)
+		if reason := workerRolloutCandidateProblem(nodeSet, s.info.SlurmClusterName, len(names)); reason != "" && !framework.HasWorkerReservation(ctx) {
+			return nil, fmt.Errorf("require configured rollout NodeSet %s to be healthy: %s", nodeSet.Metadata.Name, reason)
 		}
 		if len(names) < 2 {
-			rejected = append(rejected, fmt.Sprintf("%s: %d active workers, require at least %d", nodeSet.Metadata.Name, len(names), 2))
+			rejected = append(rejected, fmt.Sprintf("%s: %d active workers, require at least 2", nodeSet.Metadata.Name, len(names)))
 			continue
 		}
 		budget, err := workerRolloutBudget(nodeSet.Spec.MaxUnavailable, len(names))
 		if err != nil {
-			return fmt.Errorf("read NodeSet %s maxUnavailable: %w", nodeSet.Metadata.Name, err)
+			return nil, fmt.Errorf("read NodeSet %s maxUnavailable: %w", nodeSet.Metadata.Name, err)
 		}
 		if budget < 2 {
 			rejected = append(rejected, fmt.Sprintf("%s: effective maxUnavailable=%d, require at least 2", nodeSet.Metadata.Name, budget))
@@ -363,44 +480,38 @@ func (s *WorkerRollingUpdate) selectNodeSet(ctx context.Context) error {
 		candidate.nodeSet = nodeSet
 		candidate.workerNames = names
 		candidate.mk8s = workerRolloutMK8s{}
-		if err := candidate.snapshotSelectedWorkers(ctx); err != nil {
-			return err
-		}
-		hosts := make(map[string]bool)
-		for _, pod := range candidate.initialPods {
-			hosts[pod.NodeName] = true
-		}
-		if len(hosts) != len(candidate.initialPods) {
-			rejected = append(rejected, fmt.Sprintf("%s: require a separate host for each worker", nodeSet.Metadata.Name))
-			continue
-		}
-		if s.requireMK8s {
-			if err := candidate.selectMK8sGroup(ctx); err != nil {
-				var prerequisite workerRolloutPrerequisiteError
-				if !errors.As(err, &prerequisite) {
-					return err
-				}
-				rejected = append(rejected, fmt.Sprintf("%s: %v", nodeSet.Metadata.Name, err))
-				continue
-			}
-		}
-		*s = candidate
-		if isEphemeralNodeSet(s.nodeSet) {
-			if err := s.holdEphemeralWorkers(ctx, s.workerNames); err != nil {
-				return err
-			}
-			if err := s.checkRolloutWorkerSet(ctx); err != nil {
-				return err
-			}
-			// Record the baseline after active ephemeral workers are protected.
-			if err := s.snapshotSelectedWorkers(ctx); err != nil {
-				return err
-			}
-		}
-		return s.waitForIdle(ctx, "selected NodeSet workers idle before the rollout", workerRolloutIdleTimeout)
+		candidates = append(candidates, &candidate)
 	}
-	s.runtime.Logf("Acceptance: no NodeSet satisfies rollout prerequisites (%s), skipping scenario", strings.Join(rejected, "; "))
-	return godog.ErrSkip
+	if len(candidates) == 0 {
+		s.runtime.Logf("Acceptance: no NodeSet satisfies rollout prerequisites (%s), skipping scenario", strings.Join(rejected, "; "))
+		return nil, godog.ErrSkip
+	}
+	return candidates, nil
+}
+
+func (s *WorkerRollingUpdate) checkRolloutTopology(ctx context.Context) (bool, error) {
+	if err := s.snapshotSelectedWorkers(ctx); err != nil {
+		return false, err
+	}
+	hosts := make(map[string]bool)
+	for _, pod := range s.initialPods {
+		hosts[pod.NodeName] = true
+	}
+	if len(hosts) != len(s.initialPods) {
+		s.runtime.Logf("Acceptance: NodeSet %s requires a separate host for each worker", s.nodeSet.Metadata.Name)
+		return false, nil
+	}
+	if s.requireMK8s {
+		if err := s.selectMK8sGroup(ctx); err != nil {
+			var prerequisite workerRolloutPrerequisiteError
+			if !errors.As(err, &prerequisite) {
+				return false, err
+			}
+			s.runtime.Logf("Acceptance: NodeSet %s does not support MK8s rollout: %v", s.nodeSet.Metadata.Name, err)
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func (s *WorkerRollingUpdate) snapshotSelectedWorkers(ctx context.Context) error {
@@ -492,11 +603,12 @@ func (s *WorkerRollingUpdate) submitRolloutJob(ctx context.Context, worker frame
 	}
 	timeLimit := gateWait + workerRolloutJobFinishWait
 	opts := framework.SbatchOptions{
-		JobName:    owned.job.JobName,
-		Nodelist:   []string{worker.Name},
-		Nodes:      1,
-		ExtraFlags: []string{"--no-requeue", fmt.Sprintf("--time=%.0f", timeLimit.Minutes()), "--cpus-per-task=1", "--mem=128M"},
-		Wrap:       framework.JobReleaseGate(owned.releasePath, gateWait),
+		JobName:   owned.job.JobName,
+		Nodelist:  []string{worker.Name},
+		Nodes:     1,
+		TimeLimit: timeLimit,
+		Args:      []string{"--no-requeue", "--cpus-per-task=1", "--mem=128M"},
+		Wrap:      framework.JobReleaseGate(owned.releasePath, gateWait),
 	}
 	if s.nodeSet.Spec.GPU.Enabled {
 		opts.GPUsPerNode = 1
@@ -587,7 +699,7 @@ func (s *WorkerRollingUpdate) waitForIdle(ctx context.Context, description strin
 	}
 	return s.runtime.WaitFor(ctx, description, timeout, framework.DefaultPollInterval,
 		func(waitCtx context.Context) (bool, error) {
-			nodes, err := s.slurm.NodeInfosOnce(waitCtx, names)
+			nodes, err := s.slurm.NodeInfosNoRetries(waitCtx, names)
 			if err != nil {
 				return false, err
 			}
@@ -611,10 +723,7 @@ func workerRolloutCandidateProblem(nodeSet kubeobjects.NodeSet, clusterName stri
 	if reason := workerRolloutConfigurationProblem(nodeSet, clusterName); reason != "" {
 		return reason
 	}
-	if int(nodeSet.Status.Replicas) != activeCount || nodeSet.Status.Phase != kubeobjects.NodeSetPhaseReady {
-		return fmt.Sprintf("phase=%s ready=%d/%d", nodeSet.Status.Phase, nodeSet.Status.Replicas, activeCount)
-	}
-	return ""
+	return nodeSetReadinessProblem(nodeSet, activeCount)
 }
 
 func workerRolloutConfigurationProblem(nodeSet kubeobjects.NodeSet, clusterName string) string {
@@ -672,42 +781,20 @@ func workerRolloutBudget(value *intstr.IntOrString, replicas int) (int, error) {
 }
 
 func rolloutInvariant(format string, args ...any) error {
-	return rolloutInvariantError{fmt.Errorf(format, args...)}
+	return &framework.PermanentError{Err: rolloutInvariantError{fmt.Errorf(format, args...)}}
 }
 
-// WaitFor retries transient errors; an observed safety violation must survive later recovery.
 func (s *WorkerRollingUpdate) waitForRollout(ctx context.Context, description string, timeout, interval time.Duration, condition func(context.Context) (bool, error)) error {
-	var fatal error
-	err := s.runtime.WaitFor(ctx, description, timeout, interval, func(waitCtx context.Context) (bool, error) {
-		err := s.checkRolloutWorkerSet(waitCtx)
-		var done bool
-		if err == nil {
-			done, err = condition(waitCtx)
+	return s.runtime.WaitFor(ctx, description, timeout, interval, func(waitCtx context.Context) (bool, error) {
+		if err := s.checkRolloutWorkerSet(waitCtx); err != nil {
+			return false, err
 		}
-		var invariant rolloutInvariantError
-		if errors.As(err, &invariant) {
-			fatal = err
-			return true, nil
-		}
-		return done, err
+		return condition(waitCtx)
 	})
-	if fatal != nil {
-		return fatal
-	}
-	return err
 }
 
 func (s *WorkerRollingUpdate) rolloutWorkerNames(ctx context.Context, nodeSet kubeobjects.NodeSet) ([]string, error) {
-	var active []int32
-	if isEphemeralNodeSet(nodeSet) {
-		var powerState kubeobjects.NodeSetPowerState
-		if err := s.kubectl.GetJSON(ctx, &powerState, "get", "nodesetpowerstate", nodeSet.Metadata.Name,
-			"-n", nodeSet.Metadata.Namespace, "-o", "json"); err != nil {
-			return nil, fmt.Errorf("read active ordinals for NodeSet %s: %w", nodeSet.Metadata.Name, err)
-		}
-		active = powerState.Spec.ActiveNodes
-	}
-	return rolloutWorkerNames(nodeSet, active)
+	return activeNodeSetWorkerNames(ctx, s.kubectl, nodeSet)
 }
 
 func rolloutWorkerNames(nodeSet kubeobjects.NodeSet, active []int32) ([]string, error) {
@@ -847,7 +934,7 @@ func (s *WorkerRollingUpdate) cleanupEphemeralWorkerHold(ctx context.Context) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerRolloutCleanupTimeout)
 	defer cancel()
 	if err := s.releaseEphemeralWorkers(cleanupCtx); err != nil {
-		s.runtime.Logf("Cleanup: restore automatic suspension for ephemeral workers %s: %v; check SuspendExcNodes and remove only these scenario additions", strings.Join(s.power.added, ","), err)
+		reportCleanupErrorf(ctx, s.runtime, "restore automatic suspension for ephemeral workers %s: %w; check SuspendExcNodes and remove only these scenario additions", strings.Join(s.power.added, ","), err)
 	}
 }
 

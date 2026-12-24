@@ -48,7 +48,7 @@ func (n slurmNodeView) Ready() bool {
 // running someone else's job is ALLOCATED or MIXED, which IsUsable accepts, and asking for it would
 // make a scenario wait out that job.
 func (n slurmNodeView) Idle() bool {
-	return n.Ready() && n.Info.HasStateFlag("IDLE")
+	return n.Info.IsIdle()
 }
 
 // leafPair is two workers of one tree topology, together with the leaf switches Slurm says they
@@ -81,7 +81,7 @@ type Topology struct {
 	snapshot   framework.WorkerSnapshot
 	nodes      map[string]slurmNodeView
 	partitions []partitionInfo
-	hostlists  map[string][]string
+	hostlists  *cachedHostlistExpander
 
 	treeTopology string
 	crossLeaf    *leafPair
@@ -102,10 +102,11 @@ func NewTopology(
 	selector *framework.WorkerSelector,
 ) *Topology {
 	return &Topology{
-		info:     info,
-		runtime:  runtime,
-		kubectl:  kubectl,
-		selector: selector,
+		info:      info,
+		runtime:   runtime,
+		kubectl:   kubectl,
+		selector:  selector,
+		hostlists: newCachedHostlistExpander(runtime),
 	}
 }
 
@@ -177,7 +178,6 @@ func (s *Topology) CleanupAndReset(ctx context.Context) {
 	s.snapshot = framework.WorkerSnapshot{}
 	s.nodes = nil
 	s.partitions = nil
-	s.hostlists = nil
 	s.treeTopology = ""
 	s.crossLeaf = nil
 	s.sameLeaf = nil
@@ -478,18 +478,32 @@ func (s *Topology) readLoadedTopologies(ctx context.Context) error {
 	// topoconf prints every topology slurmctld parsed, in the format of topology.yaml itself.
 	// "scontrol show topology" without a name prints only the cluster default, so it cannot answer
 	// this question.
-	out, err := s.runtime.Controller().RunWithDefaultRetry(ctx, "scontrol show topoconf")
-	if err != nil {
-		return fmt.Errorf("scontrol show topoconf: %w", err)
+	entries, out, err := readLoadedTopologyEntries(ctx, s.runtime)
+	if out != "" {
+		s.runtime.Logf("scontrol show topoconf:\n%s", strings.TrimSpace(out))
 	}
-	s.runtime.Logf("scontrol show topoconf:\n%s", strings.TrimSpace(out))
-
-	entries, err := parseTopologyEntries(out)
 	if err != nil {
-		return fmt.Errorf("parse scontrol show topoconf: %w", err)
+		return err
 	}
 	s.loaded = entries
 	return nil
+}
+
+// readLoadedTopologyEntries returns the topology configuration slurmctld loaded, as `scontrol show topoconf`
+// prints it, together with the raw output.
+// It is the configuration, not the placement the controller schedules by:
+// use it for what is configured, such as the topology names and kinds, and `scontrol show topology <name>`
+// for where nodes are now.
+func readLoadedTopologyEntries(ctx context.Context, runtime framework.Runtime) (entries []topologyEntry, raw string, err error) {
+	raw, err = runtime.Controller().RunWithDefaultRetry(ctx, "scontrol show topoconf")
+	if err != nil {
+		return nil, "", fmt.Errorf("scontrol show topoconf: %w", err)
+	}
+	entries, err = parseTopologyEntries(raw)
+	if err != nil {
+		return nil, raw, fmt.Errorf("parse scontrol show topoconf: %w", err)
+	}
+	return entries, raw, nil
 }
 
 func (s *Topology) loadedMatchesRendered() error {
@@ -605,7 +619,7 @@ func (s *Topology) topologyUnitsByNode(ctx context.Context) (map[string]map[stri
 		switch entry.Kind {
 		case topologyKindTree:
 			for _, sw := range entry.Switches {
-				nodes, err := s.expandHostlist(ctx, sw.Nodes)
+				nodes, err := s.hostlists.expand(ctx, sw.Nodes)
 				if err != nil {
 					return nil, err
 				}
@@ -615,7 +629,7 @@ func (s *Topology) topologyUnitsByNode(ctx context.Context) (map[string]map[stri
 			}
 		case topologyKindBlock:
 			for _, block := range entry.Blocks {
-				nodes, err := s.expandHostlist(ctx, block.Nodes)
+				nodes, err := s.hostlists.expand(ctx, block.Nodes)
 				if err != nil {
 					return nil, err
 				}
@@ -687,7 +701,7 @@ func (s *Topology) pickReadyNodeOfTopology(ctx context.Context, topology string)
 		if partition.Topology != topology {
 			continue
 		}
-		nodes, err := s.expandHostlist(ctx, partition.Nodes)
+		nodes, err := s.hostlists.expand(ctx, partition.Nodes)
 		if err != nil {
 			return "", "", false, err
 		}
@@ -715,7 +729,7 @@ func (s *Topology) topologyWorkerReport(ctx context.Context, topology string) st
 		if partition.Topology != topology {
 			continue
 		}
-		nodes, err := s.expandHostlist(ctx, partition.Nodes)
+		nodes, err := s.hostlists.expand(ctx, partition.Nodes)
 		if err != nil {
 			lines = append(lines, fmt.Sprintf("  expand the nodes of partition %s: %v", partition.Name, err))
 			continue
@@ -975,7 +989,7 @@ func (s *Topology) collectLeafMembership(
 		if !sw.IsLeaf() {
 			continue
 		}
-		nodes, err := s.expandHostlist(ctx, sw.Nodes)
+		nodes, err := s.hostlists.expand(ctx, sw.Nodes)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1185,25 +1199,66 @@ func (s *Topology) waitForSlurmBaseBlockSize(ctx context.Context, topology strin
 		})
 }
 
-// noPendingReconfigureRequest waits for the request to be withdrawn rather than reading it once.
-// Withdrawal trails the reconfigure it asked for: the operator only drops the action after seeing
-// the JailedConfig's applied hash move past the value it recorded when raising it, which takes a
-// further reconciliation after slurmctld has already picked the new config up.
+// noPendingReconfigureRequest waits until Slurm owes no reconfigure for the published topology
+// config rather than reading the state once: the reconfigure trails the publish, and the operator
+// records it only after every slurmd has restarted.
 func (s *Topology) noPendingReconfigureRequest(ctx context.Context) error {
 	return s.runtime.WaitFor(ctx,
-		fmt.Sprintf("JailedConfig %s to withdraw its reconfigure request", s.configName),
+		fmt.Sprintf("Slurm to be reconfigured for topology config %s", s.configName),
 		topologyConvergeTimeout, framework.DefaultPollInterval,
 		func(waitCtx context.Context) (bool, error) {
 			config, err := s.readJailedConfig(waitCtx)
 			if err != nil {
 				return false, err
 			}
-			if len(config.Spec.UpdateActions) > 0 {
-				return false, fmt.Errorf("JailedConfig %s still asks for %s",
-					s.configName, strings.Join(config.Spec.UpdateActions, ", "))
+			var configMap kubeobjects.ConfigMap
+			if err := s.kubectl.GetJSON(waitCtx, &configMap,
+				"get", "configmap", s.configName, "-n", framework.SoperatorNamespace, "-o", "json"); err != nil {
+				return false, fmt.Errorf("get ConfigMap %s: %w", s.configName, err)
+			}
+			if err := pendingReconfigure(config, configMap); err != nil {
+				return false, err
 			}
 			return true, nil
 		})
+}
+
+// Reconfigure keys the operator writes on a ConfigMap since Soperator 6.0.0.
+const (
+	reconfigureImmediateKeyAnnotation = "slurm.nebius.ai/reconfigure-immediate-key"
+	reconfigureDeferredKeyAnnotation  = "slurm.nebius.ai/reconfigure-deferred-key"
+)
+
+// pendingReconfigure tells why Slurm still owes a reconfigure for a topology config, nil when it
+// owes none.
+//
+// Since Soperator 6.0.0 the ConfigMap carries reconfigure keys, and a reconfigure is owed while they
+// differ from the keys the JailedConfig status recorded at the last one. Before that the operator
+// put a Reconfigure action on the JailedConfig and removed it once the reconfigure was confirmed.
+func pendingReconfigure(config kubeobjects.JailedConfig, configMap kubeobjects.ConfigMap) error {
+	immediateKey := configMap.Metadata.Annotations[reconfigureImmediateKeyAnnotation]
+	deferredKey := configMap.Metadata.Annotations[reconfigureDeferredKeyAnnotation]
+	if immediateKey == "" && deferredKey == "" {
+		if len(config.Spec.UpdateActions) > 0 {
+			return fmt.Errorf("JailedConfig %s still asks for %s",
+				config.Metadata.Name, strings.Join(config.Spec.UpdateActions, ", "))
+		}
+		return nil
+	}
+
+	reconfigured := config.Status.Reconfigured
+	if reconfigured == nil {
+		return fmt.Errorf("JailedConfig %s records no reconfigure yet", config.Metadata.Name)
+	}
+	if reconfigured.ImmediateKey != immediateKey {
+		return fmt.Errorf("JailedConfig %s was last reconfigured with immediate key %q, the ConfigMap carries %q",
+			config.Metadata.Name, reconfigured.ImmediateKey, immediateKey)
+	}
+	if reconfigured.DeferredKey != deferredKey {
+		return fmt.Errorf("JailedConfig %s was last reconfigured with deferred key %q, the ConfigMap carries %q",
+			config.Metadata.Name, reconfigured.DeferredKey, deferredKey)
+	}
+	return nil
 }
 
 func (s *Topology) readJailedConfig(ctx context.Context) (kubeobjects.JailedConfig, error) {
@@ -1357,7 +1412,7 @@ func (s *Topology) partitionNodeSet(ctx context.Context, name string) (map[strin
 		if partition.Name != name {
 			continue
 		}
-		nodes, err := s.expandHostlist(ctx, partition.Nodes)
+		nodes, err := s.hostlists.expand(ctx, partition.Nodes)
 		if err != nil {
 			return nil, err
 		}
@@ -1387,7 +1442,7 @@ func (s *Topology) topologyNodes(ctx context.Context, entry topologyEntry) ([]st
 
 	var nodes []string
 	for _, list := range lists {
-		expanded, err := s.expandHostlist(ctx, list)
+		expanded, err := s.hostlists.expand(ctx, list)
 		if err != nil {
 			return nil, err
 		}
@@ -1409,15 +1464,6 @@ func (s *Topology) slurmBlocksOf(ctx context.Context, topology string) ([]slurmB
 		return nil, fmt.Errorf("parse scontrol show topology %s: %w", topology, err)
 	}
 	return blocks, nil
-}
-
-// expandHostlist turns a Slurm hostlist into node names, asking scontrol only for the values that
-// carry a range.
-func (s *Topology) expandHostlist(ctx context.Context, value string) ([]string, error) {
-	if s.hostlists == nil {
-		s.hostlists = make(map[string][]string)
-	}
-	return expandSlurmHostlist(ctx, s.runtime, value, s.hostlists)
 }
 
 // region srun

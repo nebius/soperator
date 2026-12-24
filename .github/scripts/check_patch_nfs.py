@@ -145,11 +145,13 @@ def nfs_overrides(source, location):
     nfs = read_yaml_mapping(source, location).get("nfsServer")
     if not isinstance(nfs, dict):
         raise ValueError(f"{location}: expected an nfsServer mapping")
-    if "overrideValues" not in nfs:
-        raise ValueError(f"{location}: expected nfsServer.overrideValues")
-    overrides = nfs["overrideValues"]
+    if "values" not in nfs:
+        raise ValueError(f"{location}: expected nfsServer.values")
+    if nfs.get("valuesFrom") != []:
+        raise ValueError(f"{location}: expected an empty nfsServer.valuesFrom list, external values are unsupported")
+    overrides = nfs["values"]
     if overrides is not None and not isinstance(overrides, dict):
-        raise ValueError(f"{location}: expected nfsServer.overrideValues to be a mapping or null")
+        raise ValueError(f"{location}: expected nfsServer.values to be a mapping or null")
     return overrides or {}
 
 
@@ -176,8 +178,7 @@ def snapshot(ref, root):
     return app_version, overrides
 
 
-def check(tag):
-    baseline = f"refs/tags/{tag}"
+def check(baseline):
     with tempfile.TemporaryDirectory(prefix="patch-policy-nfs-") as directory:
         directory = Path(directory)
         old, new = directory / "released", directory / "candidate"
@@ -211,13 +212,13 @@ def check(tag):
         for error in sorted(errors):
             print(f"  {error}")
         return 1
-    print(f"NFS resource checks passed against {tag}.")
+    print(f"NFS resource checks passed against {baseline}.")
     return 0
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("baseline", help="published baseline tag")
+    parser.add_argument("baseline", help="release tag or HEAD for self-validation")
     args = parser.parse_args()
     try:
         raise SystemExit(check(args.baseline))

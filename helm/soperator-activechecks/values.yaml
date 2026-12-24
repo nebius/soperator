@@ -1,10 +1,4 @@
 slurmClusterRefName: "soperator"
-# Slurm version used to select the default ActiveCheck images.
-slurmVersion: "26.05.6-nebius-1-build2"
-# Synced from versions.slurm in release.yaml.
-imageTagsBySlurmVersion:
-  "26.05.6-nebius-1-build2": 5.0.1-slurm26.05.6-nebius-1-build2 # default
-  "26.05.6-nebius-1": 5.0.1-slurm26.05.6-nebius-1
 nodeSelector: {}
 affinity: {}
 tolerations: []
@@ -15,15 +9,16 @@ tolerations: []
 #   < 1.33  → false (do NOT share the host user namespace; user namespaces not stable)
 #   >= 1.33 → true  (share the host user namespace)
 # hostUsers: null
-# CUDA version used for active check image selection and for managing jail state
-cudaVersion: 13.4.3
+# Omit CUDA to use the selected Ubuntu release's default.
+ubuntuVersion: ""
+cudaVersion: ""
 # Flat override: if non-empty, takes precedence over ncclTestsVersions map.
 ncclTestsVersion: ""
 # Per-CUDA default NCCL tests versions.
 # Synced from versions.libs.ncclTestsByCuda in release.yaml.
 ncclTestsVersions:
-  "13.0.3": "2.20.0"
   "13.4.3": "2.22.0"
+  "13.5.0": "2.22.0"
 waitForChecks:
   imagePullPolicy: "IfNotPresent"
   imagePullSecrets: []
@@ -49,8 +44,6 @@ jobContainer:
       persistentVolumeClaim:
         claimName: "jail-pvc"
 images:
-  repository: "cr.nebius.cloud/soperator"
-  # Optional full image overrides. Empty values use slurmVersion.
   slurmJob: ""
   k8sJob: ""
   munge: ""
@@ -82,6 +75,10 @@ checks:
         extraEnv:
           - name: "SBATCH_GPUS_PER_NODE"
             value: "{{ .Values.slurmJob.gpusPerNode }}"
+          # Required for every per-worker check that requests GPUs: the submit job then
+          # targets GPU nodes only and skips the run when none of them is available.
+          - name: "ACTIVE_CHECK_REQUIRES_GPU"
+            value: "true"
     failureReactions:
       drainSlurmNode:
         drainReasonPrefix: "[node_problem]"
@@ -100,6 +97,8 @@ checks:
         extraEnv:
           - name: "SBATCH_GPUS_PER_NODE"
             value: "{{ .Values.slurmJob.gpusPerNode }}"
+          - name: "ACTIVE_CHECK_REQUIRES_GPU"
+            value: "true"
     failureReactions:
       drainSlurmNode:
         drainReasonPrefix: "[node_problem]"
@@ -154,12 +153,13 @@ checks:
       - "create-user-soperatorchecks"
     suspend: true
     runAfterCreation: true
+    updateStrategy: runOnJobSpecChange
     activeDeadlineSeconds: 3600
     k8sJobSpec:
       jobContainer:
         appArmorProfile: unconfined
         workingDir: /opt/ansible
-        image: '{{ include "soperator-activechecks.slurmImage" (dict "root" . "name" "sansible" "override" .Values.images.sansible) }}'
+        image: "{{ .Values.images.sansible }}"
         command: ["/opt/bin/sansible_entrypoint.sh"]
         args:
           - ansible-playbook
@@ -183,7 +183,7 @@ checks:
       jobContainer:
         appArmorProfile: unconfined
         workingDir: /opt/ansible
-        image: '{{ include "soperator-activechecks.slurmImage" (dict "root" . "name" "sansible" "override" .Values.images.sansible) }}'
+        image: "{{ .Values.images.sansible }}"
         command: ["/opt/bin/sansible_entrypoint.sh"]
         args:
           - ansible-playbook
@@ -218,7 +218,7 @@ checks:
       jobContainer:
         appArmorProfile: unconfined
         workingDir: /opt/ansible
-        image: '{{ include "soperator-activechecks.slurmImage" (dict "root" . "name" "sansible" "override" .Values.images.sansible) }}'
+        image: "{{ .Values.images.sansible }}"
         command: ["/opt/bin/sansible_entrypoint.sh"]
         args:
           - ansible-playbook
@@ -249,7 +249,7 @@ checks:
       scriptFile: "scripts/wait-for-soperatorchecks-srun-ready.sh"
       jobContainer:
         appArmorProfile: unconfined
-        image: '{{ include "soperator-activechecks.slurmImage" (dict "root" . "name" "slurm_check_job" "override" .Values.images.slurmJob) }}'
+        image: "{{ .Values.images.slurmJob }}"
       mungeContainer:
         enabled: true
   retrigger-checks:

@@ -1,0 +1,14 @@
+defaultUbuntu: "24.04"
+cudaByUbuntu:
+  "24.04": "13.4.3"
+  "26.04": "13.5.0"
+variants:
+  - ubuntu: "24.04"
+    cuda: "13.4.3"
+    tag: 6.0.0-slurm26.05.6-nebius-1-build2
+  - ubuntu: "26.04"
+    cuda: "13.5.0"
+    tag: 6.0.0-slurm26.05.6-nebius-1
+pyxis: "0.24.0"
+registry: cr.nebius.cloud/soperator
+tag: 6.0.0-slurm26.05.6-nebius-1-build2

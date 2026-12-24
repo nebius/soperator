@@ -12,7 +12,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -55,7 +54,7 @@ func TestReconcileMissingSlurmNodeConsumesOneBudgetSlot(t *testing.T) {
 			ctx := t.Context()
 			slurmClient := &slurmapifake.MockClient{}
 			r, sts, firstPod, _ := testK8sNodeRolloutReconciler(t, slurmClient)
-			sts.Spec.Replicas = ptr.To(int32(3))
+			sts.Spec.Replicas = new(int32(3))
 			// Keep status ahead of the cache to exercise readiness accounting for the unready pod.
 			sts.Status.ReadyReplicas = 3
 			setMaxUnavailable(sts, intstr.FromInt32(tt.maxUnavailable))

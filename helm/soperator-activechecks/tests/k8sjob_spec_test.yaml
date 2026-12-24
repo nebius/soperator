@@ -149,16 +149,16 @@ tests:
           path: spec.k8sJobSpec.jobContainer.appArmorProfile
           value: unconfined
 
-  - it: should resolve NCCL tests version from map for CUDA 13.0.3
+  - it: should resolve NCCL tests version from map for CUDA 13.4.3
     documentSelector:
       path: metadata.name
       value: test-cluster-test-nccl-map-lookup-alt
     set:
       slurmClusterRefName: test-cluster
-      cudaVersion: "13.0.3"
+      cudaVersion: "13.4.3"
       ncclTestsVersion: ""
       ncclTestsVersions:
-        "13.0.3": "2.20.0"
+        "13.4.3": "2.20.0"
       images:
         k8sJob: "test-image:latest"
         sansible: "sansible-image:latest"
@@ -194,10 +194,10 @@ tests:
       value: test-cluster-test-nccl-flat-override
     set:
       slurmClusterRefName: test-cluster
-      cudaVersion: "13.0.3"
+      cudaVersion: "13.4.3"
       ncclTestsVersion: "2.99.0"
       ncclTestsVersions:
-        "13.0.3": "2.20.0"
+        "13.4.3": "2.20.0"
       images:
         k8sJob: "test-image:latest"
         sansible: "sansible-image:latest"
@@ -293,13 +293,13 @@ tests:
             name: SLURM_CLUSTER_REF_NAME
             value: test-cluster
 
-  - it: should fail when CUDA version is not in ncclTestsVersions map
+  - it: should reject an undeclared Ubuntu and CUDA pair
     set:
       slurmClusterRefName: test-cluster
       cudaVersion: "99.0.0"
       ncclTestsVersion: ""
       ncclTestsVersions:
-        "13.0.3": "2.20.0"
+        "13.4.3": "2.20.0"
       images:
         k8sJob: "test-image:latest"
         sansible: "sansible-image:latest"
@@ -322,4 +322,4 @@ tests:
               command: ["echo", "test"]
     asserts:
       - failedTemplate:
-          errorMessage: "ncclTestsVersions must contain an entry for CUDA 99.0.0, or set ncclTestsVersion explicitly"
+          errorMessage: "unsupported Ubuntu 24.04 / CUDA 99.0.0"

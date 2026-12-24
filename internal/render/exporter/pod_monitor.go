@@ -3,7 +3,6 @@ package exporter
 import (
 	prometheusv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	"nebius.ai/slurm-operator/internal/consts"
 	"nebius.ai/slurm-operator/internal/values"
@@ -24,7 +23,7 @@ func RenderPodMonitor(
 	monitoringRelabelConfigs := append([]prometheusv1.RelabelConfig{{
 		Action:      "replace",
 		TargetLabel: "component",
-		Replacement: ptr.To(consts.Exporter),
+		Replacement: new(consts.Exporter),
 	}}, pmConfig.RelabelConfig...)
 
 	return prometheusv1.PodMonitor{
@@ -47,8 +46,8 @@ func RenderPodMonitor(
 					Interval:             pmConfig.Interval,
 					ScrapeTimeout:        pmConfig.ScrapeTimeout,
 					Path:                 consts.ContainerPathExporter,
-					Port:                 ptr.To(consts.ContainerPortNameExporter),
-					Scheme:               ptr.To(schemeLower),
+					Port:                 new(consts.ContainerPortNameExporter),
+					Scheme:               new(schemeLower),
 					MetricRelabelConfigs: metricRelabelConfigs,
 					RelabelConfigs:       pmConfig.RelabelConfig,
 				},
@@ -56,8 +55,8 @@ func RenderPodMonitor(
 					Interval:             pmConfig.Interval,
 					ScrapeTimeout:        pmConfig.ScrapeTimeout,
 					Path:                 consts.ContainerPathMonitoring,
-					Port:                 ptr.To(consts.ContainerPortNameMonitoring),
-					Scheme:               ptr.To(schemeLower),
+					Port:                 new(consts.ContainerPortNameMonitoring),
+					Scheme:               new(schemeLower),
 					MetricRelabelConfigs: metricRelabelConfigs,
 					RelabelConfigs:       monitoringRelabelConfigs,
 				},

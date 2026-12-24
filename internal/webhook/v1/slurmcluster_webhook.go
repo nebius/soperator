@@ -19,6 +19,7 @@ package v1
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -66,10 +67,25 @@ func (v *SlurmClusterCustomValidator) ValidateUpdate(_ context.Context, _, newSl
 }
 
 func validateSlurmCluster(cluster *slurmv1.SlurmCluster) error {
+	switch cluster.Spec.SlurmNodes.Login.UpdateStrategy {
+	case "", consts.UpdateStrategyDelayedRollout, consts.UpdateStrategyRollingUpdate:
+	default:
+		return fmt.Errorf("configure login.updateStrategy as delayedRollout or rollingUpdate")
+	}
 	if err := validateLoginUserIsolation(cluster); err != nil {
 		return err
 	}
-	return validateLoginDocker(cluster)
+	if err := validateLoginDocker(cluster); err != nil {
+		return err
+	}
+	_, schedule, err := values.ResolveLoginUpdatePolicy(cluster.Spec.SlurmNodes.Login.UpdatePolicy)
+	if err != nil {
+		return fmt.Errorf("configure login.updatePolicy: %w", err)
+	}
+	if schedule != nil && schedule.Next(time.Now().UTC()).IsZero() {
+		return fmt.Errorf("configure login.updatePolicy.schedule: cron expression has no next occurrence")
+	}
+	return nil
 }
 
 func validateLoginDocker(cluster *slurmv1.SlurmCluster) error {
@@ -102,7 +118,7 @@ func validateLoginDocker(cluster *slurmv1.SlurmCluster) error {
 	return fmt.Errorf("configure a writable login jail sub-mount at %s when login Docker is enabled", consts.ImageStorageMountPath)
 }
 
-// validateLoginUserIsolation checks the effective per-user memory limits.
+// validateLoginUserIsolation checks the effective per-user CPU and memory limits.
 func validateLoginUserIsolation(cluster *slurmv1.SlurmCluster) error {
 	isolation := cluster.Spec.SlurmNodes.Login.UserIsolation
 	if isolation == nil || !ptr.Deref(isolation.Enabled, false) {
@@ -120,6 +136,21 @@ func validateLoginUserIsolation(cluster *slurmv1.SlurmCluster) error {
 			"login.userIsolation.memoryMax (%s) must be greater than zero",
 			isolation.MemoryMax.String(),
 		)
+	}
+
+	if isolation.CPUQuota != nil {
+		if isolation.CPUQuota.Sign() <= 0 {
+			return fmt.Errorf(
+				"login.userIsolation.cpuQuota (%s) must be greater than zero",
+				isolation.CPUQuota.String(),
+			)
+		}
+		if quotaUS, periodUS := values.ResolveLoginUserIsolationCPUMax(isolation); *quotaUS < values.LoginUserIsolationCPUQuotaMinUS {
+			return fmt.Errorf(
+				"login.userIsolation.cpuQuota (%s) with cpuPeriod %dus gives a quota below %dus",
+				isolation.CPUQuota.String(), periodUS, values.LoginUserIsolationCPUQuotaMinUS,
+			)
+		}
 	}
 
 	containerMemory := cluster.Spec.SlurmNodes.Login.Sshd.Resources.Memory()

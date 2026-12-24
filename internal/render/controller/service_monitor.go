@@ -3,7 +3,6 @@ package controller
 import (
 	prometheusv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -60,7 +59,7 @@ func RenderServiceMonitor(
 		endpoints = append(endpoints, prometheusv1.Endpoint{
 			Port:                 controller.ContainerSlurmctld.Name,
 			Path:                 "/metrics/" + name,
-			Scheme:               ptr.To(schemeLower),
+			Scheme:               new(schemeLower),
 			Interval:             cfg.Interval,
 			ScrapeTimeout:        cfg.ScrapeTimeout,
 			MetricRelabelConfigs: metricRelabel,

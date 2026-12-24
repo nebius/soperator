@@ -14,7 +14,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -97,7 +96,7 @@ func TestReconcileWorkerHandoffContinuesAfterPodStatusConflict(t *testing.T) {
 	ctx := t.Context()
 	slurmClient := &slurmapifake.MockClient{}
 	r, sts, pod, _ := testK8sNodeRolloutReconciler(t, slurmClient)
-	sts.Spec.Replicas = ptr.To(int32(2))
+	sts.Spec.Replicas = new(int32(2))
 	sts.Status.ReadyReplicas = 2
 	setMaxUnavailable(sts, intstr.FromInt32(2))
 	require.NoError(t, r.Update(ctx, sts))

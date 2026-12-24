@@ -44,9 +44,11 @@ func TestNextWorkerMK8sMaxPods(t *testing.T) {
 		{"omitted default", nil, 111, false},
 		{"explicit default", new(mk8sInteger(0)), 111, false},
 		{"configured default", new(mk8sInteger(110)), 111, false},
+		{"retained default on rerun", new(mk8sInteger(111)), 110, false},
 		{"requested decrease", new(mk8sInteger(32)), 31, false},
 		{"next run toggles back", new(mk8sInteger(31)), 32, false},
 		{"CIDR boundary", new(mk8sInteger(128)), 129, false},
+		{"retained capacity on rerun", new(mk8sInteger(129)), 128, false},
 		{"maximum", new(mk8sInteger(256)), 255, false},
 		{"minimum", new(mk8sInteger(8)), 9, false},
 		{"below minimum", new(mk8sInteger(7)), 0, true},
@@ -62,6 +64,25 @@ func TestNextWorkerMK8sMaxPods(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
+	}
+}
+
+func TestWorkerMK8sMaxPodsRerunsStayBounded(t *testing.T) {
+	for initial := mk8sInteger(8); initial <= 256; initial++ {
+		current := initial
+		for range 3 {
+			var err error
+			current, err = nextWorkerMK8sMaxPods(&current)
+			require.NoError(t, err)
+			require.InDelta(t, int64(initial), int64(current), 2, "initial capacity %d must not drift on reruns", initial)
+			require.GreaterOrEqual(t, current, mk8sInteger(8))
+			require.LessOrEqual(t, current, mk8sInteger(256))
+		}
+		next, err := nextWorkerMK8sMaxPods(&current)
+		require.NoError(t, err)
+		again, err := nextWorkerMK8sMaxPods(&next)
+		require.NoError(t, err)
+		assert.Equal(t, current, again, "reruns must settle on two alternating capacities")
 	}
 }
 
@@ -169,7 +190,7 @@ func TestWorkerMK8sDedicatedPods(t *testing.T) {
 
 func readyWorkerMK8sHost(name, group string) corev1.Node {
 	return corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(name + "-uid"), Labels: map[string]string{workerMK8sGroupLabel: group}},
+		ObjectMeta: metav1.ObjectMeta{Name: name, UID: types.UID(name + "-uid"), Labels: map[string]string{mk8sNodeGroupLabel: group}},
 		Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}},
 	}
 }
@@ -443,6 +464,10 @@ func (r *workerMK8sTestRuntime) WaitFor(ctx context.Context, _ string, _, _ time
 	for range 5 {
 		r.polls++
 		done, err := condition(ctx)
+		var permanent *framework.PermanentError
+		if errors.As(err, &permanent) {
+			return err
+		}
 		if done && err == nil {
 			return nil
 		}
@@ -527,7 +552,7 @@ func TestWorkerMK8sCleanupWithLostOperationIDAllowsPartialForwardRecovery(t *tes
 	steps.mk8s.requestedMaxPods = new(mk8sInteger(111))
 	host := readyWorkerMK8sHost("original-host", "group-1")
 	require.NoError(t, steps.mk8sGroupAndHostsReady(t.Context(), 1, []corev1.Node{host}, true),
-		"healthy untouched hosts must not block undoing a partial forward rollout")
+		"healthy untouched hosts must not block restoring the budget after a partial forward rollout")
 }
 
 func TestWorkerMK8sRejectsConcurrentConfiguration(t *testing.T) {
@@ -561,7 +586,7 @@ func TestWorkerMK8sRejectsConcurrentConfiguration(t *testing.T) {
 				}
 				if duringCleanup {
 					steps.mk8s.requestedMaxPods = new(mk8sInteger(111))
-					err := steps.restoreMK8sGroup(t.Context())
+					err := steps.restoreMK8sRolloutBudget(t.Context())
 					require.ErrorContains(t, err, "configuration changed externally")
 					var invariant rolloutInvariantError
 					assert.ErrorAs(t, err, &invariant)
@@ -796,31 +821,32 @@ func TestWorkerMK8sAutoscalingBoundsRemainProtectedByFingerprint(t *testing.T) {
 	require.ErrorContains(t, steps.changeMK8sGroup(t.Context()), "configuration changed after selection")
 }
 
-func TestWorkerMK8sRestoresPodCapacityAndOriginalBudget(t *testing.T) {
+func TestWorkerMK8sRetainsPodCapacityAndRestoresOriginalBudget(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		maxPods        *mk8sInteger
-		budget         *workerMK8sLimit
-		responseLost   int
-		forwardFailure bool
-		absentStrategy bool
-		rejected       bool
-		wantUpdates    int
+		name            string
+		maxPods         *mk8sInteger
+		budget          *workerMK8sLimit
+		responseLost    int
+		forwardFailure  bool
+		absentStrategy  bool
+		rejected        bool
+		capacityChanged bool
+		wantUpdates     int
 	}{
-		{name: "count", maxPods: new(mk8sInteger(32)), budget: &workerMK8sLimit{Count: new(mk8sInteger(1))}, wantUpdates: 3},
-		{name: "percentage", maxPods: new(mk8sInteger(31)), budget: &workerMK8sLimit{Percent: new(mk8sInteger(50))}, wantUpdates: 3},
-		{name: "omitted defaults", wantUpdates: 3},
-		{name: "omitted strategy", absentStrategy: true, wantUpdates: 3},
-		{name: "zero budget is raised", maxPods: new(mk8sInteger(32)), budget: &workerMK8sLimit{Count: new(mk8sInteger(0))}, wantUpdates: 3},
+		{name: "count", maxPods: new(mk8sInteger(32)), budget: &workerMK8sLimit{Count: new(mk8sInteger(1))}, wantUpdates: 2},
+		{name: "percentage", maxPods: new(mk8sInteger(31)), budget: &workerMK8sLimit{Percent: new(mk8sInteger(50))}, wantUpdates: 2},
+		{name: "omitted defaults", wantUpdates: 2},
+		{name: "omitted strategy", absentStrategy: true, wantUpdates: 2},
+		{name: "zero budget is raised", maxPods: new(mk8sInteger(32)), budget: &workerMK8sLimit{Count: new(mk8sInteger(0))}, wantUpdates: 2},
 		{name: "unaccepted forward request", maxPods: new(mk8sInteger(32)), rejected: true, wantUpdates: 1},
-		{name: "explicit default capacity", maxPods: new(mk8sInteger(0)), wantUpdates: 3},
-		{name: "existing concurrent budget", maxPods: new(mk8sInteger(32)), budget: &workerMK8sLimit{Count: new(mk8sInteger(2))}, wantUpdates: 2},
-		{name: "percentage concurrent budget", maxPods: new(mk8sInteger(32)), budget: &workerMK8sLimit{Percent: new(mk8sInteger(100))}, wantUpdates: 2},
-		{name: "larger budget", maxPods: new(mk8sInteger(32)), budget: &workerMK8sLimit{Count: new(mk8sInteger(3))}, wantUpdates: 2},
-		{name: "lost forward response", maxPods: new(mk8sInteger(32)), responseLost: 1, wantUpdates: 3},
-		{name: "lost capacity restore response", maxPods: new(mk8sInteger(32)), responseLost: 2, wantUpdates: 3},
-		{name: "lost budget restore response", maxPods: new(mk8sInteger(32)), responseLost: 3, wantUpdates: 3},
-		{name: "failed forward operation", maxPods: new(mk8sInteger(32)), forwardFailure: true, wantUpdates: 3},
+		{name: "explicit default capacity", maxPods: new(mk8sInteger(0)), wantUpdates: 2},
+		{name: "existing concurrent budget", maxPods: new(mk8sInteger(32)), budget: &workerMK8sLimit{Count: new(mk8sInteger(2))}, wantUpdates: 1},
+		{name: "percentage concurrent budget", maxPods: new(mk8sInteger(32)), budget: &workerMK8sLimit{Percent: new(mk8sInteger(100))}, wantUpdates: 1},
+		{name: "larger budget", maxPods: new(mk8sInteger(32)), budget: &workerMK8sLimit{Count: new(mk8sInteger(3))}, wantUpdates: 1},
+		{name: "lost forward response", maxPods: new(mk8sInteger(32)), responseLost: 1, wantUpdates: 2},
+		{name: "lost budget restore response", maxPods: new(mk8sInteger(32)), responseLost: 2, wantUpdates: 2},
+		{name: "capacity changed during budget restoration", maxPods: new(mk8sInteger(32)), capacityChanged: true, wantUpdates: 2},
+		{name: "failed forward operation", maxPods: new(mk8sInteger(32)), forwardFailure: true, wantUpdates: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			maxPods, budget := tc.maxPods, tc.budget
@@ -925,19 +951,12 @@ func TestWorkerMK8sRestoresPodCapacityAndOriginalBudget(t *testing.T) {
 					}
 					maxPods = new(changed)
 				case 2:
-					require.Zero(t, pendingGroupReads, "await forward provider convergence before restoring capacity")
-					if tc.maxPods == nil {
-						expected = append(expected, "--clear-mask", "spec.template.max_pods")
-					} else {
-						expected = append(expected, "--template-max-pods", fmt.Sprint(*tc.maxPods))
-					}
-					maxPods = tc.maxPods
-					require.False(t, sameWorkerMK8sLimit(budget, tc.budget) && tc.wantUpdates == 3,
-						"the faster budget must remain in place during capacity restoration")
-				case 3:
+					require.Zero(t, pendingGroupReads, "await forward provider convergence before restoring the budget")
 					expected = appendWorkerMK8sLimitArgs(expected, tc.budget)
 					budget = tc.budget
-					require.Zero(t, pendingGroupReads, "await restored capacity convergence before reducing its rollout budget")
+					if tc.capacityChanged {
+						maxPods = tc.maxPods
+					}
 				default:
 					t.Fatalf("unexpected extra update %d", updates)
 				}
@@ -970,23 +989,31 @@ func TestWorkerMK8sRestoresPodCapacityAndOriginalBudget(t *testing.T) {
 			if tc.forwardFailure {
 				err = steps.cleanupMK8sGroup(t.Context())
 			} else {
-				err = steps.restoreMK8sGroup(t.Context())
+				err = steps.restoreMK8sRolloutBudget(t.Context())
 			}
 			if tc.responseLost > 1 {
 				require.ErrorContains(t, err, "response lost")
 				require.NotNil(t, steps.mk8s.requestedMaxPods, "lost responses must retain cleanup ownership")
-				err = steps.restoreMK8sGroup(t.Context())
+				err = steps.restoreMK8sRolloutBudget(t.Context())
+			}
+			if tc.capacityChanged {
+				require.ErrorContains(t, err, "Pod capacity changed during budget restoration")
+				return
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantUpdates, updates)
-			assert.True(t, sameWorkerMK8sMaxPods(maxPods, tc.maxPods))
+			retainedMaxPods := tc.maxPods
+			if !tc.rejected {
+				retainedMaxPods = new(steps.mk8s.changedMaxPods)
+			}
+			assert.True(t, sameWorkerMK8sMaxPods(maxPods, retainedMaxPods), "retain healthy Pod capacity without a second host rollout")
 			assert.True(t, sameWorkerMK8sLimit(budget, tc.budget))
 			group, err := decodeWorkerMK8sGroup(groupJSON())
 			require.NoError(t, err)
 			assert.Equal(t, fingerprint, group.fingerprint, "preserve every unowned field")
 			assert.Nil(t, steps.mk8s.requestedMaxPods)
 			calls := len(observedArgs)
-			require.NoError(t, steps.restoreMK8sGroup(t.Context()))
+			require.NoError(t, steps.restoreMK8sRolloutBudget(t.Context()))
 			assert.Len(t, observedArgs, calls, "completed restoration must be cheap and idempotent")
 		})
 	}
@@ -1006,8 +1033,7 @@ func TestWorkerMK8sScenarioRejectsFailedOperationsBeforeCleanup(t *testing.T) {
 		operation int
 	}{
 		{name: "forward rollout", operation: 1},
-		{name: "capacity restoration", operation: 2},
-		{name: "budget restoration", operation: 3},
+		{name: "budget restoration", operation: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			updates := 1
@@ -1058,9 +1084,7 @@ func TestWorkerMK8sScenarioRejectsFailedOperationsBeforeCleanup(t *testing.T) {
 					updates++
 					switch updates {
 					case 2:
-						require.Contains(t, args, "--template-max-pods")
-						maxPods = 110
-					case 3:
+						require.NotContains(t, args, "--template-max-pods")
 						require.Contains(t, args, "--strategy-max-unavailable-count")
 						budget = 1
 					default:
@@ -1072,7 +1096,7 @@ func TestWorkerMK8sScenarioRejectsFailedOperationsBeforeCleanup(t *testing.T) {
 				}
 			}
 
-			err = steps.restoreMK8sGroup(t.Context())
+			err = steps.restoreMK8sRolloutBudget(t.Context())
 			var invariant rolloutInvariantError
 			require.ErrorAs(t, err, &invariant)
 			require.ErrorContains(t, err, fmt.Sprintf("operation-%d failed with status code 8", tc.operation))
@@ -1083,8 +1107,8 @@ func TestWorkerMK8sScenarioRejectsFailedOperationsBeforeCleanup(t *testing.T) {
 			assert.NotContains(t, strings.Join(runtime.logs, "\n"), "ended unsuccessfully")
 
 			require.NoError(t, steps.cleanupMK8sGroup(t.Context()))
-			assert.Equal(t, 3, updates)
-			assert.Equal(t, mk8sInteger(110), maxPods)
+			assert.Equal(t, 2, updates)
+			assert.Equal(t, mk8sInteger(111), maxPods)
 			assert.Equal(t, mk8sInteger(1), budget)
 			assert.Nil(t, steps.mk8s.requestedMaxPods)
 			assert.Contains(t, strings.Join(runtime.logs, "\n"), fmt.Sprintf("Cleanup: MK8s operation operation-%d ended unsuccessfully", tc.operation))
@@ -1126,4 +1150,42 @@ func TestWorkerMK8sCleanupDoesNotTolerateFailureBeforeGroupRecovery(t *testing.T
 	require.NoError(t, steps.mk8sGroupAndHostsReady(t.Context(), 1, hosts, true))
 	assert.Empty(t, steps.mk8s.operationID)
 	assert.Contains(t, strings.Join(runtime.logs, "\n"), "ended unsuccessfully")
+}
+
+func TestMK8sRolloutUsesAvailableCPUAndRefreshesProviderBaseline(t *testing.T) {
+	gpu := rolloutSelectionTestNodeSet("a-gpu", 2)
+	cpu := rolloutSelectionTestNodeSet("b-cpu", 2)
+	cpu.Spec.GPU.Enabled = false
+	steps, runtime := rolloutSelectionTestSteps(gpu, cpu)
+	steps.requireMK8s = true
+	runtime.states = map[string]string{"a-gpu-0": "ALLOCATED"}
+	for i, node := range runtime.nodes {
+		group := "group-gpu"
+		if strings.HasPrefix(node.Name, "b-cpu-") {
+			group = "group-cpu"
+		}
+		runtime.nodes[i] = readyWorkerMK8sHost(node.Name, group)
+	}
+	var reads int
+	runtime.local = func(args ...string) (string, error) {
+		assert.Equal(t, "group-cpu", args[5], "GPU workers belong to another workload")
+		reads++
+		group := strings.ReplaceAll(workerMK8sAutoscalingLiveShape, "group-1", "group-cpu")
+		if runtime.lease != "" {
+			group = strings.ReplaceAll(group, `"max_pods":"32"`, `"max_pods":"33"`)
+		}
+		return group, nil
+	}
+	ctx := withDisruptiveReservation(t.Context(), t.Name())
+	require.NoError(t, steps.prepareRolloutWorkers(ctx))
+	assert.Equal(t, "b-cpu", steps.nodeSet.Metadata.Name)
+	assert.Equal(t, "b-cpu-0,b-cpu-1", runtime.reservedNodes)
+	require.NotNil(t, steps.mk8s.originalMaxPods)
+	assert.EqualValues(t, 33, *steps.mk8s.originalMaxPods, "restore the provider configuration observed after acquiring ownership")
+	assert.Equal(t, 2, reads)
+	for _, command := range runtime.submissions {
+		assert.Contains(t, command, "--reservation="+runtime.lease)
+		assert.NotContains(t, command, "--gpus-per-node")
+	}
+	require.NoError(t, framework.FinishWorkerReservation(ctx, runtime))
 }

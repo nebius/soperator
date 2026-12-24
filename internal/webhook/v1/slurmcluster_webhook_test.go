@@ -19,11 +19,12 @@ package v1_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/utils/ptr"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -89,7 +90,7 @@ func TestValidateSlurmClusterUserIsolation(t *testing.T) {
 		memoryHigh := resource.MustParse("4Gi")
 		memoryMax := resource.MustParse("8Gi")
 		_, err := validator.ValidateCreate(context.Background(), clusterWith(&slurmv1.LoginUserIsolation{
-			Enabled:    ptr.To(true),
+			Enabled:    new(true),
 			MemoryHigh: &memoryHigh,
 			MemoryMax:  &memoryMax,
 		}))
@@ -100,7 +101,7 @@ func TestValidateSlurmClusterUserIsolation(t *testing.T) {
 		memoryHigh := resource.MustParse("4Gi")
 		memoryMax := resource.MustParse("3Gi")
 		_, err := validator.ValidateCreate(context.Background(), clusterWith(&slurmv1.LoginUserIsolation{
-			Enabled:    ptr.To(true),
+			Enabled:    new(true),
 			MemoryHigh: &memoryHigh,
 			MemoryMax:  &memoryMax,
 		}))
@@ -111,7 +112,7 @@ func TestValidateSlurmClusterUserIsolation(t *testing.T) {
 		memoryHigh := resource.MustParse("4Gi")
 		memoryMax := resource.MustParse("9Gi")
 		_, err := validator.ValidateCreate(context.Background(), clusterWith(&slurmv1.LoginUserIsolation{
-			Enabled:    ptr.To(true),
+			Enabled:    new(true),
 			MemoryHigh: &memoryHigh,
 			MemoryMax:  &memoryMax,
 		}))
@@ -122,7 +123,7 @@ func TestValidateSlurmClusterUserIsolation(t *testing.T) {
 		memoryHigh := resource.MustParse("10Gi")
 		memoryMax := resource.MustParse("10Gi")
 		_, err := validator.ValidateCreate(context.Background(), clusterWith(&slurmv1.LoginUserIsolation{
-			Enabled:    ptr.To(true),
+			Enabled:    new(true),
 			MemoryHigh: &memoryHigh,
 			MemoryMax:  &memoryMax,
 		}))
@@ -135,7 +136,7 @@ func TestValidateSlurmClusterUserIsolation(t *testing.T) {
 			memoryHigh := resource.MustParse("1Gi")
 			memoryMax := resource.MustParse("8Gi")
 			isolation := &slurmv1.LoginUserIsolation{
-				Enabled:    ptr.To(true),
+				Enabled:    new(true),
 				MemoryHigh: &memoryHigh,
 				MemoryMax:  &memoryMax,
 			}
@@ -151,11 +152,40 @@ func TestValidateSlurmClusterUserIsolation(t *testing.T) {
 		})
 	}
 
+	t.Run("admits a positive cpuQuota", func(t *testing.T) {
+		cpuQuota := resource.MustParse("8")
+		_, err := validator.ValidateCreate(context.Background(), clusterWith(&slurmv1.LoginUserIsolation{
+			Enabled:  new(true),
+			CPUQuota: &cpuQuota,
+		}))
+		assert.NoError(t, err)
+	})
+
+	t.Run("rejects non-positive cpuQuota", func(t *testing.T) {
+		cpuQuota := resource.MustParse("0")
+		_, err := validator.ValidateCreate(context.Background(), clusterWith(&slurmv1.LoginUserIsolation{
+			Enabled:  new(true),
+			CPUQuota: &cpuQuota,
+		}))
+		assert.ErrorContains(t, err, "cpuQuota")
+		assert.ErrorContains(t, err, "must be greater than zero")
+	})
+
+	t.Run("rejects cpuQuota below the kernel minimum quota", func(t *testing.T) {
+		cpuQuota := resource.MustParse("5m")
+		_, err := validator.ValidateCreate(context.Background(), clusterWith(&slurmv1.LoginUserIsolation{
+			Enabled:   new(true),
+			CPUQuota:  &cpuQuota,
+			CPUPeriod: 100000,
+		}))
+		assert.ErrorContains(t, err, "gives a quota below")
+	})
+
 	t.Run("ignores limits when isolation is disabled", func(t *testing.T) {
 		memoryHigh := resource.MustParse("100Gi")
 		memoryMax := resource.MustParse("100Gi")
 		_, err := validator.ValidateCreate(context.Background(), clusterWith(&slurmv1.LoginUserIsolation{
-			Enabled:    ptr.To(false),
+			Enabled:    new(false),
 			MemoryHigh: &memoryHigh,
 			MemoryMax:  &memoryMax,
 		}))
@@ -183,8 +213,8 @@ func TestValidateSlurmClusterLoginDocker(t *testing.T) {
 		}
 	}
 
-	enabled := &slurmv1.LoginDocker{Enabled: ptr.To(true)}
-	isolation := &slurmv1.LoginUserIsolation{Enabled: ptr.To(true)}
+	enabled := &slurmv1.LoginDocker{Enabled: new(true)}
+	isolation := &slurmv1.LoginUserIsolation{Enabled: new(true)}
 
 	t.Run("admits omitted Docker without prerequisites", func(t *testing.T) {
 		_, err := validator.ValidateCreate(context.Background(), clusterWith(nil, nil))
@@ -193,7 +223,7 @@ func TestValidateSlurmClusterLoginDocker(t *testing.T) {
 
 	t.Run("admits disabled Docker without prerequisites", func(t *testing.T) {
 		_, err := validator.ValidateCreate(context.Background(), clusterWith(
-			&slurmv1.LoginDocker{Enabled: ptr.To(false)},
+			&slurmv1.LoginDocker{Enabled: new(false)},
 			nil,
 		))
 		assert.NoError(t, err)
@@ -236,4 +266,74 @@ func TestValidateSlurmClusterLoginDocker(t *testing.T) {
 		))
 		assert.NoError(t, err)
 	})
+}
+
+func TestValidateSlurmClusterLoginUpdatePolicy(t *testing.T) {
+	tests := []struct {
+		name    string
+		policy  *slurmv1.LoginUpdatePolicy
+		wantErr bool
+	}{
+		{name: "omitted policy uses defaults"},
+		{name: "empty policy uses defaults", policy: &slurmv1.LoginUpdatePolicy{}},
+		{
+			name:   "notice without schedule is allowed",
+			policy: &slurmv1.LoginUpdatePolicy{MinNotice: &metav1.Duration{Duration: time.Hour}},
+		},
+		{
+			name: "explicit zero notice is allowed",
+			policy: &slurmv1.LoginUpdatePolicy{
+				MinNotice: &metav1.Duration{},
+			},
+		},
+		{
+			name:   "first day monthly cron is allowed",
+			policy: &slurmv1.LoginUpdatePolicy{Schedule: new("0 0 1 * *")},
+		},
+		{
+			name: "February 31 has no occurrence", wantErr: true,
+			policy: &slurmv1.LoginUpdatePolicy{Schedule: new("0 0 31 2 *")},
+		},
+		{
+			name:   "leap day has a future occurrence",
+			policy: &slurmv1.LoginUpdatePolicy{Schedule: new("0 0 29 2 *")},
+		},
+		{
+			name:   "restricted weekday preserves cron OR semantics",
+			policy: &slurmv1.LoginUpdatePolicy{Schedule: new("0 0 31 2 1")},
+		},
+		{
+			name:   "partial policy uses defaults",
+			policy: &slurmv1.LoginUpdatePolicy{Schedule: new("CRON_TZ=Europe/Amsterdam 0 3 * * 2")},
+		},
+		{
+			name: "interval descriptor is rejected", wantErr: true,
+			policy: &slurmv1.LoginUpdatePolicy{Schedule: new("@every 1m")},
+		},
+		{
+			name: "invalid schedule is rejected", wantErr: true,
+			policy: &slurmv1.LoginUpdatePolicy{Schedule: new("not a schedule")},
+		},
+		{
+			name: "empty schedule is rejected", wantErr: true,
+			policy: &slurmv1.LoginUpdatePolicy{Schedule: new("")},
+		},
+	}
+	validator := &SlurmClusterCustomValidator{}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cluster := &slurmv1.SlurmCluster{Spec: slurmv1.SlurmClusterSpec{
+				SlurmNodes: slurmv1.SlurmNodes{Login: slurmv1.SlurmNodeLogin{UpdatePolicy: tt.policy}},
+			}}
+			_, createErr := validator.ValidateCreate(context.Background(), cluster)
+			_, updateErr := validator.ValidateUpdate(context.Background(), &slurmv1.SlurmCluster{}, cluster)
+			if tt.wantErr {
+				assert.ErrorContains(t, createErr, "login.updatePolicy")
+				assert.ErrorContains(t, updateErr, "login.updatePolicy")
+			} else {
+				assert.NoError(t, createErr)
+				assert.NoError(t, updateErr)
+			}
+		})
+	}
 }

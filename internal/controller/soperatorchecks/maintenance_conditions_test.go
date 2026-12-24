@@ -108,24 +108,120 @@ func TestMaintenanceConditionTypesScheduledBy(t *testing.T) {
 		return &corev1.Node{Status: corev1.NodeStatus{Conditions: conditions}}
 	}
 
-	conditionType, scheduled := conditionTypes.scheduledBy(node(
+	computeCondition := corev1.NodeCondition{
+		Type:    consts.ComputeMaintenanceConditionType,
+		Status:  corev1.ConditionTrue,
+		Reason:  "event-id",
+		Message: `{"nvlInstanceGroupID":"group"}`,
+	}
+	condition, scheduled := conditionTypes.scheduledBy(node(
 		corev1.NodeCondition{Type: consts.DeprecatedMaintenanceConditionType, Status: corev1.ConditionTrue},
-		corev1.NodeCondition{Type: consts.ComputeMaintenanceConditionType, Status: corev1.ConditionTrue},
+		computeCondition,
 	))
 	assert.True(t, scheduled)
-	assert.Equal(t, consts.ComputeMaintenanceConditionType, conditionType, "the compute maintenance condition takes precedence")
+	assert.Equal(t, computeCondition, condition, "the compute maintenance condition takes precedence")
 
-	conditionType, scheduled = conditionTypes.scheduledBy(node(
+	condition, scheduled = conditionTypes.scheduledBy(node(
 		corev1.NodeCondition{Type: consts.ComputeMaintenanceConditionType, Status: corev1.ConditionUnknown},
 		corev1.NodeCondition{Type: consts.DeprecatedMaintenanceConditionType, Status: corev1.ConditionTrue},
 	))
 	assert.True(t, scheduled)
-	assert.Equal(t, consts.DeprecatedMaintenanceConditionType, conditionType)
+	assert.Equal(t, consts.DeprecatedMaintenanceConditionType, condition.Type)
 
 	_, scheduled = conditionTypes.scheduledBy(node(
 		corev1.NodeCondition{Type: consts.ComputeMaintenanceConditionType, Status: corev1.ConditionUnknown},
 	))
 	assert.False(t, scheduled)
+}
+
+func TestMaintenanceKind(t *testing.T) {
+	tests := []struct {
+		name       string
+		condition  corev1.NodeCondition
+		wantKind   string
+		wantErr    bool
+		wantReason string
+	}{
+		{
+			name: "compute maintenance of an instance",
+			condition: corev1.NodeCondition{
+				Type:    consts.ComputeMaintenanceConditionType,
+				Message: `{"reason":"PLANNED_UPDATE","deadline":"2026-11-12T14:00:00Z"}`,
+			},
+			wantKind:   consts.SlurmNodeMaintenanceKindInstance,
+			wantReason: "[compute_maintenance] node replacement process: instance maintenance",
+		},
+		{
+			name: "compute maintenance of an NVL instance group",
+			condition: corev1.NodeCondition{
+				Type:    consts.ComputeMaintenanceConditionType,
+				Message: `{"reason":"SLA_BREACH","unplanned":true,"nvlInstanceGroupID":"computenvlinstancegroup-e00abc"}`,
+			},
+			wantKind:   consts.SlurmNodeMaintenanceKindNVLGroup,
+			wantReason: "[compute_maintenance] node replacement process: nvlgroup maintenance",
+		},
+		{
+			name: "compute maintenance with empty JSON message",
+			condition: corev1.NodeCondition{
+				Type:    consts.ComputeMaintenanceConditionType,
+				Message: `{}`,
+			},
+			wantKind:   consts.SlurmNodeMaintenanceKindInstance,
+			wantReason: "[compute_maintenance] node replacement process: instance maintenance",
+		},
+		{
+			name: "unknown JSON fields are ignored",
+			condition: corev1.NodeCondition{
+				Type:    consts.ComputeMaintenanceConditionType,
+				Message: `{"futureField":"value","nvlInstanceGroupID":"group"}`,
+			},
+			wantKind:   consts.SlurmNodeMaintenanceKindNVLGroup,
+			wantReason: "[compute_maintenance] node replacement process: nvlgroup maintenance",
+		},
+		{
+			name: "malformed JSON message",
+			condition: corev1.NodeCondition{
+				Type:    consts.ComputeMaintenanceConditionType,
+				Message: `Node scheduled for planned maintenance`,
+			},
+			wantErr:    true,
+			wantReason: "[compute_maintenance] node replacement process",
+		},
+		{
+			name:       "empty message",
+			condition:  corev1.NodeCondition{Type: consts.ComputeMaintenanceConditionType},
+			wantErr:    true,
+			wantReason: "[compute_maintenance] node replacement process",
+		},
+		{
+			name: "legacy maintenance condition",
+			condition: corev1.NodeCondition{
+				Type:    consts.DeprecatedMaintenanceConditionType,
+				Message: "Node scheduled for planned maintenance, maintenance reason is PLANNED_UPDATE",
+			},
+			wantKind:   consts.SlurmNodeMaintenanceKindInstance,
+			wantReason: "[compute_maintenance] node replacement process: instance maintenance",
+		},
+		{
+			name:       "custom maintenance condition",
+			condition:  corev1.NodeCondition{Type: "CustomMaintenanceScheduled", Message: `{"nvlInstanceGroupID":"group"}`},
+			wantReason: "[compute_maintenance] node replacement process",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.condition.Status = corev1.ConditionTrue
+			kind, err := maintenanceKind(tt.condition)
+			if tt.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tt.wantKind, kind)
+			assert.Equal(t, tt.wantReason, maintenanceDrainReason(kind))
+		})
+	}
 }
 
 func TestK8SNodesControllerWatchesMaintenanceConditions(t *testing.T) {

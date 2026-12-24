@@ -2,33 +2,26 @@ package topologyconfcontroller
 
 import (
 	"context"
-	"strings"
+	"errors"
 	"testing"
-	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/go-logr/logr/funcr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/consts"
-	"nebius.ai/slurm-operator/internal/controller/topologyconfcontroller/deferral"
 	"nebius.ai/slurm-operator/internal/controller/topologyconfcontroller/topology"
 	"nebius.ai/slurm-operator/internal/utils/jailedpayload"
 )
-
-var testReconfigureDeferral = deferral.Policy{
-	Cooldown:    15 * time.Minute,
-	Debounce:    time.Minute,
-	DebounceCap: 5 * time.Minute,
-}
 
 var testTopologyConfigKey = client.ObjectKey{Namespace: "soperator", Name: "slurm-topology-config"}
 
@@ -43,8 +36,8 @@ func newTestScheme(t *testing.T) *runtime.Scheme {
 	return scheme
 }
 
-// newTestTopologyConfig builds a topologyConfig over a fake client holding objects; a JailedConfig
-// among them is the config's, as loadTopologyConfig would have read it.
+// newTestTopologyConfig builds a topologyConfig over a fake client holding objects and loads what
+// is published.
 func newTestTopologyConfig(t *testing.T, objects ...client.Object) (*topologyConfig, client.Client) {
 	t.Helper()
 	scheme := newTestScheme(t)
@@ -52,32 +45,17 @@ func newTestTopologyConfig(t *testing.T, objects ...client.Object) (*topologyCon
 		WithStatusSubresource(&v1alpha1.JailedConfig{}).
 		WithObjects(objects...).
 		Build()
-
-	config := newTopologyConfig(fakeClient, scheme, testCluster, testReconfigureDeferral)
-	for _, object := range objects {
-		if _, ok := object.(*v1alpha1.JailedConfig); ok {
-			config.jailedConfig = getJailedConfig(t, fakeClient)
-		}
-	}
+	config := newTopologyConfig(fakeClient, scheme, testCluster)
+	require.NoError(t, config.load(context.Background()))
 	return config, fakeClient
 }
 
-func testJailedConfig(actions ...v1alpha1.UpdateAction) *v1alpha1.JailedConfig {
-	return &v1alpha1.JailedConfig{
-		ObjectMeta: metav1.ObjectMeta{Name: testTopologyConfigKey.Name, Namespace: testTopologyConfigKey.Namespace},
-		Spec: v1alpha1.JailedConfigSpec{
-			ConfigMap:     v1alpha1.ConfigMapReference{Name: testTopologyConfigKey.Name},
-			Items:         []corev1.KeyToPath{{Key: consts.ConfigMapKeyTopologyYAML, Path: "/etc/slurm/topology.yaml"}},
-			UpdateActions: actions,
-		},
-	}
-}
-
-func flatTopology(t *testing.T, nodes uint) *topology.MultiTopology {
+// flatTopology is a flat topology with the given name; another name renders another file.
+func flatTopology(t *testing.T, name string) *topology.MultiTopology {
 	t.Helper()
-	spec, err := topology.NewSpec("flat", "flat", true, nil, []string{"cpu"})
+	spec, err := topology.NewSpec(name, "flat", true, nil, []string{"cpu"})
 	require.NoError(t, err)
-	nodeSet, err := topology.NewNodeSet("cpu", nodes, "", nil)
+	nodeSet, err := topology.NewNodeSet("cpu", 2, "", nil)
 	require.NoError(t, err)
 	topo, err := topology.NewMultiTopology([]topology.Spec{spec}, []topology.NodeSet{nodeSet})
 	require.NoError(t, err)
@@ -91,21 +69,22 @@ func getJailedConfig(t *testing.T, c client.Client) *v1alpha1.JailedConfig {
 	return jailedConfig
 }
 
-// publishedPayloadHash is the hash sconfigcontroller reports once it has applied the published file.
-func publishedPayloadHash(t *testing.T, c client.Client) string {
+func getTopologyConfigMap(t *testing.T, c client.Client) *corev1.ConfigMap {
 	t.Helper()
 	configMap := &corev1.ConfigMap{}
 	require.NoError(t, c.Get(context.Background(), testTopologyConfigKey, configMap))
-	payload, err := jailedpayload.Make(&getJailedConfig(t, c).Spec, configMap)
-	require.NoError(t, err)
-	return jailedpayload.Hash(payload)
+	return configMap
 }
 
-func Test_newTopologyConfig_Basic(t *testing.T) {
-	config, _ := newTestTopologyConfig(t)
-	assert.Equal(t, testTopologyConfigKey, config.key)
-	assert.Equal(t, testCluster, config.owner)
-	assert.Nil(t, config.jailedConfig)
+func publishedKeys(t *testing.T, c client.Client) jailedpayload.ReconfigureKeys {
+	t.Helper()
+	return jailedpayload.ReconfigureKeysOf(getTopologyConfigMap(t, c))
+}
+
+// renewedKey is the value a key renewed by the last publish has, given the keys before it.
+func renewedKey(t *testing.T, c client.Client, before jailedpayload.ReconfigureKeys) string {
+	t.Helper()
+	return before.Next(jailedpayload.ContentKey(getTopologyConfigMap(t, c)))
 }
 
 func assertOwnedByTestCluster(t *testing.T, object client.Object) {
@@ -118,239 +97,242 @@ func assertOwnedByTestCluster(t *testing.T, object client.Object) {
 	assert.True(t, *owner.Controller)
 }
 
-func Test_topologyConfig_current_Basic(t *testing.T) {
+func Test_newTopologyConfig_Basic(t *testing.T) {
+	config, _ := newTestTopologyConfig(t)
+	assert.Equal(t, testTopologyConfigKey, config.key)
+	assert.Equal(t, testCluster, config.owner)
+	assert.Nil(t, config.published, "nothing published yet")
+}
+
+func Test_topologyConfig_currentTopology_Basic(t *testing.T) {
 	ctx := context.Background()
 	config, _ := newTestTopologyConfig(t)
-	current, err := config.currentTopology(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, current, "no JailedConfig")
-
-	config, c := newTestTopologyConfig(t, testJailedConfig())
-	current, err = config.currentTopology(ctx)
+	current, err := config.currentTopology()
 	require.NoError(t, err)
 	assert.Empty(t, current, "no ConfigMap")
 
-	topo := flatTopology(t, 2)
-	require.NoError(t, config.publishTopology(ctx, topo))
-	current, err = config.currentTopology(ctx)
+	topo := flatTopology(t, "flat")
+	require.NoError(t, config.publish(ctx, logr.Discard(), topo, reconfigureImmediate))
+	current, err = config.currentTopology()
 	require.NoError(t, err)
-	assert.Equal(t, *topo, current)
-	assert.Equal(t, publishedPayloadHash(t, c), config.publishedHash)
+	assert.Equal(t, topology.ChangeIdentical, topo.ChangeFrom(&current))
+
+	config, _ = newTestTopologyConfig(t, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: testTopologyConfigKey.Name, Namespace: testTopologyConfigKey.Namespace},
+		Data:       map[string]string{consts.ConfigMapKeyTopologyYAML: "- not: [closed"},
+	})
+	_, err = config.currentTopology()
+	require.ErrorContains(t, err, "parse topology.yaml")
 }
 
 func Test_topologyConfig_publish_Basic(t *testing.T) {
 	ctx := context.Background()
 	config, c := newTestTopologyConfig(t)
 
-	require.NoError(t, config.publishTopology(ctx, flatTopology(t, 2)))
-	configMap := &corev1.ConfigMap{}
-	require.NoError(t, c.Get(ctx, testTopologyConfigKey, configMap))
-	content := configMap.Data[consts.ConfigMapKeyTopologyYAML]
-	assert.True(t, strings.HasPrefix(content, "# Managed by Soperator."), content)
-	assert.Contains(t, content, "topology: flat")
-	assert.Len(t, configMap.Data, 1)
+	require.NoError(t, config.publish(ctx, logr.Discard(), flatTopology(t, "flat"), reconfigureImmediate))
+	configMap := getTopologyConfigMap(t, c)
 	assertOwnedByTestCluster(t, configMap)
+	assert.Contains(t, configMap.Data[consts.ConfigMapKeyTopologyYAML], "flat: true")
+	first := renewedKey(t, c, jailedpayload.ReconfigureKeys{})
+	assert.Equal(t, jailedpayload.ReconfigureKeys{Immediate: first, Deferred: first}, publishedKeys(t, c),
+		"the first publish gives both keys")
 
-	configMap.Data["stale"] = "x"
-	require.NoError(t, c.Update(ctx, configMap))
-	require.NoError(t, config.publishTopology(ctx, flatTopology(t, 3)))
-	require.NoError(t, c.Get(ctx, testTopologyConfigKey, configMap))
-	assert.Len(t, configMap.Data, 1, "the ConfigMap is owned wholesale")
+	// The same content again writes nothing.
+	require.NoError(t, config.publish(ctx, logr.Discard(), flatTopology(t, "flat"), reconfigureNotNeeded))
+	assert.Equal(t, configMap.ResourceVersion, getTopologyConfigMap(t, c).ResourceVersion)
 }
 
-func Test_topologyConfig_requestReconfigure_Basic(t *testing.T) {
+func Test_topologyConfig_publish_ChoosesKeysByTiming(t *testing.T) {
+	tests := []struct {
+		name          string
+		timing        reconfigureTiming
+		wantImmediate bool
+		wantDeferred  bool
+	}{
+		{name: "no reconfigure keeps both keys", timing: reconfigureNotNeeded},
+		{name: "deferred renews the deferred key", timing: reconfigureDeferred, wantDeferred: true},
+		{name: "immediate renews the immediate key", timing: reconfigureImmediate, wantImmediate: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			config, c := newTestTopologyConfig(t)
+			require.NoError(t, config.publish(ctx, logr.Discard(), flatTopology(t, "flat"), reconfigureImmediate))
+			before := publishedKeys(t, c)
+
+			// The timing is given, as Reconcile chooses it; the content only has to differ.
+			require.NoError(t, config.publish(ctx, logr.Discard(), flatTopology(t, "other"), tt.timing))
+			after := publishedKeys(t, c)
+			renewed := renewedKey(t, c, before)
+
+			wantKeys := before
+			if tt.wantImmediate {
+				wantKeys.Immediate = renewed
+			}
+			if tt.wantDeferred {
+				wantKeys.Deferred = renewed
+			}
+			assert.Equal(t, wantKeys, after)
+		})
+	}
+}
+
+// A ConfigMap published before the keys existed gets both, even when the topology is unchanged.
+func Test_topologyConfig_publish_AddsMissingKeys(t *testing.T) {
+	ctx := context.Background()
+	config, c := newTestTopologyConfig(t)
+	require.NoError(t, config.publish(ctx, logr.Discard(), flatTopology(t, "flat"), reconfigureImmediate))
+	configMap := getTopologyConfigMap(t, c)
+	configMap.Annotations = nil
+	require.NoError(t, c.Update(ctx, configMap))
+
+	require.NoError(t, config.load(ctx))
+	require.NoError(t, config.publish(ctx, logr.Discard(), flatTopology(t, "flat"), reconfigureNotNeeded))
+	renewed := renewedKey(t, c, jailedpayload.ReconfigureKeys{})
+	assert.Equal(t, jailedpayload.ReconfigureKeys{Immediate: renewed, Deferred: renewed}, publishedKeys(t, c))
+}
+
+// A renewed key never takes a value Slurm may already have recorded. A block that disappears, a
+// reorder, and comes back with the same nodes, a restructure, publishes the content of the start
+// again; its immediate key must still be new, or the block would never be loaded.
+func Test_topologyConfig_publish_RenewedKeysNeverRepeat(t *testing.T) {
+	tests := []struct {
+		name    string
+		away    reconfigureTiming
+		back    reconfigureTiming
+		renewed func(jailedpayload.ReconfigureKeys) string
+	}{
+		{
+			name: "reorder away, restructure back", away: reconfigureDeferred, back: reconfigureImmediate,
+			renewed: func(k jailedpayload.ReconfigureKeys) string { return k.Immediate },
+		},
+		{
+			name: "restructure away, reorder back", away: reconfigureImmediate, back: reconfigureDeferred,
+			renewed: func(k jailedpayload.ReconfigureKeys) string { return k.Deferred },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			config, c := newTestTopologyConfig(t)
+			require.NoError(t, config.publish(ctx, logr.Discard(), flatTopology(t, "flat"), reconfigureImmediate))
+			start := publishedKeys(t, c)
+			require.NoError(t, config.publish(ctx, logr.Discard(), flatTopology(t, "other"), tt.away))
+			away := publishedKeys(t, c)
+			require.NoError(t, config.publish(ctx, logr.Discard(), flatTopology(t, "flat"), tt.back))
+			back := publishedKeys(t, c)
+
+			for _, earlier := range []string{start.Immediate, start.Deferred, away.Immediate, away.Deferred} {
+				assert.NotEqual(t, earlier, tt.renewed(back))
+			}
+		})
+	}
+}
+
+// The file and its keys are one write: when it fails nothing is stored, and the retry, which sees
+// the same change, stores the same keys.
+func Test_topologyConfig_publish_FailedWriteLosesNothing(t *testing.T) {
+	ctx := context.Background()
+	scheme := newTestScheme(t)
+	failUpdates := true
+	c := fake.NewClientBuilder().WithScheme(scheme).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Update: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.UpdateOption) error {
+				if _, ok := obj.(*corev1.ConfigMap); ok && failUpdates {
+					return errors.New("the API server is unavailable")
+				}
+				return c.Update(ctx, obj, opts...)
+			},
+		}).
+		Build()
+	publish := func(name string, timing reconfigureTiming) error {
+		config := newTopologyConfig(c, scheme, testCluster)
+		require.NoError(t, config.load(ctx))
+		return config.publish(ctx, logr.Discard(), flatTopology(t, name), timing)
+	}
+	require.NoError(t, publish("flat", reconfigureImmediate))
+	before := getTopologyConfigMap(t, c)
+
+	require.ErrorContains(t, publish("other", reconfigureImmediate), "the API server is unavailable")
+	assert.Equal(t, before, getTopologyConfigMap(t, c), "neither the file nor a key was stored")
+
+	failUpdates = false
+	require.NoError(t, publish("other", reconfigureImmediate))
+	after := getTopologyConfigMap(t, c)
+	assert.Equal(t, renewedKey(t, c, jailedpayload.ReconfigureKeysOf(before)), jailedpayload.ReconfigureKeysOf(after).Immediate,
+		"the retry derives the key from what is published, as the failed attempt did")
+	assert.Equal(t, jailedpayload.ReconfigureKeysOf(before).Deferred, jailedpayload.ReconfigureKeysOf(after).Deferred)
+}
+
+// capturingLogger records every log line, V(1) included, as "message key=value ...".
+func capturingLogger() (logr.Logger, *[]string) {
+	var lines []string
+	logger := funcr.New(func(prefix, args string) {
+		lines = append(lines, args)
+	}, funcr.Options{Verbosity: 1})
+	return logger, &lines
+}
+
+// The keys the operator writes, and the JailedConfig it creates or fixes, are visible in the logs.
+func Test_topologyConfig_LogsWhatItWrites(t *testing.T) {
+	ctx := context.Background()
+	config, c := newTestTopologyConfig(t)
+	logger, lines := capturingLogger()
+
+	require.NoError(t, config.ensureJailedConfig(ctx, logger))
+	require.NoError(t, config.ensureJailedConfig(ctx, logger))
+	require.NoError(t, config.publish(ctx, logger, flatTopology(t, "flat"), reconfigureImmediate))
+	first := publishedKeys(t, c)
+	require.NoError(t, config.publish(ctx, logger, flatTopology(t, "flat"), reconfigureNotNeeded))
+	require.NoError(t, config.publish(ctx, logger, flatTopology(t, "other"), reconfigureImmediate))
+	renewed := publishedKeys(t, c)
+
+	require.Len(t, *lines, 4)
+	assert.Contains(t, (*lines)[0], `"msg"="Reconciled the topology JailedConfig"`)
+	assert.Contains(t, (*lines)[0], `"Operation"="created"`)
+	assert.Contains(t, (*lines)[1], `"msg"="Published the first topology config"`)
+	assert.Contains(t, (*lines)[1], `"ImmediateKey"="`+first.Immediate+`"`)
+	assert.Contains(t, (*lines)[2], `"msg"="Topology config is up to date"`)
+	assert.Contains(t, (*lines)[3], `"msg"="Published the topology config with renewed reconfigure keys"`)
+	assert.Contains(t, (*lines)[3], `"Reconfigure"="Immediate"`)
+	assert.Contains(t, (*lines)[3], `"ImmediateKey"="`+renewed.Immediate+`"`)
+	assert.Contains(t, (*lines)[3], `"PreviousImmediateKey"="`+first.Immediate+`"`)
+}
+
+func Test_topologyConfig_ensureJailedConfig_Basic(t *testing.T) {
 	ctx := context.Background()
 	config, c := newTestTopologyConfig(t)
 
-	require.NoError(t, config.requestReconfigure(ctx, logr.Discard()))
-	created := getJailedConfig(t, c)
-	assert.Equal(t, []v1alpha1.UpdateAction{v1alpha1.UpdateActionReconfigure}, created.Spec.UpdateActions)
-	assert.Equal(t, testTopologyConfigKey.Name, created.Spec.ConfigMap.Name)
-	assert.Equal(t, "/etc/slurm/topology.yaml", created.Spec.Items[0].Path)
-	assert.Equal(t, "slurm", created.Labels[consts.LabelInstanceKey])
-	assert.False(t, timeAnnotation(created, annotationLastReconfigure).IsZero(), "the anchor is stamped on create")
-	assertOwnedByTestCluster(t, created)
-	require.NotNil(t, config.jailedConfig)
-	assert.Equal(t, created.ResourceVersion, config.jailedConfig.ResourceVersion, "the written object is remembered")
+	require.NoError(t, config.ensureJailedConfig(ctx, logr.Discard()))
+	jailedConfig := getJailedConfig(t, c)
+	assertOwnedByTestCluster(t, jailedConfig)
+	assert.Equal(t, consts.LabelJailedAggregationCommonValue, jailedConfig.Labels[consts.LabelJailedAggregationKey])
+	assert.Equal(t, testCluster.Name, jailedConfig.Labels[consts.LabelInstanceKey])
+	assert.Equal(t, testTopologyConfigKey.Name, jailedConfig.Spec.ConfigMap.Name)
+	assert.Equal(t, []corev1.KeyToPath{{Key: consts.ConfigMapKeyTopologyYAML, Path: "/etc/slurm/topology.yaml"}}, jailedConfig.Spec.Items)
+	assert.Empty(t, jailedConfig.Annotations)
 
-	created.Labels["team"] = "ml"
-	require.NoError(t, c.Update(ctx, created))
-	require.NoError(t, config.requestReconfigure(ctx, logr.Discard()))
-	updated := getJailedConfig(t, c)
-	assert.Equal(t, []v1alpha1.UpdateAction{v1alpha1.UpdateActionReconfigure}, updated.Spec.UpdateActions)
-	assert.Equal(t, "ml", updated.Labels["team"], "foreign labels are kept")
-	assert.Equal(t, "slurm", updated.Labels[consts.LabelInstanceKey])
-	assert.True(t, timeAnnotation(updated, annotationLastReconfigure).After(timeAnnotation(created, annotationLastReconfigure)),
-		"the anchor moves on every raise")
-}
-
-func Test_topologyConfig_withdrawConfirmedReconfigure_Basic(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("no request", func(t *testing.T) {
-		config, c := newTestTopologyConfig(t, testJailedConfig())
-		before := getJailedConfig(t, c).ResourceVersion
-		require.NoError(t, config.withdrawConfirmedReconfigure(ctx, logr.Discard()))
-		assert.Equal(t, before, getJailedConfig(t, c).ResourceVersion, "nothing written")
-	})
-
-	t.Run("unconfirmed request", func(t *testing.T) {
-		config, c := newTestTopologyConfig(t, testJailedConfig(v1alpha1.UpdateActionReconfigure))
-		before := getJailedConfig(t, c).ResourceVersion
-		require.NoError(t, config.withdrawConfirmedReconfigure(ctx, logr.Discard()))
-		assert.Equal(t, before, getJailedConfig(t, c).ResourceVersion, "nothing written")
-	})
-
-	confirmedConfig := func(t *testing.T, appliedHash string) (*topologyConfig, client.Client) {
-		t.Helper()
-		jailedConfig := testJailedConfig(v1alpha1.UpdateActionReconfigure)
-		jailedConfig.Generation = 3
-		config, c := newTestTopologyConfig(t, jailedConfig)
-		jailedConfig = getJailedConfig(t, c)
-		jailedConfig.Status.AppliedHash = appliedHash
-		meta.SetStatusCondition(&jailedConfig.Status.Conditions, metav1.Condition{
-			Type: string(v1alpha1.ReconfigurePerformed), Status: metav1.ConditionTrue, Reason: "Success", ObservedGeneration: 3,
-		})
-		require.NoError(t, c.Status().Update(ctx, jailedConfig))
-		config.jailedConfig = getJailedConfig(t, c)
-		config.publishedHash = "h1"
-		return config, c
+	// The deferral state an older operator kept in annotations is dropped.
+	jailedConfig.Annotations = map[string]string{
+		"topology.slurm.nebius.ai/last-reconfigure":     "2026-11-01T00:00:00Z",
+		"topology.slurm.nebius.ai/deferred-since":       "2026-11-01T00:00:00Z",
+		"topology.slurm.nebius.ai/deferred-last-change": "2026-11-01T00:00:00Z",
+		"kept": "yes",
 	}
+	require.NoError(t, c.Update(ctx, jailedConfig))
+	require.NoError(t, config.ensureJailedConfig(ctx, logr.Discard()))
+	jailedConfig = getJailedConfig(t, c)
+	assert.Equal(t, map[string]string{"kept": "yes"}, jailedConfig.Annotations)
 
-	t.Run("request confirmed over an older file", func(t *testing.T) {
-		config, c := confirmedConfig(t, "h0")
-		before := getJailedConfig(t, c).ResourceVersion
-		require.NoError(t, config.withdrawConfirmedReconfigure(ctx, logr.Discard()))
-		assert.Equal(t, before, getJailedConfig(t, c).ResourceVersion, "nothing written")
-	})
+	// An up-to-date JailedConfig is left alone.
+	require.NoError(t, config.ensureJailedConfig(ctx, logr.Discard()))
+	assert.Equal(t, jailedConfig.ResourceVersion, getJailedConfig(t, c).ResourceVersion)
 
-	t.Run("confirmed request", func(t *testing.T) {
-		config, c := confirmedConfig(t, "h1")
-		require.NoError(t, config.withdrawConfirmedReconfigure(ctx, logr.Discard()))
-		withdrawn := getJailedConfig(t, c)
-		assert.Empty(t, withdrawn.Spec.UpdateActions)
-		assert.False(t, timeAnnotation(withdrawn, annotationLastReconfigure).IsZero(), "the anchor is stamped on withdrawal")
-		assert.Empty(t, config.jailedConfig.Spec.UpdateActions, "the remembered object is the written one")
-	})
-}
-
-func Test_topologyConfig_reconfigureConfirmed_Basic(t *testing.T) {
-	config := func(generation, observed int64, condition metav1.ConditionStatus, applied string) *topologyConfig {
-		jc := testJailedConfig(v1alpha1.UpdateActionReconfigure)
-		jc.Generation = generation
-		jc.Status.AppliedHash = applied
-		if condition != "" {
-			jc.Status.Conditions = []metav1.Condition{{
-				Type: string(v1alpha1.ReconfigurePerformed), Status: condition, ObservedGeneration: observed,
-			}}
-		}
-		return &topologyConfig{jailedConfig: jc, publishedHash: "h1"}
-	}
-	assert.False(t, config(2, 2, "", "h1").reconfigureConfirmed(), "no condition")
-	assert.False(t, config(2, 2, metav1.ConditionFalse, "h1").reconfigureConfirmed(), "condition false")
-	assert.True(t, config(2, 2, metav1.ConditionTrue, "h1").reconfigureConfirmed(), "current generation over the published file")
-	assert.False(t, config(2, 1, metav1.ConditionTrue, "h1").reconfigureConfirmed(), "earlier generation")
-	assert.False(t, config(2, 2, metav1.ConditionTrue, "h0").reconfigureConfirmed(), "current generation over an older file")
-}
-
-func Test_topologyConfig_deferReconfigure_Basic(t *testing.T) {
-	ctx := context.Background()
-	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
-	config, c := newTestTopologyConfig(t, testJailedConfig())
-
-	wait, err := config.deferReconfigure(ctx, t0)
-	require.NoError(t, err)
-	assert.Equal(t, testReconfigureDeferral.Debounce, wait)
-	booked := getJailedConfig(t, c)
-	assert.Equal(t, t0, timeAnnotation(booked, annotationDeferredSince))
-	assert.Equal(t, t0, timeAnnotation(booked, annotationDeferredLastChange))
-
-	wait, err = config.deferReconfigure(ctx, t0.Add(30*time.Second))
-	require.NoError(t, err)
-	assert.Equal(t, testReconfigureDeferral.Debounce, wait, "a change restarts the debounce")
-	booked = getJailedConfig(t, c)
-	assert.Equal(t, t0, timeAnnotation(booked, annotationDeferredSince), "the booking keeps its start")
-	assert.Equal(t, t0.Add(30*time.Second), timeAnnotation(booked, annotationDeferredLastChange))
-
-	wait, err = config.deferReconfigure(ctx, t0.Add(testReconfigureDeferral.DebounceCap))
-	require.NoError(t, err)
-	assert.Zero(t, wait, "the cap is reached")
-	booked = getJailedConfig(t, c)
-	assert.Equal(t, t0.Add(testReconfigureDeferral.DebounceCap), timeAnnotation(booked, annotationDeferredLastChange),
-		"a due request is booked too")
-}
-
-func Test_topologyConfig_deferReconfigure_Cooldown(t *testing.T) {
-	ctx := context.Background()
-	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
-	jailedConfig := testJailedConfig()
-	jailedConfig.Annotations = map[string]string{annotationLastReconfigure: t0.Format(time.RFC3339)}
-	config, _ := newTestTopologyConfig(t, jailedConfig)
-
-	wait, err := config.deferReconfigure(ctx, t0.Add(time.Minute))
-	require.NoError(t, err)
-	assert.Equal(t, testReconfigureDeferral.Cooldown-time.Minute, wait)
-}
-
-// A reorder booked in the same second as the reconfigure that preceded it, the withdrawal and the
-// booking happening in one pass, must still read as pending.
-func Test_topologyConfig_deferReconfigure_BookedRightAfterReconfigure(t *testing.T) {
-	ctx := context.Background()
-	now := time.Date(2026, 10, 23, 12, 0, 0, 250000000, time.UTC)
-	jailedConfig := testJailedConfig()
-	jailedConfig.Annotations = map[string]string{annotationLastReconfigure: now.Format(time.RFC3339Nano)}
-	config, c := newTestTopologyConfig(t, jailedConfig)
-
-	wait, err := config.deferReconfigure(ctx, now.Add(time.Nanosecond))
-	require.NoError(t, err)
-	assert.Positive(t, wait)
-
-	config.jailedConfig = getJailedConfig(t, c)
-	pending, _ := config.pendingDeferredReconfigure(now.Add(20 * time.Minute))
-	assert.True(t, pending)
-}
-
-func Test_topologyConfig_deferReconfigure_NothingPublished(t *testing.T) {
-	config, _ := newTestTopologyConfig(t)
-	wait, err := config.deferReconfigure(context.Background(), time.Now())
-	require.NoError(t, err)
-	assert.Zero(t, wait)
-}
-
-func Test_topologyConfig_pendingDeferredReconfigure_Basic(t *testing.T) {
-	t0 := time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC)
-	withAnnotations := func(annotations map[string]string) *topologyConfig {
-		jailedConfig := testJailedConfig()
-		jailedConfig.Annotations = annotations
-		config, _ := newTestTopologyConfig(t, jailedConfig)
-		return config
-	}
-	booking := map[string]string{
-		annotationDeferredSince:      t0.Format(time.RFC3339),
-		annotationDeferredLastChange: t0.Add(30 * time.Second).Format(time.RFC3339),
-	}
-
-	config, _ := newTestTopologyConfig(t)
-	pending, _ := config.pendingDeferredReconfigure(t0)
-	assert.False(t, pending, "nothing published")
-
-	pending, _ = withAnnotations(nil).pendingDeferredReconfigure(t0)
-	assert.False(t, pending, "nothing booked")
-
-	pending, wait := withAnnotations(booking).pendingDeferredReconfigure(t0.Add(time.Minute))
-	assert.True(t, pending)
-	assert.Equal(t, 30*time.Second, wait)
-
-	pending, wait = withAnnotations(booking).pendingDeferredReconfigure(t0.Add(2 * time.Minute))
-	assert.True(t, pending)
-	assert.Zero(t, wait, "due")
-
-	settled := map[string]string{annotationLastReconfigure: t0.Add(time.Minute).Format(time.RFC3339)}
-	for k, v := range booking {
-		settled[k] = v
-	}
-	pending, _ = withAnnotations(settled).pendingDeferredReconfigure(t0.Add(2 * time.Minute))
-	assert.False(t, pending, "settled by a later reconfigure")
+	// A drifted spec is restored.
+	jailedConfig.Spec.Items = nil
+	require.NoError(t, c.Update(ctx, jailedConfig))
+	require.NoError(t, config.ensureJailedConfig(ctx, logr.Discard()))
+	assert.Len(t, getJailedConfig(t, c).Spec.Items, 1)
 }
 
 // Test_topologyConfig_currentTopology_RoundTrip pins that a published topology reads back as
@@ -416,9 +398,10 @@ func Test_topologyConfig_currentTopology_RoundTrip(t *testing.T) {
 			topo, err := topology.NewMultiTopology(tt.specs, tt.nodeSets)
 			require.NoError(t, err)
 
-			config, _ := newTestTopologyConfig(t, testJailedConfig())
-			require.NoError(t, config.publishTopology(ctx, topo))
-			current, err := config.currentTopology(ctx)
+			config, _ := newTestTopologyConfig(t)
+			require.NoError(t, config.publish(ctx, logr.Discard(), topo, reconfigureImmediate))
+			require.NoError(t, config.load(ctx))
+			current, err := config.currentTopology()
 			require.NoError(t, err)
 			assert.Equal(t, topology.ChangeIdentical, topo.ChangeFrom(&current))
 		})

@@ -52,6 +52,7 @@ type SlurmCluster struct {
 }
 
 type SlurmClusterSpec struct {
+	VolumeSources          []corev1.Volume              `json:"volumeSources"`
 	Topology               *SlurmClusterTopology        `json:"topology"`
 	PartitionConfiguration PartitionConfiguration       `json:"partitionConfiguration"`
 	SlurmNodes             SlurmClusterNodes            `json:"slurmNodes"`
@@ -63,6 +64,13 @@ type SlurmClusterSpec struct {
 type SlurmClusterNodes struct {
 	Accounting SlurmClusterAccounting `json:"accounting"`
 	Login      SlurmClusterLogin      `json:"login"`
+	Controller SSSDConfig             `json:"controller"`
+}
+
+type SSSDConfig struct {
+	SSSD                       *struct{} `json:"sssd"`
+	SSSDConfSecretRefName      string    `json:"sssdConfSecretRefName"`
+	SSSDLdapCAConfigMapRefName string    `json:"sssdLdapCAConfigMapRefName"`
 }
 
 type SlurmClusterAccounting struct {
@@ -70,6 +78,16 @@ type SlurmClusterAccounting struct {
 }
 
 type SlurmClusterLogin struct {
+	SSSDConfig
+	Size           int32           `json:"size"`
+	UserIsolation  json.RawMessage `json:"userIsolation"`
+	Autoscaling    json.RawMessage `json:"autoscaling"`
+	UpdateStrategy string          `json:"updateStrategy"`
+	UpdatePolicy   json.RawMessage `json:"updatePolicy"`
+	Sshd           struct {
+		Resources corev1.ResourceList `json:"resources"`
+		CustomEnv []corev1.EnvVar     `json:"customEnv"`
+	} `json:"sshd"`
 	CustomInitContainers []corev1.Container       `json:"customInitContainers"`
 	Docker               SlurmClusterLoginDocker  `json:"docker"`
 	Volumes              SlurmClusterLoginVolumes `json:"volumes"`
@@ -129,25 +147,21 @@ type SlurmClusterStatus struct {
 	Conditions []metav1.Condition `json:"conditions"`
 }
 
-type LoginAutoscalingCluster struct {
-	Spec struct {
-		SlurmNodes struct {
-			Login struct {
-				Size        int32           `json:"size"`
-				Autoscaling json.RawMessage `json:"autoscaling,omitempty"`
-			} `json:"login"`
-		} `json:"slurmNodes"`
-	} `json:"spec"`
-}
-
 type LoginStatefulSet struct {
 	Metadata metav1.ObjectMeta `json:"metadata"`
 	Spec     struct {
-		Replicas *int32 `json:"replicas"`
+		Replicas       *int32 `json:"replicas"`
+		UpdateStrategy struct {
+			Type string `json:"type"`
+		} `json:"updateStrategy"`
 	} `json:"spec"`
 	Status struct {
-		Replicas      int32 `json:"replicas"`
-		ReadyReplicas int32 `json:"readyReplicas"`
+		Replicas             int32  `json:"replicas"`
+		ReadyReplicas        int32  `json:"readyReplicas"`
+		ObservedGeneration   int64  `json:"observedGeneration"`
+		UpdateRevision       string `json:"updateRevision"`
+		CurrentRevision      string `json:"currentRevision"`
+		UpdatedReadyReplicas int32  `json:"updatedReadyReplicas"`
 	} `json:"status"`
 }
 
@@ -166,10 +180,12 @@ type NodeSet struct {
 }
 
 type NodeSetSpec struct {
+	SSSDConfig
 	ClusterName                 string              `json:"clusterName"`
 	Replicas                    int32               `json:"replicas"`
 	EphemeralNodes              *bool               `json:"ephemeralNodes"`
 	InitialNumberEphemeralNodes int32               `json:"initialNumberEphemeralNodes"`
+	NodeConfig                  NodeSetNodeConfig   `json:"nodeConfig"`
 	GPU                         NodeSetGPUSpec      `json:"gpu"`
 	Docker                      NodeSetDockerSpec   `json:"docker"`
 	Slurmd                      NodeSetSlurmd       `json:"slurmd"`
@@ -179,7 +195,8 @@ type NodeSetSpec struct {
 }
 
 type NodeSetSlurmd struct {
-	Volumes NodeSetVolumes `json:"volumes"`
+	Resources corev1.ResourceList `json:"resources"`
+	Volumes   NodeSetVolumes      `json:"volumes"`
 }
 
 type NodeSetVolumes struct {
@@ -187,10 +204,17 @@ type NodeSetVolumes struct {
 }
 
 type NodeVolumeMount struct {
-	Name                    string           `json:"name"`
-	MountPath               string           `json:"mountPath"`
-	ReadOnly                bool             `json:"readOnly"`
-	VolumeClaimTemplateSpec *json.RawMessage `json:"volumeClaimTemplateSpec"`
+	Name                    string               `json:"name"`
+	VolumeSourceName        string               `json:"volumeSourceName"`
+	MountPath               string               `json:"mountPath"`
+	ReadOnly                bool                 `json:"readOnly"`
+	VolumeSource            *corev1.VolumeSource `json:"volumeSource"`
+	VolumeClaimTemplateSpec *json.RawMessage     `json:"volumeClaimTemplateSpec"`
+}
+
+type NodeSetNodeConfig struct {
+	// AutoResume is on when unset: Soperator renders AutoResume=Off only for an explicit false.
+	AutoResume *bool `json:"autoResume"`
 }
 
 type NodeSetGPUSpec struct {
@@ -216,12 +240,20 @@ type NodeSetPowerStateSpec struct {
 }
 
 type KruiseStatefulSet struct {
-	Spec KruiseStatefulSetSpec `json:"spec"`
+	Metadata ObjectMeta            `json:"metadata"`
+	Spec     KruiseStatefulSetSpec `json:"spec"`
+	Status   struct {
+		ObservedGeneration int64  `json:"observedGeneration"`
+		UpdateRevision     string `json:"updateRevision"`
+	} `json:"status"`
 }
 
 type KruiseStatefulSetSpec struct {
 	Replicas        *int32            `json:"replicas"`
 	ReserveOrdinals []json.RawMessage `json:"reserveOrdinals"`
+	Template        struct {
+		Metadata ObjectMeta `json:"metadata"`
+	} `json:"template"`
 }
 
 type ActiveCheckList struct {
@@ -264,10 +296,23 @@ type JailedConfig struct {
 }
 
 type JailedConfigSpec struct {
+	// UpdateActions exists before Soperator 6.0.0 only.
 	UpdateActions []string `json:"updateActions"`
 }
 
+// JailedConfigReconfigured holds the reconfigure keys Slurm last re-read the files with.
+type JailedConfigReconfigured struct {
+	ImmediateKey string `json:"immediateKey"`
+	DeferredKey  string `json:"deferredKey"`
+}
+
+// ConfigMap is the part of a ConfigMap the scenarios read besides its data.
+type ConfigMap struct {
+	Metadata ObjectMeta `json:"metadata"`
+}
+
 type JailedConfigStatus struct {
-	AppliedHash string             `json:"appliedHash"`
-	Conditions  []metav1.Condition `json:"conditions"`
+	AppliedHash  string                    `json:"appliedHash"`
+	Reconfigured *JailedConfigReconfigured `json:"reconfigured"`
+	Conditions   []metav1.Condition        `json:"conditions"`
 }

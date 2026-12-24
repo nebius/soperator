@@ -1,4 +1,8 @@
-{{- $root := . -}}
+{{- $variant := include "soperator.imageVariant" . | fromJson -}}
+{{- $repositories := dict "k8sJob" "k8s_check_job" "sansible" "sansible" "munge" "munge" "slurmJob" "slurm_check_job" -}}
+{{- $images := include "soperator.variantImages" (dict "images" .Values.images "repositories" $repositories "variant" $variant) | fromJson -}}
+{{- $root := omit . "Values" -}}
+{{- $_ := set $root "Values" (mergeOverwrite (omit .Values "images") (dict "images" $images "cudaVersion" $variant.cuda)) -}}
 {{- range $name, $check := .Values.checks }}
 {{- if $check.enabled }}
 {{- include "soperator-activechecks.checkReactionsConflict" (dict "name" $name "vals" $root.Values) -}}
@@ -30,6 +34,7 @@ spec:
   suspend: {{ default false $check.suspend }}
   activeDeadlineSeconds: {{ default 1800 $check.activeDeadlineSeconds }}
   runAfterCreation: {{ default false $check.runAfterCreation }}
+  updateStrategy: {{ default "none" $check.updateStrategy | quote }}
   {{- $nodeSelector := $root.Values.nodeSelector }}
   {{- if hasKey $check "nodeSelector" }}
     {{- $nodeSelector = $check.nodeSelector }}

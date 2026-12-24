@@ -1,8 +1,6 @@
 package values
 
 import (
-	"k8s.io/utils/ptr"
-
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
 	"nebius.ai/slurm-operator/internal/naming"
@@ -45,7 +43,7 @@ func buildSConfigControllerFrom(
 		SlurmNode: node,
 		Container: containerSConfigController,
 		VolumeJail: slurmv1.NodeVolume{
-			VolumeSourceName: ptr.To(consts.VolumeNameJail),
+			VolumeSourceName: new(consts.VolumeNameJail),
 		},
 		Maintenance:             maintenance,
 		RunAsUid:                runAsUid,

@@ -8,7 +8,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -81,8 +80,8 @@ func TestBuildSlurmNodeSetFrom_WorkerInitRandomDelaySeconds(t *testing.T) {
 		expected int32
 	}{
 		{name: "unset falls back to the default", delay: nil, expected: slurmv1alpha1.DefaultWorkerInitRandomDelaySeconds},
-		{name: "explicit zero disables the delay", delay: ptr.To(int32(0)), expected: 0},
-		{name: "explicit value is kept", delay: ptr.To(int32(120)), expected: 120},
+		{name: "explicit zero disables the delay", delay: new(int32(0)), expected: 0},
+		{name: "explicit value is kept", delay: new(int32(120)), expected: 120},
 	}
 
 	for _, tt := range tests {

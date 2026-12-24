@@ -21,16 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// UpdateAction is a single action that can be performed after materializing files
-// +kubebuilder:validation:Enum=Reconfigure
-type UpdateAction string
-
 const (
-	// UpdateActionReconfigure will call reconfigure endpoint and wait until slurmd restarts on every node
-	// See https://slurm.schedmd.com/rest_api.html#slurmV0044GetReconfigure
-	// See https://slurm.schedmd.com/rest_api.html#slurmV0044GetNodes
-	UpdateActionReconfigure UpdateAction = "Reconfigure"
-
 	DefaultMode int32 = 0o644
 )
 
@@ -69,15 +60,6 @@ type JailedConfigSpec struct {
 	// Defaults to 0644.
 	// +optional
 	DefaultMode *int32 `json:"defaultMode,omitempty"`
-
-	// updateActions are optional: it is a list of action to perform after materializing files
-	// They will be performed sequentially, in same order as in spec
-	// `Reconfigure` will call reconfigure endpoint and wait until slurmd restarts on every node
-	// See https://slurm.schedmd.com/rest_api.html#slurmV0044GetReconfigure
-	// See https://slurm.schedmd.com/rest_api.html#slurmV0044GetNodes
-	// +optional
-	// +listType=atomic
-	UpdateActions []UpdateAction `json:"updateActions,omitempty"`
 }
 
 type JailedConfigConditionType string
@@ -85,38 +67,72 @@ type JailedConfigConditionType string
 const (
 	// FilesWritten indicates whether all files from this config were written to jail
 	FilesWritten JailedConfigConditionType = "FilesWritten"
-	// UpdateActionsCompleted indicates whether all update actions were completed
-	UpdateActionsCompleted JailedConfigConditionType = "UpdateActionsCompleted"
-	// ReconfigurePerformed indicates that a reconfigure actually ran for the generation named by
-	// the condition's ObservedGeneration. UpdateActionsCompleted cannot answer this: it reports
-	// success both when a reconfigure ran and when none was needed. Whoever asked for the action
-	// uses this to know when it is safe to withdraw the request. True together with AppliedHash
-	// means slurmctld re-read that content; it turns False before files with other content replace
-	// it and stays so until a reconfigure runs over them.
-	ReconfigurePerformed JailedConfigConditionType = "ReconfigurePerformed"
+	// Reconfigured indicates whether Slurm has re-read the files of this config. It is True when no
+	// reconfigure is owed: the reconfigure keys of the ConfigMap match the ones in the status, or the
+	// ConfigMap carries no keys.
+	Reconfigured JailedConfigConditionType = "Reconfigured"
 
-	// ReasonInit means that condition was just initialized
-	ReasonInit = "Init"
-	// ReasonRefresh means that configs has to be refreshed
-	ReasonRefresh = "Refresh"
 	// ReasonSuccess means that something was done successfully
 	ReasonSuccess = "Success"
 	// ReasonNotFound means that something was not found
 	ReasonNotFound = "NotFound"
-	// ReasonNotWritten means that files were not written
-	ReasonNotWritten = "NotWritten"
-	// ReasonMissingAction means that there are no actions to perform
-	ReasonMissingAction = "MissingAction"
+	// ReasonNotRequested means that the ConfigMap carries no reconfigure keys
+	ReasonNotRequested = "NotRequested"
+	// ReasonDeferred means that a reconfigure waits for the quiet window
+	ReasonDeferred = "Deferred"
+	// ReasonFailed means that a reconfigure was attempted and failed
+	ReasonFailed = "Failed"
+	// ReasonInProgress means that a reconfigure was started and has not finished yet
+	ReasonInProgress = "InProgress"
+	// ReasonNodesNotRestarted means that slurmctld re-read the files, but slurmd did not restart on
+	// every node in time
+	ReasonNodesNotRestarted = "NodesNotRestarted"
 )
+
+// ReconfiguredState is what the last successful Slurm reconfigure covered for this config.
+type ReconfiguredState struct {
+	// ImmediateKey is the immediate reconfigure key the ConfigMap carried when Slurm last re-read
+	// the files.
+	// +optional
+	ImmediateKey string `json:"immediateKey,omitempty"`
+
+	// DeferredKey is the deferred reconfigure key the ConfigMap carried when Slurm last re-read
+	// the files.
+	// +optional
+	DeferredKey string `json:"deferredKey,omitempty"`
+
+	// Time is when that reconfigure finished.
+	// +optional
+	Time *metav1.Time `json:"time,omitempty"`
+}
+
+// PendingReconfigure is a reconfigure that waits for the quiet window.
+type PendingReconfigure struct {
+	// DeferredKey is the deferred reconfigure key the wait is for.
+	DeferredKey string `json:"deferredKey"`
+
+	// Since is when the reconfigure first became due.
+	Since metav1.Time `json:"since"`
+
+	// LastChange is when the deferred key last changed.
+	LastChange metav1.Time `json:"lastChange"`
+}
 
 // JailedConfigStatus defines the observed state of JailedConfig.
 type JailedConfigStatus struct {
-	// AppliedHash fingerprints the payload last written to the jail and, when the config asks for
-	// them, whose update actions completed. It is what lets a reconciliation tell a real config
-	// change from a re-run over identical content, so an unchanged config does not reconfigure the
-	// cluster again.
+	// AppliedHash fingerprints the payload last written to the jail.
 	// +optional
 	AppliedHash string `json:"appliedHash,omitempty"`
+
+	// Reconfigured holds the reconfigure keys Slurm last re-read the files with. A reconfigure is
+	// owed while the keys on the ConfigMap differ from these. While a reconfigure runs, it holds only
+	// the time the reconfigure started: an attempt that is cut short then still owes one.
+	// +optional
+	Reconfigured *ReconfiguredState `json:"reconfigured,omitempty"`
+
+	// PendingReconfigure is set while a deferred reconfigure waits for the quiet window.
+	// +optional
+	PendingReconfigure *PendingReconfigure `json:"pendingReconfigure,omitempty"`
 
 	// Current state of jailed config
 	// +optional
@@ -130,7 +146,7 @@ type JailedConfigStatus struct {
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:printcolumn:name="Files Written",type="string",JSONPath=".status.conditions[?(@.type=='FilesWritten')].reason",description="Status of files writing"
-// +kubebuilder:printcolumn:name="Reconfiguration Status",type="string",JSONPath=".status.conditions[?(@.type=='UpdateActionsCompleted')].reason",description="Status of reconfiguration"
+// +kubebuilder:printcolumn:name="Reconfiguration Status",type="string",JSONPath=".status.conditions[?(@.type=='Reconfigured')].reason",description="Status of reconfiguration"
 // +kubebuilder:printcolumn:name="Jailed Path",type="string",JSONPath=".spec.items[0].path",description="Path of the first item"
 // +kubebuilder:printcolumn:name="Age",type="date",JSONPath=".metadata.creationTimestamp"
 

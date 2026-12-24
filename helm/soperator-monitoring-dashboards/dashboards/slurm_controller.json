@@ -4771,7 +4771,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "description": "Pending jobs awaiting backfill processing.",
+          "description": "Job start rate, in jobs per minute:\n\n- `all job starts` (`slurm_sdiag_jobs_started`): every job slurmctld started.\n- `started by backfill` (`slurm_backfilled_jobs`): the subset started by the backfill scheduler.\n\nStarted by backfill doesn't mean the main scheduler could never have started the job, and it isn't a measure of saved GPU-hours. Counts include soperator active checks. They always set a time limit, which backfill needs to fit a job in before the planned start of a higher-priority job; user jobs often don't set one.\n\nThe counters restart from zero when slurmctld restarts or re-executes on `scontrol reconfigure`, and `jobs_started` also at the daily statistics reset; `rate()` treats a drop as a reset. **Backfill Scheduling Time** below shows the controller time backfill spent over the same intervals.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -4781,7 +4781,7 @@
                 "axisBorderShow": false,
                 "axisCenteredZero": false,
                 "axisColorMode": "text",
-                "axisLabel": "",
+                "axisLabel": "jobs / min",
                 "axisPlacement": "auto",
                 "barAlignment": 0,
                 "drawStyle": "line",
@@ -4807,7 +4807,8 @@
                 },
                 "thresholdsStyle": {
                   "mode": "off"
-                }
+                },
+                "axisSoftMin": 0
               },
               "mappings": [],
               "thresholds": {
@@ -4829,7 +4830,7 @@
             "x": 0,
             "y": 239
           },
-          "id": 225,
+          "id": 237,
           "options": {
             "legend": {
               "calcs": [
@@ -4854,13 +4855,24 @@
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "slurm_bf_queue_len{cluster=~\"$cluster\"}",
-              "legendFormat": "backfill queue length",
+              "expr": "60 * max by (cluster) (rate(slurm_sdiag_jobs_started{cluster=~\"$cluster\"}[$__rate_interval]))",
+              "legendFormat": "all job starts {{cluster}}",
               "range": true,
               "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "60 * max by (cluster) (rate(slurm_backfilled_jobs{cluster=~\"$cluster\"}[$__rate_interval]))",
+              "legendFormat": "started by backfill {{cluster}}",
+              "range": true,
+              "refId": "B"
             }
           ],
-          "title": "Backfill Queue Length",
+          "title": "Job Starts: Backfill vs All",
           "type": "timeseries"
         },
         {
@@ -4868,7 +4880,247 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "description": "`all` = jobs examined; `try` = jobs the scheduler actually attempted to start (the CPU-intensive subset).",
+          "description": "Number of jobs the backfill scheduler started in the selected time range (`increase(slurm_backfilled_jobs[$__range])`).\n\nStarted by backfill doesn't mean the main scheduler could never have started the job, and it isn't a measure of saved GPU-hours. Counts include soperator active checks. They always set a time limit, which backfill needs to fit a job in before the planned start of a higher-priority job; user jobs often don't set one.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "fixedColor": "blue",
+                "mode": "fixed"
+              },
+              "decimals": 0,
+              "mappings": [],
+              "noValue": "-",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 6,
+            "x": 12,
+            "y": 239
+          },
+          "id": 238,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "orientation": "auto",
+            "percentChangeColorMode": "standard",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showPercentChange": false,
+            "textMode": "value_and_name",
+            "wideLayout": true
+          },
+          "pluginVersion": "11.6.14",
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "max by (cluster) (increase(slurm_backfilled_jobs{cluster=~\"$cluster\"}[$__range]))",
+              "legendFormat": "{{cluster}}",
+              "instant": true,
+              "range": false,
+              "refId": "A"
+            }
+          ],
+          "title": "Jobs Started by Backfill",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Jobs started by backfill as a percentage of all job starts in the selected time range (`slurm_backfilled_jobs` ÷ `slurm_sdiag_jobs_started`). Shows *No job starts* when no job started in the range.\n\nStarted by backfill doesn't mean the main scheduler could never have started the job, and it isn't a measure of saved GPU-hours. Counts include soperator active checks. They always set a time limit, which backfill needs to fit a job in before the planned start of a higher-priority job; user jobs often don't set one.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "fixedColor": "blue",
+                "mode": "fixed"
+              },
+              "decimals": 1,
+              "mappings": [],
+              "noValue": "No job starts",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "percent",
+              "min": 0,
+              "max": 100
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 6,
+            "x": 18,
+            "y": 239
+          },
+          "id": 239,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "orientation": "auto",
+            "percentChangeColorMode": "standard",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "showPercentChange": false,
+            "textMode": "value_and_name",
+            "wideLayout": true
+          },
+          "pluginVersion": "11.6.14",
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "100 * max by (cluster) (increase(slurm_backfilled_jobs{cluster=~\"$cluster\"}[$__range])) / (max by (cluster) (increase(slurm_sdiag_jobs_started{cluster=~\"$cluster\"}[$__range])) > 0)",
+              "legendFormat": "{{cluster}}",
+              "instant": true,
+              "range": false,
+              "refId": "A"
+            }
+          ],
+          "title": "Backfill Share of Job Starts",
+          "type": "stat"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Share of wall-clock time that backfill cycles took: `rate(slurm_bf_cycle_tot) / 1e6` (the counter is in microseconds). 100% would mean that backfill cycles ran back to back.\n\nThis is *elapsed* scheduling time with the `bf_yield_sleep` pauses subtracted, not measured CPU usage: it includes time spent waiting on locks and doesn't isolate CPU or memory consumption. For the actual CPU usage of slurmctld, see the **System** row.\n\nAligned under **Job Starts: Backfill vs All** so the cost and the job starts can be compared.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "elapsed, not CPU",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "never",
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                },
+                "axisSoftMin": 0
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "percentunit"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 247
+          },
+          "id": 240,
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull",
+                "max",
+                "mean"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "pluginVersion": "11.6.14",
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "max by (cluster) (rate(slurm_bf_cycle_tot{cluster=~\"$cluster\"}[$__rate_interval])) / 1e6",
+              "legendFormat": "backfill scheduling time {{cluster}}",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Backfill Scheduling Time (% of Wall Clock)",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Mean duration of the backfill cycles that ran in each interval: `rate(slurm_bf_cycle_tot) / rate(slurm_bf_cycle_cnt) / 1e6`. Unlike **Last Cycle Duration**, it covers every cycle, not only the one visible at scrape time.\n\nElapsed time with the `bf_yield_sleep` pauses subtracted, not CPU time. Empty when no backfill cycle ran in the interval.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -4904,7 +5156,8 @@
                 },
                 "thresholdsStyle": {
                   "mode": "off"
-                }
+                },
+                "axisSoftMin": 0
               },
               "mappings": [],
               "thresholds": {
@@ -4916,7 +5169,7 @@
                   }
                 ]
               },
-              "unit": "short"
+              "unit": "s"
             },
             "overrides": []
           },
@@ -4924,9 +5177,9 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 239
+            "y": 247
           },
-          "id": 226,
+          "id": 241,
           "options": {
             "legend": {
               "calcs": [
@@ -4951,8 +5204,106 @@
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "slurm_bf_last_depth{cluster=~\"$cluster\"}",
-              "legendFormat": "examined (slurm_bf_last_depth)",
+              "expr": "max by (cluster) (rate(slurm_bf_cycle_tot{cluster=~\"$cluster\"}[$__rate_interval])) / (max by (cluster) (rate(slurm_bf_cycle_cnt{cluster=~\"$cluster\"}[$__rate_interval])) > 0) / 1e6",
+              "legendFormat": "average cycle {{cluster}}",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Average Backfill Cycle Duration",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "description": "Values of the most recent backfill cycle, on one axis:\n\n- `queue length` (`slurm_bf_queue_len`): entries in the backfill queue when the cycle started.\n- `examined` (`slurm_bf_last_depth`): entries the cycle got through.\n- `attempted to start` (`slurm_bf_last_depth_try`): entries the cycle tried to schedule, the expensive part of a cycle.\n\nWhen `examined` stays below `queue length`, backfill doesn't reach the tail of the queue; **Backfill Exit Reasons** shows which limit stopped it.\n\nEntries aren't necessarily unique jobs: a job pending in several partitions or reservations has one entry for each, and a pending job array has a single queue entry while backfill examines its tasks one by one, so `examined` can exceed `queue length`. Slurm skips the cycle and keeps the previous values when nothing is pending.",
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "queue entries",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "never",
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                },
+                "axisSoftMin": 0
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 10,
+            "w": 12,
+            "x": 0,
+            "y": 255
+          },
+          "id": 242,
+          "options": {
+            "legend": {
+              "calcs": [
+                "lastNotNull",
+                "max",
+                "mean"
+              ],
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "pluginVersion": "11.6.14",
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "max by (cluster) (slurm_bf_queue_len{cluster=~\"$cluster\"})",
+              "legendFormat": "queue length {{cluster}}",
               "range": true,
               "refId": "A"
             },
@@ -4962,13 +5313,24 @@
                 "uid": "${datasource}"
               },
               "editorMode": "code",
-              "expr": "slurm_bf_last_depth_try{cluster=~\"$cluster\"}",
-              "legendFormat": "attempted to start (slurm_bf_last_depth_try)",
+              "expr": "max by (cluster) (slurm_bf_last_depth{cluster=~\"$cluster\"})",
+              "legendFormat": "examined {{cluster}}",
               "range": true,
               "refId": "B"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+              },
+              "editorMode": "code",
+              "expr": "max by (cluster) (slurm_bf_last_depth_try{cluster=~\"$cluster\"})",
+              "legendFormat": "attempted to start {{cluster}}",
+              "range": true,
+              "refId": "C"
             }
           ],
-          "title": "Depth (Jobs Examined Per Cycle)",
+          "title": "Backfill Queue Length vs Depth",
           "type": "timeseries"
         },
         {
@@ -5029,10 +5391,10 @@
             "overrides": []
           },
           "gridPos": {
-            "h": 10,
-            "w": 12,
-            "x": 12,
-            "y": 247
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 265
           },
           "id": 227,
           "options": {
@@ -5128,8 +5490,8 @@
           "gridPos": {
             "h": 10,
             "w": 12,
-            "x": 0,
-            "y": 247
+            "x": 12,
+            "y": 255
           },
           "id": 228,
           "options": {

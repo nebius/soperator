@@ -203,14 +203,14 @@ def compare_crd(before, after, issues):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Check shipped CRDs against a published release.")
-    parser.add_argument("baseline", help="published release tag")
+    parser = argparse.ArgumentParser(description="Check shipped CRDs against a Git revision.")
+    parser.add_argument("baseline", help="release tag or HEAD for self-validation")
     args = parser.parse_args()
 
     failures = []
     try:
         for directory in CHART_DIRECTORIES:
-            released = load_crds(f"refs/tags/{args.baseline}", directory)
+            released = load_crds(args.baseline, directory)
             candidate = load_crds("HEAD", directory)
             for name in sorted(released):
                 issues = []

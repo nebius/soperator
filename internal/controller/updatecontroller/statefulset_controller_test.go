@@ -24,7 +24,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -83,7 +82,7 @@ func TestRebootBudgetUsesStatefulSetScaleStrategy(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			sts := testStatefulSet()
-			sts.Spec.Replicas = ptr.To(tt.replicas)
+			sts.Spec.Replicas = new(tt.replicas)
 			setMaxUnavailable(sts, intstr.Parse(tt.maxUnavailable))
 
 			assert.Equal(t, tt.want, rebootBudget(sts))
@@ -101,8 +100,8 @@ func TestSafeToDeleteOfflineSlurmNode(t *testing.T) {
 			name: "down with no allocations",
 			node: slurmapi.Node{
 				States:        nodeStates(api.V0044NodeStateDOWN),
-				AllocCPUs:     ptr.To(int32(0)),
-				AllocMemoryMB: ptr.To(int64(0)),
+				AllocCPUs:     new(int32(0)),
+				AllocMemoryMB: new(int64(0)),
 			},
 			want: true,
 		},
@@ -110,8 +109,8 @@ func TestSafeToDeleteOfflineSlurmNode(t *testing.T) {
 			name: "not responding with no allocations",
 			node: slurmapi.Node{
 				States:        nodeStates(api.V0044NodeStateIDLE, api.V0044NodeStateNOTRESPONDING),
-				AllocCPUs:     ptr.To(int32(0)),
-				AllocMemoryMB: ptr.To(int64(0)),
+				AllocCPUs:     new(int32(0)),
+				AllocMemoryMB: new(int64(0)),
 			},
 			want: true,
 		},
@@ -119,32 +118,32 @@ func TestSafeToDeleteOfflineSlurmNode(t *testing.T) {
 			name: "online idle node",
 			node: slurmapi.Node{
 				States:        nodeStates(api.V0044NodeStateIDLE),
-				AllocCPUs:     ptr.To(int32(0)),
-				AllocMemoryMB: ptr.To(int64(0)),
+				AllocCPUs:     new(int32(0)),
+				AllocMemoryMB: new(int64(0)),
 			},
 		},
 		{
 			name: "allocated base state with stale zero allocations",
 			node: slurmapi.Node{
 				States:        nodeStates(api.V0044NodeStateALLOCATED, api.V0044NodeStateNOTRESPONDING),
-				AllocCPUs:     ptr.To(int32(0)),
-				AllocMemoryMB: ptr.To(int64(0)),
+				AllocCPUs:     new(int32(0)),
+				AllocMemoryMB: new(int64(0)),
 			},
 		},
 		{
 			name: "allocated CPUs",
 			node: slurmapi.Node{
 				States:        nodeStates(api.V0044NodeStateNOTRESPONDING),
-				AllocCPUs:     ptr.To(int32(1)),
-				AllocMemoryMB: ptr.To(int64(0)),
+				AllocCPUs:     new(int32(1)),
+				AllocMemoryMB: new(int64(0)),
 			},
 		},
 		{
 			name: "allocated memory",
 			node: slurmapi.Node{
 				States:        nodeStates(api.V0044NodeStateNOTRESPONDING),
-				AllocCPUs:     ptr.To(int32(0)),
-				AllocMemoryMB: ptr.To(int64(1)),
+				AllocCPUs:     new(int32(0)),
+				AllocMemoryMB: new(int64(1)),
 			},
 		},
 		{
@@ -157,8 +156,8 @@ func TestSafeToDeleteOfflineSlurmNode(t *testing.T) {
 			name: "completing",
 			node: slurmapi.Node{
 				States:        nodeStates(api.V0044NodeStateDOWN, api.V0044NodeStateCOMPLETING),
-				AllocCPUs:     ptr.To(int32(0)),
-				AllocMemoryMB: ptr.To(int64(0)),
+				AllocCPUs:     new(int32(0)),
+				AllocMemoryMB: new(int64(0)),
 			},
 		},
 	}
@@ -265,8 +264,8 @@ func TestProcessRollingUpdateDeletesSafelyOfflineCrashLoopingSlurmd(t *testing.T
 			api.V0044NodeStateNOTRESPONDING,
 			api.V0044NodeStateREBOOTREQUESTED,
 		),
-		AllocCPUs:     ptr.To(int32(0)),
-		AllocMemoryMB: ptr.To(int64(0)),
+		AllocCPUs:     new(int32(0)),
+		AllocMemoryMB: new(int64(0)),
 	}}, nil).Once()
 
 	reconciler, kubeClient := testRollingUpdateReconciler(t, &pod, slurmClient)
@@ -294,8 +293,8 @@ func TestProcessRollingUpdateKeepsSafelyOfflineRebootHandoff(t *testing.T) {
 			api.V0044NodeStateNOTRESPONDING,
 			api.V0044NodeStateREBOOTISSUED,
 		),
-		AllocCPUs:     ptr.To(int32(0)),
-		AllocMemoryMB: ptr.To(int64(0)),
+		AllocCPUs:     new(int32(0)),
+		AllocMemoryMB: new(int64(0)),
 	}}, nil).Once()
 
 	reconciler, kubeClient := testRollingUpdateReconciler(t, &pod, slurmClient)
@@ -322,7 +321,7 @@ func TestProcessRollingUpdateContinuesWithinBudgetAfterSafeDelete(t *testing.T) 
 	waitingPod.Name = "worker-2"
 
 	sts := testStatefulSet()
-	sts.Spec.Replicas = ptr.To(int32(3))
+	sts.Spec.Replicas = new(int32(3))
 	sts.Status.ReadyReplicas = 3
 	setMaxUnavailable(sts, intstr.FromInt32(2))
 
@@ -335,8 +334,8 @@ func TestProcessRollingUpdateContinuesWithinBudgetAfterSafeDelete(t *testing.T) 
 				api.V0044NodeStateNOTRESPONDING,
 				api.V0044NodeStateREBOOTISSUED,
 			),
-			AllocCPUs:     ptr.To(int32(0)),
-			AllocMemoryMB: ptr.To(int64(0)),
+			AllocCPUs:     new(int32(0)),
+			AllocMemoryMB: new(int64(0)),
 		},
 		{
 			Name:   candidatePod.Name,
@@ -417,7 +416,7 @@ func TestProcessRollingUpdateRefillsBudgetWhileHandoffsComplete(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			sts := testStatefulSet()
-			sts.Spec.Replicas = ptr.To(int32(replicas))
+			sts.Spec.Replicas = new(int32(replicas))
 			sts.Status.ReadyReplicas = replicas
 			if !tt.finishingPodReady {
 				sts.Status.ReadyReplicas--
@@ -519,8 +518,8 @@ func TestProcessRollingUpdateKeepsSafelyOfflineUnmanagedRebootWithoutHandoff(t *
 			api.V0044NodeStateNOTRESPONDING,
 			api.V0044NodeStateREBOOTISSUED,
 		),
-		AllocCPUs:     ptr.To(int32(0)),
-		AllocMemoryMB: ptr.To(int64(0)),
+		AllocCPUs:     new(int32(0)),
+		AllocMemoryMB: new(int64(0)),
 	}}, nil).Once()
 
 	reconciler, kubeClient := testRollingUpdateReconciler(t, &pod, slurmClient)
@@ -542,8 +541,8 @@ func TestProcessRollingUpdateKeepsCrashLoopingSlurmdWithAllocations(t *testing.T
 	slurmClient.On("ListNodes", mock.Anything).Return([]slurmapi.Node{{
 		Name:          pod.Name,
 		States:        nodeStates(api.V0044NodeStateNOTRESPONDING),
-		AllocCPUs:     ptr.To(int32(1)),
-		AllocMemoryMB: ptr.To(int64(1024)),
+		AllocCPUs:     new(int32(1)),
+		AllocMemoryMB: new(int64(1024)),
 	}}, nil).Once()
 
 	reconciler, kubeClient := testRollingUpdateReconciler(t, &pod, slurmClient)
@@ -617,7 +616,7 @@ func testStatefulSet() *kruisev1b1.StatefulSet {
 	sts := &kruisev1b1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "workers", Namespace: "default"},
 		Spec: kruisev1b1.StatefulSetSpec{
-			Replicas: ptr.To(int32(1)),
+			Replicas: new(int32(1)),
 			UpdateStrategy: kruisev1b1.StatefulSetUpdateStrategy{
 				Type: appsv1.OnDeleteStatefulSetStrategyType,
 			},
@@ -629,7 +628,7 @@ func testStatefulSet() *kruisev1b1.StatefulSet {
 
 func setMaxUnavailable(sts *kruisev1b1.StatefulSet, maxUnavailable intstr.IntOrString) {
 	sts.Spec.ScaleStrategy = &kruisev1b1.StatefulSetScaleStrategy{
-		MaxUnavailable: ptr.To(maxUnavailable),
+		MaxUnavailable: new(maxUnavailable),
 	}
 }
 
@@ -753,7 +752,7 @@ func TestReconcileK8sNodeRolloutWaitsForHandoffBeforeAllowingEviction(t *testing
 	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(sts)}
 	slurmClient.On("ListNodes", mock.Anything).Return([]slurmapi.Node{{
 		Name: pod.Name, States: nodeStates(api.V0044NodeStateALLOCATED),
-		AllocCPUs: ptr.To(int32(16)), AllocMemoryMB: ptr.To(int64(1024)),
+		AllocCPUs: new(int32(16)), AllocMemoryMB: new(int64(1024)),
 	}}, nil).Once()
 	slurmClient.On("RebootNodes", mock.Anything, slurmapi.RebootNodesRequest{
 		NodeList: pod.Name, PowerAction: consts.SlurmPowerActionWorkerHandoff,
@@ -768,7 +767,7 @@ func TestReconcileK8sNodeRolloutWaitsForHandoffBeforeAllowingEviction(t *testing
 
 	slurmClient.On("ListNodes", mock.Anything).Return([]slurmapi.Node{{
 		Name: pod.Name, States: nodeStates(api.V0044NodeStateALLOCATED, api.V0044NodeStateREBOOTREQUESTED),
-		AllocCPUs: ptr.To(int32(16)), AllocMemoryMB: ptr.To(int64(1024)),
+		AllocCPUs: new(int32(16)), AllocMemoryMB: new(int64(1024)),
 	}}, nil).Once()
 	_, err = r.Reconcile(ctx, req)
 	require.NoError(t, err)
@@ -829,7 +828,7 @@ func TestReconcileK8sNodeRolloutReleasedWorkerConsumesSharedUpdateBudget(t *test
 	ctx := context.Background()
 	slurmClient := &slurmapifake.MockClient{}
 	r, sts, pod, _ := testK8sNodeRolloutReconciler(t, slurmClient)
-	sts.Spec.Replicas = ptr.To(int32(2))
+	sts.Spec.Replicas = new(int32(2))
 	sts.Status.ReadyReplicas = 2
 	setMaxUnavailable(sts, intstr.FromInt32(1))
 	require.NoError(t, r.Update(ctx, sts))
@@ -882,7 +881,7 @@ func TestReconcileK8sNodeRolloutKeepsOfflineWorkerWithAllocationsProtected(t *te
 	require.NoError(t, r.Status().Update(ctx, pod))
 	slurmClient.On("ListNodes", mock.Anything).Return([]slurmapi.Node{{
 		Name: pod.Name, States: nodeStates(api.V0044NodeStateDOWN),
-		AllocCPUs: ptr.To(int32(4)), AllocMemoryMB: ptr.To(int64(1024)),
+		AllocCPUs: new(int32(4)), AllocMemoryMB: new(int64(1024)),
 	}}, nil).Once()
 	slurmClient.On("RebootNodes", mock.Anything, mock.Anything).Return(nil).Once()
 	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(sts)})
@@ -900,7 +899,7 @@ func TestReconcileK8sNodeRolloutUnreadyWorkerCanDrainWithExhaustedBudget(t *test
 	require.NoError(t, r.Status().Update(ctx, pod))
 	slurmClient.On("ListNodes", mock.Anything).Return([]slurmapi.Node{{
 		Name: pod.Name, States: nodeStates(api.V0044NodeStateALLOCATED),
-		AllocCPUs: ptr.To(int32(16)), AllocMemoryMB: ptr.To(int64(1024)),
+		AllocCPUs: new(int32(16)), AllocMemoryMB: new(int64(1024)),
 	}}, nil).Once()
 	slurmClient.On("RebootNodes", mock.Anything, mock.Anything).Return(nil).Once()
 	_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(sts)})
@@ -942,7 +941,7 @@ func TestReconcileK8sNodeRolloutTerminatingWorkerConsumesOneBudgetSlot(t *testin
 	ctx := context.Background()
 	slurmClient := &slurmapifake.MockClient{}
 	r, sts, pod, _ := testK8sNodeRolloutReconciler(t, slurmClient)
-	sts.Spec.Replicas = ptr.To(int32(2))
+	sts.Spec.Replicas = new(int32(2))
 	sts.Status.ReadyReplicas = 1
 	setMaxUnavailable(sts, intstr.FromInt32(2))
 	require.NoError(t, r.Update(ctx, sts))
@@ -991,7 +990,7 @@ func TestReconcileK8sNodeRolloutRecoveryWaitsForWorkerHandoff(t *testing.T) {
 			require.NoError(t, r.Status().Update(ctx, pod))
 			slurmClient.On("ListNodes", mock.Anything).Return([]slurmapi.Node{{
 				Name: pod.Name, States: nodeStates(api.V0044NodeStateDOWN),
-				AllocCPUs: ptr.To(int32(0)), AllocMemoryMB: ptr.To(int64(0)),
+				AllocCPUs: new(int32(0)), AllocMemoryMB: new(int64(0)),
 			}}, nil).Once()
 			slurmClient.On("RebootNodes", mock.Anything, slurmapi.RebootNodesRequest{
 				NodeList: pod.Name, PowerAction: consts.SlurmPowerActionWorkerHandoff,
@@ -1013,7 +1012,7 @@ func TestReconcileK8sNodeRolloutRecoveryWaitsForWorkerHandoff(t *testing.T) {
 			require.NoError(t, r.Status().Update(ctx, pod))
 			slurmClient.On("ListNodes", mock.Anything).Return([]slurmapi.Node{{
 				Name: pod.Name, States: nodeStates(api.V0044NodeStateALLOCATED, api.V0044NodeStateDRAIN, api.V0044NodeStateREBOOTREQUESTED),
-				AllocCPUs: ptr.To(int32(16)), AllocMemoryMB: ptr.To(int64(1024)),
+				AllocCPUs: new(int32(16)), AllocMemoryMB: new(int64(1024)),
 			}}, nil).Once()
 			_, err = r.Reconcile(ctx, req)
 			require.NoError(t, err)
@@ -1058,7 +1057,7 @@ func TestReconcileK8sNodeRolloutOfflineRebootStillNeedsWorkerAcknowledgement(t *
 			require.NoError(t, r.Update(ctx, pod))
 			slurmClient.On("ListNodes", mock.Anything).Return([]slurmapi.Node{{
 				Name: pod.Name, States: nodeStates(api.V0044NodeStateDOWN, api.V0044NodeStateDRAIN, rebootState),
-				AllocCPUs: ptr.To(int32(0)), AllocMemoryMB: ptr.To(int64(0)),
+				AllocCPUs: new(int32(0)), AllocMemoryMB: new(int64(0)),
 				Reason: &slurmapi.NodeReason{Reason: defaultRebootReason},
 			}}, nil).Once()
 

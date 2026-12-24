@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 
 	"nebius.ai/slurm-operator/internal/render/common"
 )
@@ -35,7 +34,7 @@ func TestParseAppArmorProfile(t *testing.T) {
 			profileStr: "localhost/my-profile",
 			expected: &corev1.AppArmorProfile{
 				Type:             corev1.AppArmorProfileTypeLocalhost,
-				LocalhostProfile: ptr.To("my-profile"),
+				LocalhostProfile: new("my-profile"),
 			},
 			description: "should parse localhost/profile-name format",
 		},
@@ -44,7 +43,7 @@ func TestParseAppArmorProfile(t *testing.T) {
 			profileStr: "my-profile",
 			expected: &corev1.AppArmorProfile{
 				Type:             corev1.AppArmorProfileTypeLocalhost,
-				LocalhostProfile: ptr.To("my-profile"),
+				LocalhostProfile: new("my-profile"),
 			},
 			description: "should default to localhost type for plain profile names",
 		},
@@ -53,7 +52,7 @@ func TestParseAppArmorProfile(t *testing.T) {
 			profileStr: "localhost/slurm-cluster-default",
 			expected: &corev1.AppArmorProfile{
 				Type:             corev1.AppArmorProfileTypeLocalhost,
-				LocalhostProfile: ptr.To("slurm-cluster-default"),
+				LocalhostProfile: new("slurm-cluster-default"),
 			},
 			description: "should handle complex profile names",
 		},

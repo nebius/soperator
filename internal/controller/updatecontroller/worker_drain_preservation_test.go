@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"nebius.ai/slurm-operator/internal/consts"
@@ -67,7 +66,7 @@ func TestRollingUpdateMixedDrainBatchesShareBudgetAndContinueAfterErrors(t *test
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
 			sts := testStatefulSet()
-			sts.Spec.Replicas = ptr.To(int32(4))
+			sts.Spec.Replicas = new(int32(4))
 			sts.Status.ReadyReplicas = 4
 			setMaxUnavailable(sts, intstr.FromInt32(3))
 			var pods []*corev1.Pod

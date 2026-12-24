@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare rendered Slurm plugin configuration with a published release."""
+"""Compare rendered Slurm plugin configuration with a Git revision."""
 
 import argparse
 import difflib
@@ -85,7 +85,7 @@ def plugin_config(data, label):
     return sections
 
 
-def compare(released, candidate, tag):
+def compare(released, candidate, baseline):
     if released.keys() != candidate.keys():
         raise ValueError("the baseline and candidate produced different Slurm configuration fixtures")
 
@@ -96,7 +96,7 @@ def compare(released, candidate, tag):
             if old != new:
                 print(f"::error::Rendered Slurm plugin configuration changed ({fixture}, {section}).")
                 diff = difflib.unified_diff(
-                    old, new, fromfile=tag, tofile="candidate", lineterm="",
+                    old, new, fromfile=baseline, tofile="candidate", lineterm="",
                 )
                 for line in diff:
                     print(f"  {line}")
@@ -104,22 +104,22 @@ def compare(released, candidate, tag):
     return changed
 
 
-def main(tag):
+def main(baseline):
     try:
         with tempfile.TemporaryDirectory(prefix="patch-policy-slurm-config-") as workdir:
             root = Path(workdir)
-            released = render(f"refs/tags/{tag}", root / "released")
+            released = render(baseline, root / "released")
             candidate = render("HEAD", root / "candidate")
-        if compare(released, candidate, tag):
+        if compare(released, candidate, baseline):
             return 1
     except ValueError as error:
         print(f"::error::Could not compare rendered Slurm plugin configuration: {error}")
         return 1
-    print(f"Rendered Slurm plugin configuration matches {tag}.")
+    print(f"Rendered Slurm plugin configuration matches {baseline}.")
     return 0
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("baseline", help="published baseline tag")
+    parser.add_argument("baseline", help="release tag or HEAD for self-validation")
     raise SystemExit(main(parser.parse_args().baseline))

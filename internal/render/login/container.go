@@ -32,6 +32,8 @@ func renderContainerSshd(
 		common.RenderVolumeMountInMemory(),
 		common.RenderVolumeMountTmpDisk(),
 		renderVolumeMountSshdConfigs(),
+		renderVolumeMountServiceAccount(),
+		renderVolumeMountLoginState(),
 	}
 	if userIsolation != nil && ptr.Deref(userIsolation.Enabled, false) {
 		volumeMounts = append(volumeMounts, renderVolumeMountUserIsolation())
@@ -79,7 +81,7 @@ func renderContainerSshd(
 		LivenessProbe:  container.LivenessProbe,
 		ReadinessProbe: container.ReadinessProbe,
 		SecurityContext: &corev1.SecurityContext{
-			Privileged: ptr.To(true),
+			Privileged: new(true),
 			Capabilities: &corev1.Capabilities{
 				Add: []corev1.Capability{
 					consts.ContainerSecurityContextCapabilitySysAdmin,

@@ -7,7 +7,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -29,7 +28,8 @@ func TestRenderStatefulSet(t *testing.T) {
 			namespace:   "test-namespace",
 			clusterName: "test-cluster",
 			controller: &values.SlurmController{
-				K8sNodeFilterName: "test-filter",
+				K8sNodeFilterName:             "test-filter",
+				TerminationGracePeriodSeconds: 240,
 				StatefulSet: values.StatefulSet{
 					Name:           "test-controller-sts",
 					Replicas:       1,
@@ -63,10 +63,10 @@ func TestRenderStatefulSet(t *testing.T) {
 					},
 				},
 				VolumeSpool: slurmv1.NodeVolume{
-					VolumeSourceName: ptr.To("test-volume"),
+					VolumeSourceName: new("test-volume"),
 				},
 				VolumeJail: slurmv1.NodeVolume{
-					VolumeSourceName: ptr.To("test-volume"),
+					VolumeSourceName: new("test-volume"),
 				},
 				PriorityClass: "test-priority",
 			},
@@ -126,6 +126,8 @@ func TestRenderStatefulSet(t *testing.T) {
 			if err != nil {
 				t.Fatalf("RenderStatefulSet() error = %v", err)
 			}
+
+			assert.Equal(t, new(int64(240)), result.Spec.Template.Spec.TerminationGracePeriodSeconds)
 
 			// Check basic metadata
 			if result.Name != tt.expectName {
@@ -265,8 +267,8 @@ func TestRenderStatefulSet_ProbeConfiguration(t *testing.T) {
 			},
 			Name: consts.ContainerNameMunge,
 		},
-		VolumeSpool: slurmv1.NodeVolume{VolumeSourceName: ptr.To("test-volume")},
-		VolumeJail:  slurmv1.NodeVolume{VolumeSourceName: ptr.To("test-volume")},
+		VolumeSpool: slurmv1.NodeVolume{VolumeSourceName: new("test-volume")},
+		VolumeJail:  slurmv1.NodeVolume{VolumeSourceName: new("test-volume")},
 	}
 
 	result, err := RenderStatefulSet(
@@ -330,8 +332,8 @@ func TestRenderStatefulSet_SSSD(t *testing.T) {
 		},
 		ContainerSSSD:      &sssdContainer,
 		SSSDConfSecretName: "controller-sssd-secret",
-		VolumeSpool:        slurmv1.NodeVolume{VolumeSourceName: ptr.To("test-volume")},
-		VolumeJail:         slurmv1.NodeVolume{VolumeSourceName: ptr.To("test-volume")},
+		VolumeSpool:        slurmv1.NodeVolume{VolumeSourceName: new("test-volume")},
+		VolumeJail:         slurmv1.NodeVolume{VolumeSourceName: new("test-volume")},
 	}
 
 	result, err := RenderStatefulSet(
@@ -392,10 +394,10 @@ func TestRenderStatefulSetWithMaintenance(t *testing.T) {
 			},
 		},
 		VolumeSpool: slurmv1.NodeVolume{
-			VolumeSourceName: ptr.To("test-volume"),
+			VolumeSourceName: new("test-volume"),
 		},
 		VolumeJail: slurmv1.NodeVolume{
-			VolumeSourceName: ptr.To("test-volume"),
+			VolumeSourceName: new("test-volume"),
 		},
 		Maintenance: &maintenanceMode,
 	}
@@ -445,13 +447,13 @@ func TestRenderStatefulSetHostUsers(t *testing.T) {
 		},
 		{
 			name:              "hostUsers set to false",
-			hostUsers:         ptr.To(false),
-			expectedHostUsers: ptr.To(false),
+			hostUsers:         new(false),
+			expectedHostUsers: new(false),
 		},
 		{
 			name:              "hostUsers set to true",
-			hostUsers:         ptr.To(true),
-			expectedHostUsers: ptr.To(true),
+			hostUsers:         new(true),
+			expectedHostUsers: new(true),
 		},
 	}
 
@@ -485,10 +487,10 @@ func TestRenderStatefulSetHostUsers(t *testing.T) {
 					},
 				},
 				VolumeSpool: slurmv1.NodeVolume{
-					VolumeSourceName: ptr.To("test-volume"),
+					VolumeSourceName: new("test-volume"),
 				},
 				VolumeJail: slurmv1.NodeVolume{
-					VolumeSourceName: ptr.To("test-volume"),
+					VolumeSourceName: new("test-volume"),
 				},
 			}
 

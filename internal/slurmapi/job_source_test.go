@@ -13,7 +13,6 @@ import (
 	api "github.com/SlinkyProject/slurm-client/api/v0044"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"k8s.io/utils/ptr"
 )
 
 // sdkStub is a tiny v0044 SDK fake that intercepts only the two endpoints exercised by ListJobsWithParams.
@@ -76,7 +75,7 @@ func TestListJobsWithParams_AccountingSource_Window(t *testing.T) {
 	}{
 		{name: "no cluster", lookback: time.Hour, cluster: "", wantCluster: nil},
 		{name: "custom lookback", lookback: 30 * time.Minute, cluster: "", wantCluster: nil},
-		{name: "with cluster filter", lookback: time.Hour, cluster: "soperator", wantCluster: ptr.To("soperator")},
+		{name: "with cluster filter", lookback: time.Hour, cluster: "soperator", wantCluster: new("soperator")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

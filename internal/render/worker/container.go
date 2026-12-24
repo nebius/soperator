@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
@@ -100,7 +99,6 @@ func RenderContainerWorkerInit(
 func renderContainerNodeSetSlurmd(
 	nodeSet *values.SlurmNodeSet,
 	topologyEnabled bool,
-	cgroupVersion string,
 	clusterWithGPU bool,
 ) (corev1.Container, error) {
 	volumeMounts := []corev1.VolumeMount{
@@ -208,7 +206,6 @@ func renderContainerNodeSetSlurmd(
 	realMemoryBytes := common.RenderRealMemorySlurmd(resources) * 1024 * 1024
 	env := append(
 		renderNodeSetSlurmdEnv(
-			cgroupVersion,
 			clusterWithGPU,
 			nodeSet.GPU.Enabled,
 			nodeSet.GPU.Nvidia.GDRCopyEnabled,
@@ -235,7 +232,7 @@ func renderContainerNodeSetSlurmd(
 		}},
 		VolumeMounts: volumeMounts,
 		SecurityContext: &corev1.SecurityContext{
-			Privileged: ptr.To(true),
+			Privileged: new(true),
 			Capabilities: &corev1.Capabilities{
 				Add: []corev1.Capability{
 					consts.ContainerSecurityContextCapabilitySysAdmin,
@@ -343,7 +340,6 @@ func renderNodeSetTopologyEnv(topologyFabric string, waitTimeoutSeconds int32) [
 }
 
 func renderNodeSetSlurmdEnv(
-	cgroupVersion string,
 	clusterWithGPU bool,
 	nodeSetGPUEnabled bool,
 	enableGDRCopy bool,
@@ -383,12 +379,6 @@ func renderNodeSetSlurmdEnv(
 		envVar = append(envVar, corev1.EnvVar{
 			Name:  "SLURM_NODE_EXTRA",
 			Value: slurmNodeExtra,
-		})
-	}
-	if cgroupVersion == consts.CGroupV2 {
-		envVar = append(envVar, corev1.EnvVar{
-			Name:  consts.EnvCGroupV2,
-			Value: "true",
 		})
 	}
 	if enableGDRCopy {

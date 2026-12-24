@@ -77,7 +77,6 @@ jobs:
             readarray -t RELEASE_BRANCHES <<<"$RELEASE_BRANCH_NAMES"
             BRANCHES+=("${RELEASE_BRANCHES[@]}")
           fi
-          BRANCH_COUNT=${#BRANCHES[@]}
 
           echo "Branches: ${BRANCHES[*]}"
 
@@ -127,27 +126,41 @@ jobs:
             exit 1
           fi
 
-          # CPU and GPU selectors rotate across branches independently. The concrete
-          # profile selected later does not affect this pointer.
-          PROFILE_RUNS=$(jq --arg title "E2E $PROFILE" \
-            '[.[] | select(.display_title == $title)]' <<<"$RUNS")
+          # Each CPU/GPU label gets one slot per eligible branch. Shared labels
+          # keep using the selector to choose a project with available capacity.
+          SLOT_LINES=$(jq -r \
+            --arg pool "${PROFILE#@}" --argjson branches "$BRANCHES_JSON" '
+            [.profiles[] as $p
+             | $p.labels[]? | ascii_downcase | gsub("^\\s+|\\s+$"; "") | ltrimstr("@")
+             | select(. == $pool or startswith($pool + "-")) as $label
+             | $branches | to_entries[]
+             | select(.value as $branch | $p.allowed_branches == null or ($p.allowed_branches | index($branch)) != null)
+             | {label: $label, order: .key, branch: .value}]
+            | unique_by([.label, .order])[] | "\(.branch) @\(.label)"' <<<"$E2E_CONFIG")
+          if [[ -z "$SLOT_LINES" ]]; then
+            echo "::error::No eligible profiles for $PROFILE on branches: ${BRANCHES[*]}"
+            exit 1
+          fi
+          readarray -t SLOTS <<<"$SLOT_LINES"
 
-          # Continue from the branch of the newest run for this selector. The pointer
-          # advances only when a run was actually dispatched. Unknown or missing
-          # branch: start from the top of the list.
-          LAST_BRANCH=$(jq -r '.[0].head_branch // ""' <<<"$PROFILE_RUNS")
+          # Continue after the newest dispatched slot in this CPU or GPU rotation.
+          SLOTS_JSON=$(printf '%s\n' "${SLOTS[@]}" | jq -R . | jq -s .)
+          LAST_SLOT=$(jq -r --argjson slots "$SLOTS_JSON" 'first(.[] |
+            (.head_branch + " " + ((.display_title // "") | ltrimstr("E2E "))) |
+            select(IN($slots[]))) // empty' <<<"$RUNS")
+          SLOT_COUNT=${#SLOTS[@]}
           START=0
-          for i in "${!BRANCHES[@]}"; do
-            if [[ "${BRANCHES[$i]}" == "$LAST_BRANCH" ]]; then
-              START=$(( (i + 1) % BRANCH_COUNT ))
+          for i in "${!SLOTS[@]}"; do
+            if [[ "${SLOTS[$i]}" == "$LAST_SLOT" ]]; then
+              START=$(( (i + 1) % SLOT_COUNT ))
               break
             fi
           done
-          echo "Last scheduled $PROFILE branch: ${LAST_BRANCH:-none}, starting from: ${BRANCHES[$START]}"
+          echo "Last scheduled slot: ${LAST_SLOT:-none}, starting from: ${SLOTS[$START]}"
 
           for (( i = 0; i < DISPATCHES; i++ )); do
-            BRANCH_INDEX=$(( (START + i) % BRANCH_COUNT ))
-            REF="${BRANCHES[$BRANCH_INDEX]}"
+            SLOT_INDEX=$(( (START + i) % SLOT_COUNT ))
+            read -r REF PROFILE <<< "${SLOTS[$SLOT_INDEX]}"
 
             gh workflow run e2e_test.yml \
               --ref "$REF" \
@@ -155,5 +168,5 @@ jobs:
               -f is_scheduled=true \
               -f profile="$PROFILE"
 
-            echo "Triggered E2E test with $PROFILE on branch $REF (index $BRANCH_INDEX)"
+            echo "Triggered E2E test with $PROFILE on branch $REF (index $SLOT_INDEX)"
           done

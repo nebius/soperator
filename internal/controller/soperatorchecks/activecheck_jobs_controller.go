@@ -3,6 +3,7 @@ package soperatorchecks
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +17,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -175,8 +175,8 @@ func (r *ActiveCheckJobReconciler) Reconcile(
 	}
 
 	if activeCheck.Spec.CheckType == "slurmJob" {
-		// Skipped: the entrypoint detected the cluster has no GPU and exited
-		// early without calling sbatch. The owning Job is in Complete state.
+		// Skipped: the entrypoint found no eligible nodes and exited early
+		// without submitting a Slurm job. The owning Job is in Complete state.
 		if reason, ok := k8sJob.Annotations[consts.ActiveCheckSkippedReasonAnnotation]; ok {
 			// Idempotency: don't re-process if this Job is already marked final.
 			if k8sJob.Annotations[K8sAnnotationSoperatorChecksFinalStateTime] != "" {
@@ -284,6 +284,8 @@ func (r *ActiveCheckJobReconciler) Reconcile(
 		var errorJobsAndReasons []slurmv1alpha1.JobAndReason
 		var cancelledJobs []string
 		if activeCheck.Status.SlurmJobsStatus.LastRunId == firstJobId {
+			jobName = activeCheck.Status.SlurmJobsStatus.LastRunName
+			submitTime = activeCheck.Status.SlurmJobsStatus.LastRunSubmitTime
 			failJobsAndReasons = activeCheck.Status.SlurmJobsStatus.LastRunFailJobsAndReasons
 			errorJobsAndReasons = activeCheck.Status.SlurmJobsStatus.LastRunErrorJobsAndReasons
 			cancelledJobs = activeCheck.Status.SlurmJobsStatus.LastRunCancelledJobs
@@ -339,28 +341,35 @@ func (r *ActiveCheckJobReconciler) Reconcile(
 					continue
 				}
 
+				jobIDStr := fmt.Sprint(slurmJob.ID)
 				switch {
 				case slurmJob.IsFailedState():
-					failJobsAndReasons = append(failJobsAndReasons, slurmv1alpha1.JobAndReason{
-						JobID:  fmt.Sprint(slurmJob.ID),
-						Reason: slurmJob.StateReason,
-					})
+					failed := slurmv1alpha1.JobAndReason{JobID: jobIDStr, Reason: slurmJob.StateReason}
+					if i := slices.IndexFunc(failJobsAndReasons, func(e slurmv1alpha1.JobAndReason) bool { return e.JobID == jobIDStr }); i >= 0 {
+						failJobsAndReasons[i] = failed
+					} else {
+						failJobsAndReasons = append(failJobsAndReasons, failed)
+					}
 					err = executeFailureReactions(ctx, slurmJob, activeCheck, slurmAPIClient, logger)
 					if err != nil {
 						return ctrl.Result{}, fmt.Errorf("executing failure reactions: %w", err)
 					}
 				case slurmJob.IsCancelledState():
-					cancelledJobs = append(cancelledJobs, fmt.Sprint(slurmJob.ID))
+					if !slices.Contains(cancelledJobs, jobIDStr) {
+						cancelledJobs = append(cancelledJobs, jobIDStr)
+					}
 				case slurmJob.IsCompletedState():
 					err = executeSuccessReactions(ctx, slurmJob, activeCheck, slurmAPIClient, logger)
 					if err != nil {
 						return ctrl.Result{}, fmt.Errorf("executing success reactions: %w", err)
 					}
 				default:
-					errorJobsAndReasons = append(errorJobsAndReasons, slurmv1alpha1.JobAndReason{
-						JobID:  fmt.Sprint(slurmJob.ID),
-						Reason: slurmJob.StateReason,
-					})
+					errored := slurmv1alpha1.JobAndReason{JobID: jobIDStr, Reason: slurmJob.StateReason}
+					if i := slices.IndexFunc(errorJobsAndReasons, func(e slurmv1alpha1.JobAndReason) bool { return e.JobID == jobIDStr }); i >= 0 {
+						errorJobsAndReasons[i] = errored
+					} else {
+						errorJobsAndReasons = append(errorJobsAndReasons, errored)
+					}
 					// Do nothing. The job could have been cancelled or interrupted. The job will run again.
 					logger.Info(fmt.Sprintf("unhandled state. The job is probably cancelled or interrupted and it will run again. Current state: %s ", slurmJob.State))
 				}
@@ -377,22 +386,6 @@ func (r *ActiveCheckJobReconciler) Reconcile(
 				"job_ids", notFoundInAccountingIDs,
 				"total", len(oldUnhandledIDs),
 			)
-		}
-
-		k8sJobPatch := client.MergeFrom(k8sJob.DeepCopy())
-		unhandledIds := make([]string, 0, len(unhandledIdsMap))
-		for id := range unhandledIdsMap {
-			unhandledIds = append(unhandledIds, id)
-		}
-		k8sJob.Annotations["unhandled-slurm-job-id"] = strings.Join(unhandledIds, ",")
-		if latestHandledFinalStateTime > lastHandledFinalStateTime {
-			// Maybe we could delete the job because it will not be processed anymore
-			// Otherwise, we will have many of these jobs and they will keep being listed in every Reconcile()
-			k8sJob.Annotations[K8sAnnotationSoperatorChecksFinalStateTime] = fmt.Sprintf("%d", latestHandledFinalStateTime)
-		}
-
-		if err := r.Job.Patch(ctx, k8sJob, k8sJobPatch); err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to patch k8s Job: %w", err)
 		}
 
 		activeCheck.Status.SlurmJobsStatus = slurmv1alpha1.ActiveCheckSlurmJobsStatus{
@@ -413,6 +406,22 @@ func (r *ActiveCheckJobReconciler) Reconcile(
 		if err != nil {
 			logger.Error(err, "Failed to reconcile ActiveCheckJob")
 			return ctrl.Result{}, fmt.Errorf("reconciling ActiveCheckJob: %w", err)
+		}
+
+		k8sJobPatch := client.MergeFrom(k8sJob.DeepCopy())
+		unhandledIds := make([]string, 0, len(unhandledIdsMap))
+		for id := range unhandledIdsMap {
+			unhandledIds = append(unhandledIds, id)
+		}
+		k8sJob.Annotations["unhandled-slurm-job-id"] = strings.Join(unhandledIds, ",")
+		if latestHandledFinalStateTime > lastHandledFinalStateTime {
+			// Maybe we could delete the job because it will not be processed anymore
+			// Otherwise, we will have many of these jobs and they will keep being listed in every Reconcile()
+			k8sJob.Annotations[K8sAnnotationSoperatorChecksFinalStateTime] = fmt.Sprintf("%d", latestHandledFinalStateTime)
+		}
+
+		if err := r.Job.Patch(ctx, k8sJob, k8sJobPatch); err != nil {
+			return ctrl.Result{}, fmt.Errorf("failed to patch k8s Job: %w", err)
 		}
 
 		if requeue {
@@ -493,12 +502,12 @@ func updateSlurmNodeWithReactions(
 		updateReq := api.V0044UpdateNodeMsg{}
 		if reactions.DrainSlurmNode != nil && reactions.DrainSlurmNode.DrainReasonPrefix != "" {
 			drainReason := fmt.Sprintf("%s %s", reactions.DrainSlurmNode.DrainReasonPrefix, failureMessage)
-			updateReq.Reason = ptr.To(drainReason)
-			updateReq.State = ptr.To([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateDRAIN})
+			updateReq.Reason = new(drainReason)
+			updateReq.State = new([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateDRAIN})
 		}
 		if reactions.CommentSlurmNode != nil && reactions.CommentSlurmNode.CommentPrefix != "" {
 			comment := fmt.Sprintf("%s %s", reactions.CommentSlurmNode.CommentPrefix, failureMessage)
-			updateReq.Comment = ptr.To(comment)
+			updateReq.Comment = new(comment)
 		}
 
 		resp, err := slurmAPIClient.SlurmV0044PostNodeWithResponse(ctx, node, updateReq)

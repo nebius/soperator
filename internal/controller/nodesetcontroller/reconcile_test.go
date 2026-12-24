@@ -11,7 +11,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -296,7 +295,7 @@ func TestUpdateEphemeralModeAppliedCondition(t *testing.T) {
 					Generation: 7,
 				},
 				Spec: slurmv1alpha1.NodeSetSpec{
-					EphemeralNodes: ptr.To(tt.ephemeralNodes),
+					EphemeralNodes: new(tt.ephemeralNodes),
 				},
 				Status: slurmv1alpha1.NodeSetStatus{
 					Conditions: []metav1.Condition{
@@ -355,7 +354,7 @@ func TestExpectedReplicas(t *testing.T) {
 			// PodsReady False forever whenever fewer than all ordinals were powered on.
 			name: "ephemeral uses the number of active ordinals",
 			nodeSet: values.SlurmNodeSet{
-				EphemeralNodes: ptr.To(true),
+				EphemeralNodes: new(true),
 				StatefulSet:    values.StatefulSet{Replicas: 10},
 				ActiveNodes:    []int32{0, 4},
 			},
@@ -364,7 +363,7 @@ func TestExpectedReplicas(t *testing.T) {
 		{
 			name: "ephemeral with no active ordinals expects no pods",
 			nodeSet: values.SlurmNodeSet{
-				EphemeralNodes: ptr.To(true),
+				EphemeralNodes: new(true),
 				StatefulSet:    values.StatefulSet{Replicas: 10},
 			},
 			want: 0,
@@ -372,7 +371,7 @@ func TestExpectedReplicas(t *testing.T) {
 		{
 			name: "ephemeralNodes=false falls back to spec.replicas",
 			nodeSet: values.SlurmNodeSet{
-				EphemeralNodes: ptr.To(false),
+				EphemeralNodes: new(false),
 				StatefulSet:    values.StatefulSet{Replicas: 3},
 				ActiveNodes:    []int32{0},
 			},

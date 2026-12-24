@@ -209,13 +209,37 @@ A worker tells slurmctld its own switch or block when its slurmd starts, so a po
 Kubernetes node only republishes the file. Until the next re-read, that node's rank may disagree
 with the node order; re-reading for every pod move would restart slurmd everywhere instead.
 
+### Reconfigure keys
+
+The operator does not ask for a reconfigure and then follow it. It publishes the file in a ConfigMap
+together with two annotations, the reconfigure keys, in one update:
+
+| Annotation | Changes on | Effect |
+| --- | --- | --- |
+| `slurm.nebius.ai/reconfigure-immediate-key` | Restructured | sconfigcontroller reconfigures at once |
+| `slurm.nebius.ai/reconfigure-deferred-key` | Reordered | sconfigcontroller reconfigures after the quiet window |
+
+A key is an opaque string: a hash of the file and of both previous keys, so a key never takes a
+value it had before, also when the file returns to an earlier version. sconfigcontroller writes
+the file into the jail, compares the keys with the ones it recorded in `status.reconfigured` of the
+JailedConfig at the last reconfigure, and reconfigures when they differ.
+
+Before the reconfigure request, sconfigcontroller clears the recorded keys and keeps only the start
+time. Once slurmctld has accepted the request, it records the keys it read together with the file.
+A reconfigure that fails or is cut short by a restart therefore still counts as owed. If `slurmd`
+does not restart on every node within the wait timeout, the reconfigure still counts as done and a
+`SlurmdNotRestarted` warning is recorded: running it again would restart `slurmd` on every node
+again.
+
+A node move changes the file and neither key, so nothing is reconfigured, and a reconfigure that is
+still owed stays owed. Since the file and its keys are one write, a key is never stored without the
+content it was chosen for, and a failed write is simply repeated.
+
 ### Structural changes reconfigure at once
 
-The operator puts a `Reconfigure` action on the JailedConfig, sconfigcontroller runs the reconfigure
-and waits for every slurmd to restart, and the request is withdrawn once `ReconfigurePerformed` and
-the applied hash confirm a reconfigure over the published file rather than an older one. The request
-is raised before the content is published, so a failed publish cannot lose it, and it is withdrawn
-before anything else is published, so a stale request cannot turn a node move into another one.
+A node cannot register into a topology or a block slurmctld has not loaded, so a restructure gets a
+new immediate key. sconfigcontroller runs the reconfigure in the same pass and waits for every
+slurmd to restart. An immediate reconfigure also settles a deferred one that was waiting.
 
 ### Reordered changes are deferred
 
@@ -223,41 +247,57 @@ before anything else is published, so a stale request cannot turn a node move in
 the longest timeout in `slurm.conf` keep that timeout from ever expiring. Reorders are the changes
 that can wait, so they are paced.
 
-A reorder is published at once, so the jail always holds the current file, while the request waits
-for three things: a cooldown since the last reconfigure, then the order staying unchanged for a
-debounce, but never longer than a cap after the first held change. Repeated reorders inside one
-window collapse into one reconfigure, and an immediate reconfigure settles a held one on the way.
+A reorder is published at once, so the jail always holds the current file, while sconfigcontroller
+holds the reconfigure for the quiet window, built from three timers:
 
-The wait is recorded in annotations on the JailedConfig, so an operator restart loses nothing. A
-node powering down or up moves between its switch and `unknown`, which counts as a node move, not a
-reorder.
+| Timer | Default | Meaning |
+| --- | --- | --- |
+| cooldown | `15m` | Least time since the last reconfigure sconfigcontroller ran for the cluster, whatever caused it |
+| debounce | `1m` | How long the deferred key has to stay unchanged; each change restarts it |
+| cap | `15m` | Most the debounce may hold the reconfigure, counted from the first change |
+
+The reconfigure runs once the cooldown is over and either the debounce or the cap is. Repeated
+reorders inside one window collapse into one reconfigure.
+
+The wait is recorded in `status.pendingReconfigure` of the JailedConfig, so an sconfigcontroller
+restart loses nothing. A node powering down or up moves between its switch and `unknown`, which
+counts as a node move, not a reorder.
 
 ## Operating it
 
-### Flags and Helm values
+### Quiet window settings
 
-Set through `controllerManager.manager.args` in the `soperator` chart:
+The timers are the sconfigcontroller flags `--reconfigure-cooldown`, `--reconfigure-debounce` and
+`--reconfigure-debounce-cap`. The SlurmCluster resource does not expose them, so every cluster runs
+with the defaults above.
 
-| Flag | Default | Meaning |
-| --- | --- | --- |
-| `--topology-reconfigure-cooldown` | `15m` | Least time between the previous reconfigure and a deferred one; `0` disables it |
-| `--topology-reconfigure-debounce` | `1m` | How long the order has to stay unchanged before a deferred reconfigure runs |
-| `--topology-reconfigure-debounce-cap` | `15m` | Most a deferred reconfigure waits for the order to settle; `0` disables the cap |
+### Looking at the state
+
+`kubectl get configmap <cluster>-topology-config -o yaml` shows the keys the file was published
+with, and `kubectl get jailedconfig <cluster>-topology-config -o yaml` shows in `status.reconfigured`
+the keys and the time of the last reconfigure, and in `status.pendingReconfigure` a waiting one. The
+`Reconfigured` condition is `False` with reason `Deferred` while the quiet window holds a
+reconfigure, `InProgress` while a reconfigure runs, and `Failed` after a failed attempt, which is
+retried. It is `True` with reason `NodesNotRestarted` when slurmctld re-read the files but `slurmd`
+did not restart on every node in time.
 
 ### Kubernetes events
 
-Events on the SlurmCluster come from the worker topology controller; sconfigcontroller records
-`Reconfigured` and `ReconfigureFailed` on the JailedConfig.
+Events on the SlurmCluster come from the worker topology controller, events on the JailedConfig
+from sconfigcontroller.
 
-| Reason | Type | Meaning |
-| --- | --- | --- |
-| `InvalidTopologySpec` | Warning | A topology is left out of the file; fix its `topo` |
-| `InvalidTopologyConfig` | Warning | Nothing is published; fix names, the cluster default or block sizes |
-| `ConflictingTopologyLabels` | Warning | Nothing is published; fix the node labels named in the event |
-| `InvalidNodeTopologyLabels` | Warning | The listed nodes sit under `unknown`; fix their labels |
-| `TopologyReachesNoNode` | Warning | A placeholder is published; check `nodeSetRefs` or wait for the NodeSets |
-| `ReconfigureRequested` | Normal | A reconfigure was asked for, with the cause |
-| `ReconfigureDeferred` | Normal | A reorder is held, with the wait |
+| Reason | Object | Type | Meaning |
+| --- | --- | --- | --- |
+| `InvalidTopologySpec` | SlurmCluster | Warning | A topology is left out of the file; fix its `topo` |
+| `InvalidTopologyConfig` | SlurmCluster | Warning | Nothing is published; fix names, the cluster default or block sizes |
+| `ConflictingTopologyLabels` | SlurmCluster | Warning | Nothing is published; fix the node labels named in the event |
+| `InvalidNodeTopologyLabels` | SlurmCluster | Warning | The listed nodes sit under `unknown`; fix their labels |
+| `TopologyReachesNoNode` | SlurmCluster | Warning | A placeholder is published; check `nodeSetRefs` or wait for the NodeSets |
+| `ReconfigureRequested` | SlurmCluster | Normal | A reconfigure key changed, with the cause and whether it is immediate |
+| `ReconfigureDeferred` | JailedConfig | Normal | A reconfigure waits for the quiet window, with the time it is due |
+| `Reconfigured` | JailedConfig | Normal | slurmctld re-read the files |
+| `ReconfigureFailed` | JailedConfig | Warning | A reconfigure failed and is retried |
+| `SlurmdNotRestarted` | JailedConfig | Warning | slurmctld re-read the files, but `slurmd` did not restart on every node in time; check the nodes named in the message |
 
 ## Dynamic node registration
 

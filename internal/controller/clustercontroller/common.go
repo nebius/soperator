@@ -2,6 +2,7 @@ package clustercontroller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
@@ -78,6 +79,8 @@ func (r SlurmClusterReconciler) ReconcileCommon(
 					stepLogger := log.FromContext(stepCtx)
 					stepLogger.V(1).Info("Reconciling")
 
+					namespaceConfigErr := r.loadCustomNamespaceConfig(stepCtx, cluster, clusterValues)
+
 					nodeSets, err := resourcegetter.ListNodeSetsByClusterRef(
 						stepCtx,
 						r.Client,
@@ -93,11 +96,11 @@ func (r SlurmClusterReconciler) ReconcileCommon(
 					stepLogger.V(1).Info("Rendered")
 
 					if err := r.ConfigMap.Reconcile(stepCtx, cluster, &desired); err != nil {
-						return fmt.Errorf("reconciling ConfigMap with Slurm configs: %w", err)
+						return errors.Join(namespaceConfigErr, fmt.Errorf("reconciling ConfigMap with Slurm configs: %w", err))
 					}
 					stepLogger.V(1).Info("Reconciled")
 
-					return r.reportNodeSetRefs(stepCtx, cluster, clusterValues)
+					return errors.Join(namespaceConfigErr, r.reportNodeSetRefs(stepCtx, cluster, clusterValues))
 				},
 			},
 			utils.MultiStepExecutionStep{
@@ -240,6 +243,11 @@ func (r SlurmClusterReconciler) reconcileNamespaceConfig(
 	clusterValues *values.SlurmCluster,
 ) error {
 	if clusterValues.NamespaceConfig.Enabled {
+		if clusterValues.NamespaceConfig.ConfigMapName != "" && clusterValues.NamespaceConfig.CustomContent == nil {
+			// Nothing was copied into the Slurm configs ConfigMap yet, so there is nothing to place;
+			// loadCustomNamespaceConfig has reported why.
+			return nil
+		}
 		desired := common.RenderJailedConfigNamespace(clusterValues)
 		return r.JailedConfig.Reconcile(ctx, cluster, &desired)
 	}
@@ -272,6 +280,8 @@ const (
 
 	nodeSetRefsResolvedReason = "AllNodeSetRefsResolved"
 	nodeSetRefsIgnoredReason  = "IgnoredNodeSetRefs"
+
+	namespaceConfigMissingReason = "NamespaceConfigMissing"
 )
 
 // reportNodeSetRefs reflects in the cluster status the partition nodeSetRefs that rendering left
@@ -308,4 +318,57 @@ func (r SlurmClusterReconciler) reportNodeSetRefs(
 	return r.patchStatus(ctx, cluster, func(status *slurmv1.SlurmClusterStatus) bool {
 		return status.SetCondition(condition)
 	})
+}
+
+// loadCustomNamespaceConfig reads namespace.yaml from the ConfigMap the cluster references, to be
+// copied into the Slurm configs ConfigMap. The copy reaches sconfigcontroller in one write together
+// with the reconfigure key of the Slurm configs, so the key always matches the content.
+//
+// A missing ConfigMap or key does not stop the cluster reconciliation: the copy made before is kept,
+// a warning event is recorded, and an edit of the referenced ConfigMap triggers another
+// reconciliation. Only a failure to read from the API is returned.
+func (r SlurmClusterReconciler) loadCustomNamespaceConfig(
+	ctx context.Context,
+	cluster *slurmv1.SlurmCluster,
+	clusterValues *values.SlurmCluster,
+) error {
+	namespaceConfig := &clusterValues.NamespaceConfig
+	if !namespaceConfig.Enabled || namespaceConfig.ConfigMapName == "" {
+		return nil
+	}
+
+	var missing string
+	source := &corev1.ConfigMap{}
+	err := r.Get(ctx, types.NamespacedName{Namespace: cluster.Namespace, Name: namespaceConfig.ConfigMapName}, source)
+	switch {
+	case apierrors.IsNotFound(err):
+		missing = fmt.Sprintf("ConfigMap %q of namespaceConfig.configMapRef is not found", namespaceConfig.ConfigMapName)
+	case err != nil:
+		return fmt.Errorf("get ConfigMap %q: %w", namespaceConfig.ConfigMapName, err)
+	default:
+		if content, ok := source.Data[consts.ConfigMapKeyNamespaceConfig]; ok {
+			namespaceConfig.CustomContent = &content
+			return nil
+		}
+		if content, ok := source.BinaryData[consts.ConfigMapKeyNamespaceConfig]; ok {
+			namespaceConfig.CustomContent = new(string(content))
+			return nil
+		}
+		missing = fmt.Sprintf("ConfigMap %q of namespaceConfig.configMapRef has no %s key",
+			namespaceConfig.ConfigMapName, consts.ConfigMapKeyNamespaceConfig)
+	}
+
+	publishedName := naming.BuildConfigMapSlurmConfigsName(cluster.Name)
+	published := &corev1.ConfigMap{}
+	if err := r.Get(ctx, types.NamespacedName{Namespace: cluster.Namespace, Name: publishedName}, published); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("get ConfigMap %q: %w", publishedName, err)
+	}
+	outcome := "namespace.yaml is not placed until it appears"
+	if last, ok := published.Data[consts.ConfigMapKeyNamespaceConfig]; ok {
+		namespaceConfig.CustomContent = &last
+		outcome = "the last copy of namespace.yaml stays in place"
+	}
+	log.FromContext(ctx).Info("Namespace config is not available", "Reason", missing, "Outcome", outcome)
+	r.Recorder.Event(cluster, corev1.EventTypeWarning, namespaceConfigMissingReason, missing+"; "+outcome)
+	return nil
 }

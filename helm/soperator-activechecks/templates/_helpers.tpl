@@ -51,20 +51,6 @@ Create the name of the service account to use
 {{- end }}
 {{- end }}
 
-{{/* Resolve a default image for the selected Slurm version. */}}
-{{- define "soperator-activechecks.slurmImageTag" -}}
-{{- $version := required "slurmVersion must be provided" .Values.slurmVersion -}}
-{{- required (printf "imageTagsBySlurmVersion must contain Slurm %s" $version) (index .Values.imageTagsBySlurmVersion $version) -}}
-{{- end -}}
-
-{{- define "soperator-activechecks.slurmImage" -}}
-{{- if .override -}}
-{{- .override -}}
-{{- else -}}
-{{- printf "%s/%s:%s" .root.Values.images.repository .name (include "soperator-activechecks.slurmImageTag" .root) -}}
-{{- end -}}
-{{- end -}}
-
 {{/*
 Resolve NCCL tests version from cudaVersion.
 If .Values.ncclTestsVersion is non-empty, use it (flat override).
@@ -93,8 +79,7 @@ Render munge container with defaults that match the existing checks.
 {{- $ctx := default .ctx .renderCtx -}}
 {{- $raw := default dict .container -}}
 {{- $container := fromYaml (tpl (toYaml $raw) $ctx) -}}
-{{- $defaultImage := include "soperator-activechecks.slurmImage" (dict "root" $ctx "name" "munge" "override" $ctx.Values.images.munge) -}}
-{{- $image := default $defaultImage $container.image -}}
+{{- $image := default $ctx.Values.images.munge $container.image -}}
 {{- $appArmor := default "unconfined" $container.appArmorProfile -}}
 appArmorProfile: {{ $appArmor }}
 image: {{ tpl $image $ctx | quote }}
@@ -107,8 +92,7 @@ Render slurmJobSpec for an ActiveCheck.
 {{- $ctx := .ctx -}}
 {{- $spec := default dict .check.slurmJobSpec -}}
 {{- $jobContainerRaw := default dict $spec.jobContainer -}}
-{{- $slurmJobImage := include "soperator-activechecks.slurmImage" (dict "root" $ctx "name" "slurm_check_job" "override" $ctx.Values.images.slurmJob) -}}
-{{- $baseContainer := dict "appArmorProfile" "unconfined" "image" $slurmJobImage -}}
+{{- $baseContainer := dict "appArmorProfile" "unconfined" "image" $ctx.Values.images.slurmJob -}}
 {{- $_ := set $baseContainer "env" $ctx.Values.jobContainer.env -}}
 {{- $_ := set $baseContainer "volumeMounts" $ctx.Values.jobContainer.volumeMounts -}}
 {{- $_ := set $baseContainer "volumes" $ctx.Values.jobContainer.volumes -}}
@@ -177,8 +161,7 @@ Render k8sJobSpec for an ActiveCheck.
 {{- $useCommonVolumeMounts := default true $spec.useCommonVolumeMounts -}}
 {{- $useCommonVolumes := default true $spec.useCommonVolumes -}}
 {{- $includeCommonEnv := default false $spec.includeCommonEnv -}}
-{{- $k8sJobImage := include "soperator-activechecks.slurmImage" (dict "root" $ctx "name" "k8s_check_job" "override" $ctx.Values.images.k8sJob) -}}
-{{- $baseContainer := dict "image" $k8sJobImage -}}
+{{- $baseContainer := dict "image" $ctx.Values.images.k8sJob -}}
 {{- $_ := set $baseContainer "imagePullPolicy" $ctx.Values.jobContainer.imagePullPolicy -}}
 {{- $_ := set $baseContainer "imagePullSecrets" $ctx.Values.jobContainer.imagePullSecrets -}}
 {{- if $useCommonVolumeMounts }}{{- $_ := set $baseContainer "volumeMounts" $ctx.Values.jobContainer.volumeMounts -}}{{- end }}
@@ -205,7 +188,7 @@ Render k8sJobSpec for an ActiveCheck.
 {{- $command = list "bash" "-c" (printf "python3 - <<'PY'\n%s\nPY" (include "soperator-activechecks.renderScript" (dict "path" $spec.pythonScriptFile "ctx" $ctx))) -}}
 {{- end }}
 {{- $args := $jobContainer.args -}}
-{{- $image := tpl (default $k8sJobImage $jobContainer.image) $ctx }}
+{{- $image := tpl (default $ctx.Values.images.k8sJob $jobContainer.image) $ctx }}
 jobContainer:
 {{- if $workingDir }}
   workingDir: {{ $workingDir | quote }}

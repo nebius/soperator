@@ -98,6 +98,18 @@ Scheduled Compute maintenance is handled separately: there soperator drains the 
 Kubernetes node itself once the drain completes. The platform reports it with the
 `NebiusComputeMaintenanceScheduled` node condition.
 
+The drain reason says which kind of maintenance it is:
+
+- `[compute_maintenance] node replacement process: nvlgroup maintenance` when the maintenance covers a whole
+  NVL instance group, for example a GB300 rack. All Slurm nodes of the group are drained.
+- `[compute_maintenance] node replacement process: instance maintenance` when it covers a single instance.
+- `[compute_maintenance] node replacement process` when the kind is unknown, for example for a custom
+  condition type set with `--maintenance-condition-type`.
+
+`sinfo -R` cuts the reason at 20 characters, so use `scontrol show node` or `sinfo -R -o "%70E %N"` to see the
+kind. Other details of the maintenance, like the event ID and the deadline, are only in the soperatorchecks
+log.
+
 In 5.0, the older `NebiusMaintenanceScheduled` condition is deprecated but still supported: soperator drains
 the node while either condition is `True`. Support for the old condition will be removed in a future minor
 or major release.
@@ -161,6 +173,14 @@ Each `<script>.json` is one object with these fields:
 | `run_in_jail` | `false` | Run inside `chroot /mnt/jail`. Jail checks see what jobs see but only the tools installed in the jail image. |
 | `log` | `slurm_scripts/$worker.$name.$context.out` | Log path relative to `/opt/soperator-outputs/local`. |
 | `need_env` | `[]` | Extra variables that cost a controller RPC: `CHECKS_NODE_STATE_FLAGS`, `CHECKS_NODE_REASON`, `CHECKS_NODE_COMMENT`. |
+
+The built-in `drop_page_cache` and `drop_posix_shmem` checks clean state that all jobs on a worker share, so
+both set `skip_for_partial_cpu_jobs` and `skip_for_partial_gpu_jobs` and run only for jobs that take all GPUs
+of the node, or all its CPUs for a job without GPUs. A job that takes all GPUs counts even when it leaves some
+CPUs free, so a CPU-only job on those CPUs is not protected from the cleanup.
+`drop_page_cache` runs in the epilog and drops the page cache of the worker, so that the next job gets free
+memory fast. Since 6.0 it is skipped for smaller jobs, because the drop would take the cache away from the
+jobs that share the worker with them.
 
 ## Adding a check
 

@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"nebius.ai/slurm-operator/internal/consts"
@@ -77,7 +76,7 @@ func TestWorkerHandoffDrainsBeforeReboot(t *testing.T) {
 		{name: "drain HTTP failure", drainResponse: &api.SlurmV0044PostNodesResponse{HTTPResponse: &http.Response{StatusCode: http.StatusServiceUnavailable}}},
 		{name: "drain Slurm error", drainResponse: &api.SlurmV0044PostNodesResponse{
 			HTTPResponse: &http.Response{StatusCode: http.StatusOK},
-			JSON200:      &api.V0044OpenapiResp{Errors: ptr.To([]api.V0044OpenapiError{{}})},
+			JSON200:      &api.V0044OpenapiResp{Errors: new([]api.V0044OpenapiError{{}})},
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -92,7 +91,7 @@ func TestWorkerHandoffDrainsBeforeReboot(t *testing.T) {
 			}
 			drainFailed := tt.drainErr != nil || tt.drainResponse != nil
 			drain := slurm.On("SlurmV0044PostNodesWithResponse", mock.Anything, api.V0044UpdateNodeMsg{
-				Name: ptr.To([]string{pod.Name}), State: ptr.To([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateDRAIN}), Reason: ptr.To(defaultRebootReason),
+				Name: new([]string{pod.Name}), State: new([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateDRAIN}), Reason: new(defaultRebootReason),
 			}).Return(response, tt.drainErr).Once()
 			if !drainFailed {
 				slurm.On("RebootNodes", mock.Anything, slurmapi.RebootNodesRequest{

@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 )
@@ -26,12 +25,12 @@ func TestBuildNamespaceConfigFrom(t *testing.T) {
 		},
 		{
 			name:   "explicit enablement generates namespaces",
-			config: &slurmv1.NamespaceConfig{Enabled: ptr.To(true)},
+			config: &slurmv1.NamespaceConfig{Enabled: new(true)},
 			want:   NamespaceConfig{Enabled: true},
 		},
 		{
 			name:   "explicit disablement disables namespaces",
-			config: &slurmv1.NamespaceConfig{Enabled: ptr.To(false)},
+			config: &slurmv1.NamespaceConfig{Enabled: new(false)},
 			want:   NamespaceConfig{},
 		},
 		{
@@ -44,7 +43,7 @@ func TestBuildNamespaceConfigFrom(t *testing.T) {
 		{
 			name: "explicit enablement uses custom configuration",
 			config: &slurmv1.NamespaceConfig{
-				Enabled:      ptr.To(true),
+				Enabled:      new(true),
 				ConfigMapRef: &slurmv1.NamespaceConfigMapReference{Name: "custom-namespace"},
 			},
 			want: NamespaceConfig{Enabled: true, ConfigMapName: "custom-namespace"},
@@ -52,7 +51,7 @@ func TestBuildNamespaceConfigFrom(t *testing.T) {
 		{
 			name: "disablement takes precedence over custom configuration",
 			config: &slurmv1.NamespaceConfig{
-				Enabled:      ptr.To(false),
+				Enabled:      new(false),
 				ConfigMapRef: &slurmv1.NamespaceConfigMapReference{Name: "custom-namespace"},
 			},
 			want: NamespaceConfig{},

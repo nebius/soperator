@@ -28,6 +28,54 @@ func TestWorkerSnapshotPickWorkersSelectsFromAllWorkers(t *testing.T) {
 	assert.ElementsMatch(t, snapshot.Workers, workers)
 }
 
+func TestPickWorkersUsesPredicate(t *testing.T) {
+	pool := []WorkerInfo{
+		{Name: "idle", SlurmNode: SlurmNodeInfo{State: "IDLE"}},
+		{Name: "allocated", SlurmNode: SlurmNodeInfo{State: "ALLOCATED"}},
+		{Name: "powered-down", SlurmNode: SlurmNodeInfo{State: "POWERED_DOWN"}},
+		{Name: "drained", SlurmNode: SlurmNodeInfo{State: "IDLE+DRAIN"}},
+	}
+	workers, err := PickWorkers(pool, 4, 3, "GPU workers", WorkerInfo.IsUsable)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"idle", "allocated", "powered-down"}, WorkerNames(workers))
+	workers, err = PickWorkers(pool, 4, 1, "GPU workers", WorkerInfo.IsIdle)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"idle"}, WorkerNames(workers))
+
+	_, err = PickWorkers(pool, 4, 2, "GPU workers", WorkerInfo.IsIdle)
+	require.Error(t, err)
+	assert.False(t, IsInsufficientWorkers(err))
+	assert.ErrorContains(t, err, "found 1 usable GPU workers, need 2 (4 configured, 4 discovered)")
+	assert.ErrorContains(t, err, "allocated state=ALLOCATED")
+	assert.ErrorContains(t, err, "powered-down state=POWERED_DOWN")
+	assert.ErrorContains(t, err, "drained state=IDLE+DRAIN")
+}
+
+func TestWorkerAvailabilityReportsMissingAndUnexpectedWorkers(t *testing.T) {
+	pool := []WorkerInfo{{Name: "worker-0", SlurmNode: SlurmNodeInfo{State: "IDLE"}}}
+	for _, tc := range []struct {
+		name       string
+		configured int
+		want       string
+	}{
+		{name: "missing", configured: 2, want: "1 configured GPU workers missing from Slurm"},
+		{name: "unexpected", want: "1 unexpected GPU workers present in Slurm"},
+		{name: "healthy", configured: 1, want: "found 1 usable GPU workers (1 configured, 1 discovered)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, matches := range []func(WorkerInfo) bool{WorkerInfo.IsUsable, WorkerInfo.IsIdle} {
+				message := WorkerAvailability(pool, tc.configured, 0, "GPU workers", matches)
+				assert.Contains(t, message, tc.want)
+				assert.NotContains(t, message, ", need")
+				assert.NotContains(t, message, ": ;")
+				if tc.name == "healthy" {
+					assert.Equal(t, tc.want, message)
+				}
+			}
+		})
+	}
+}
+
 func TestWorkerSnapshotPickCPUWorkersSelectsFromCPUWorkers(t *testing.T) {
 	snapshot := WorkerSnapshot{
 		NodeSets: []NodeSetInfo{
@@ -436,4 +484,109 @@ func TestWorkerSnapshotWithDockerPreservesIndexes(t *testing.T) {
 	assert.Len(t, original.NodeSets, 4)
 	assert.Len(t, original.Workers, 8)
 	assert.Len(t, original.WorkersByNodeSet, 4)
+}
+
+func TestWorkerSelectorWorkersReadsAllNodesInOneQuery(t *testing.T) {
+	runtime := &slurmNodeRuntime{outputs: map[string]string{
+		"sinfo -hN -p main -o '%N'": "worker-1\nworker-0\nworker-1\n",
+		"scontrol -o show node 'worker-1,worker-0'": "NodeName=login-0 State=IDLE\n" +
+			"NodeName=worker-0 InstanceId=instance-0 State=IDLE\n" +
+			"NodeName=worker-1 InstanceId=instance-1 State=MIXED\n",
+	}}
+	selector := NewWorkerSelector(nil, NewSlurmClient(runtime), "soperator")
+
+	workers, err := selector.Workers(t.Context())
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"worker-0", "worker-1"}, WorkerNames(workers))
+	assert.Equal(t, "instance-1", workers[1].SlurmNode.InstanceID)
+	assert.Equal(t, []string{"sinfo -hN -p main -o '%N'", "scontrol -o show node 'worker-1,worker-0'"}, runtime.calls,
+		"one node query keeps worker discovery cheap on large clusters")
+}
+
+func TestWorkerInfoIsParked(t *testing.T) {
+	for _, tc := range []struct {
+		state        string
+		manual       bool
+		parked       bool
+		usable       bool
+		readyForWork bool
+	}{
+		{state: "IDLE+CLOUD+POWERED_DOWN", manual: true, parked: true},
+		{state: "IDLE+CLOUD+POWERING_DOWN", manual: true, parked: true},
+		{state: "MIXED+CLOUD+DRAIN+POWER_DOWN", manual: true},
+		{state: "IDLE+CLOUD+POWER_DOWN", manual: true, parked: true},
+		{state: "IDLE+CLOUD+POWERING_UP", manual: true, usable: true},
+		{state: "IDLE+CLOUD", manual: true, usable: true, readyForWork: true},
+		{state: "DOWN+CLOUD+POWERED_DOWN", manual: true},
+		{state: "IDLE+CLOUD+POWERED_DOWN", usable: true},
+		{state: "IDLE+POWERED_DOWN", usable: true},
+		{state: "IDLE", usable: true, readyForWork: true},
+	} {
+		t.Run(fmt.Sprintf("%s manual=%t", tc.state, tc.manual), func(t *testing.T) {
+			worker := WorkerInfo{Name: "worker-0", ManualPower: tc.manual, SlurmNode: SlurmNodeInfo{State: tc.state}}
+			assert.Equal(t, tc.parked, worker.IsParked())
+			assert.Equal(t, tc.usable, worker.IsUsable())
+			assert.Equal(t, tc.readyForWork, worker.SlurmNode.IsReadyForImmediateWork())
+		})
+	}
+}
+
+func TestNewWorkerSnapshotMarksManualPowerWorkers(t *testing.T) {
+	snapshot, err := newWorkerSnapshot([]NodeSetInfo{
+		{Name: "worker-manual", Replicas: 1, Ephemeral: true},
+		{Name: "worker-auto", Replicas: 1, Ephemeral: true, AutoResume: true},
+		{Name: "worker", Replicas: 1},
+	}, []WorkerInfo{{Name: "worker-manual-0"}, {Name: "worker-auto-0"}, {Name: "worker-0"}})
+	require.NoError(t, err)
+	manual := make(map[string]bool)
+	for _, worker := range snapshot.Workers {
+		manual[worker.Name] = worker.ManualPower
+	}
+	assert.Equal(t, map[string]bool{"worker-manual-0": true, "worker-auto-0": false, "worker-0": false}, manual)
+}
+
+func ephemeralTestPool() []WorkerInfo {
+	return []WorkerInfo{
+		{Name: "worker-0", SlurmNode: SlurmNodeInfo{State: "IDLE"}},
+		{Name: "worker-manual-0", ManualPower: true, SlurmNode: SlurmNodeInfo{State: "IDLE+CLOUD"}},
+		{Name: "worker-manual-1", ManualPower: true, SlurmNode: SlurmNodeInfo{State: "IDLE+CLOUD+POWERED_DOWN"}},
+		{Name: "worker-auto-0", SlurmNode: SlurmNodeInfo{State: "IDLE+CLOUD+POWERED_DOWN"}},
+		{Name: "worker-auto-1", SlurmNode: SlurmNodeInfo{State: "IDLE+CLOUD+POWERED_DOWN"}},
+	}
+}
+
+func TestPickWorkersPrefersPoweredUpWorkersAndSkipsParked(t *testing.T) {
+	pool := ephemeralTestPool()
+	for range 20 {
+		workers, err := PickWorkers(pool, 5, 2, "workers", WorkerInfo.IsUsable)
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"worker-0", "worker-manual-0"}, WorkerNames(workers))
+
+		workers, err = PickWorkers(pool, 5, 3, "workers", WorkerInfo.IsUsable)
+		require.NoError(t, err)
+		names := WorkerNames(workers)
+		assert.Subset(t, names, []string{"worker-0", "worker-manual-0"})
+		assert.NotContains(t, names, "worker-manual-1")
+	}
+
+	_, err := PickWorkers(pool, 5, 5, "workers", WorkerInfo.IsUsable)
+	require.Error(t, err)
+	assert.True(t, IsInsufficientWorkers(err), "a parked worker is not capacity, so the scenario skips")
+	assert.EqualError(t, err, "found 4 workers, need 5")
+}
+
+func TestRequireAllWorkersUsableRejectsParkedWorkers(t *testing.T) {
+	pool := ephemeralTestPool()
+	err := requireAllWorkersUsable(pool, 5, "workers")
+	require.Error(t, err, "callers target every worker, and Slurm does not run jobs on a parked one")
+	assert.EqualError(t, err, "found 4 usable workers, need 5 (5 configured, 5 discovered): powered down without auto resume: worker-manual-1")
+
+	pool[2].SlurmNode.State = "IDLE+CLOUD"
+	require.NoError(t, requireAllWorkersUsable(pool, 5, "workers"), "powered-down workers with auto resume are usable")
+
+	pool[0].SlurmNode.State = "IDLE+DRAIN"
+	err = requireAllWorkersUsable(pool, 5, "workers")
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "worker-0 state=IDLE+DRAIN")
 }

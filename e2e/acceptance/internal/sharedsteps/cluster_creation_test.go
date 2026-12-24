@@ -1,8 +1,12 @@
 package sharedsteps
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"testing"
 
+	"github.com/cucumber/godog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -84,4 +88,92 @@ func TestValidateSlurmNodeHealthOutputRejectsMissingState(t *testing.T) {
 	err := validateSlurmNodeHealthOutput("NodeName=worker-0 CPUs=16")
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "State is missing")
+}
+
+func TestJailUbuntuRelease(t *testing.T) {
+	t.Setenv("E2E_EXPECTED_UBUNTU_VERSION", "")
+	require.ErrorIs(t, NewClusterCreation(nil, nil, nil, nil).profileSpecifiesUbuntu(), godog.ErrSkip)
+
+	t.Setenv("E2E_EXPECTED_UBUNTU_VERSION", "26.04")
+	for _, tc := range []struct {
+		name, output string
+		readErr      error
+		wantError    string
+	}{
+		{name: "Ubuntu 26.04", output: "ID=ubuntu\nVERSION_ID=\"26.04\"\n"},
+		{name: "Ubuntu fallback", output: "ID=ubuntu\nVERSION_ID=24.04", wantError: `VERSION_ID="24.04"`},
+		{name: "another distribution", output: "ID=debian\nVERSION_ID=26.04", wantError: `ID="debian"`},
+		{name: "missing release", output: "ID=ubuntu", wantError: `VERSION_ID=""`},
+		{name: "unreadable file", readErr: errors.New("file missing"), wantError: "file missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := workerSmokeTestRuntime{jail: framework.NewCommandScope(func(_ context.Context, cmd string) (string, error) {
+				require.Equal(t, "cat /etc/os-release", cmd)
+				return tc.output, tc.readErr
+			})}
+			steps := NewClusterCreation(nil, runtime, nil, nil)
+			require.NoError(t, steps.profileSpecifiesUbuntu())
+			err := steps.checkJailUbuntu(t.Context())
+			if tc.wantError == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantError)
+			}
+		})
+	}
+}
+
+func TestCheckNodeSetsReadyCountsActiveWorkersOfEphemeralNodeSets(t *testing.T) {
+	const nodeSets = `{"items":[
+		{"metadata":{"name":"worker","namespace":"soperator"},"spec":{"clusterName":"soperator","replicas":1},"status":{"phase":"Ready","replicas":1}},
+		{"metadata":{"name":"worker-auto","namespace":"soperator"},"spec":{"clusterName":"soperator","replicas":2,"ephemeralNodes":true},"status":{"phase":"Ready","replicas":0}},
+		{"metadata":{"name":"worker-manual","namespace":"soperator"},"spec":{"clusterName":"soperator","replicas":2,"ephemeralNodes":true},"status":{"phase":"Ready","replicas":%d}}
+	]}`
+	powerState := func(name, active string) (string, string) {
+		return "get\x00nodesetpowerstate\x00" + name + "\x00-n\x00soperator\x00-o\x00json", `{"spec":{"activeNodes":` + active + `}}`
+	}
+	for _, tc := range []struct {
+		name          string
+		manualRunning int
+		wantErr       string
+	}{
+		{name: "powered-down workers are not missing", manualRunning: 1},
+		{name: "an active worker is missing", manualRunning: 0, wantErr: "soperator/worker-manual phase=Ready ready=0/1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outputs := map[string]string{"get\x00nodesets\x00-n\x00soperator\x00-o\x00json": fmt.Sprintf(nodeSets, tc.manualRunning)}
+			for name, active := range map[string]string{"worker-auto": "[]", "worker-manual": "[0]"} {
+				key, value := powerState(name, active)
+				outputs[key] = value
+			}
+			s := &ClusterCreation{info: &framework.ClusterInfo{SlurmClusterName: "soperator"}, kubectl: framework.NewKubectlClient(&nodeSetHelperExec{outputs: outputs})}
+			err := s.checkNodeSetsReady(t.Context())
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tc.wantErr)
+		})
+	}
+}
+
+func TestNodeSetSmokeWorkerPrefersPoweredUpWorkers(t *testing.T) {
+	poweredUp := framework.WorkerInfo{Name: "worker-manual-1", ManualPower: true, SlurmNode: framework.SlurmNodeInfo{State: "IDLE+CLOUD"}}
+	parked := framework.WorkerInfo{Name: "worker-manual-0", ManualPower: true, SlurmNode: framework.SlurmNodeInfo{State: "IDLE+CLOUD+POWERED_DOWN"}}
+	resumable := framework.WorkerInfo{Name: "worker-auto-0", SlurmNode: framework.SlurmNodeInfo{State: "IDLE+CLOUD+POWERED_DOWN"}}
+	for _, tc := range []struct {
+		name    string
+		workers []framework.WorkerInfo
+		want    string
+	}{
+		{name: "powered-up worker after a parked one", workers: []framework.WorkerInfo{parked, poweredUp}, want: "worker-manual-1"},
+		{name: "a worker that Slurm can power up", workers: []framework.WorkerInfo{resumable}, want: "worker-auto-0"},
+		{name: "only parked workers", workers: []framework.WorkerInfo{parked}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			worker, ok := nodeSetSmokeWorker(tc.workers)
+			assert.Equal(t, tc.want != "", ok)
+			assert.Equal(t, tc.want, worker.Name)
+		})
+	}
 }

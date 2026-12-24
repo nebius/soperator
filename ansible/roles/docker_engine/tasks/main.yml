@@ -1,14 +1,22 @@
 ---
 
+- name: Ensure Ubuntu release is supported
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['distribution_release'] in docker_engine_docker_ce_version_by_ubuntu_release
+      - ansible_facts['distribution_release'] in docker_engine_containerd_io_version_by_ubuntu_release
+    fail_msg: >-
+      Unsupported Ubuntu release {{ ansible_facts['distribution_release'] }} for Docker Engine installation
+  tags:
+    - docker-engine
+
 - name: Ensure Docker Engine packages are installed
   ansible.builtin.apt:
-    name:
-      - "docker-ce={{ docker_engine_docker_ce_version }}"
-      - "docker-ce-cli={{ docker_engine_docker_ce_version }}"
-      - "docker-ce-rootless-extras={{ docker_engine_docker_ce_version }}"
-      - "containerd.io={{ docker_engine_containerd_io_version }}"
-      - docker-buildx-plugin
+    name: "{{ docker_engine_packages + docker_engine_cli_plugins }}"
+    install_recommends: false
     state: present
     update_cache: true
+    cache_valid_time: "{{ docker_engine_cache_valid_time | default(0) }}"
+    policy_rc_d: 101
   tags:
     - docker-engine

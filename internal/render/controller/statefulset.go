@@ -10,7 +10,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/check"
@@ -48,9 +47,9 @@ func RenderStatefulSet(
 	}
 
 	// Controller always has 1 replica
-	replicas := ptr.To(consts.SingleReplicas)
+	replicas := new(consts.SingleReplicas)
 	if check.IsMaintenanceActive(controller.Maintenance) {
-		replicas = ptr.To(consts.ZeroReplicas)
+		replicas = new(consts.ZeroReplicas)
 	}
 
 	initContainers := slices.Clone(controller.CustomInitContainers)
@@ -120,7 +119,7 @@ func RenderStatefulSet(
 					Containers:                    []corev1.Container{slurmctldContainer},
 					Volumes:                       volumes,
 					RestartPolicy:                 corev1.RestartPolicyAlways,
-					TerminationGracePeriodSeconds: ptr.To(common.DefaultPodTerminationGracePeriodSeconds),
+					TerminationGracePeriodSeconds: new(controller.TerminationGracePeriodSeconds),
 					SecurityContext:               &corev1.PodSecurityContext{},
 					SchedulerName:                 corev1.DefaultSchedulerName,
 					DNSPolicy:                     corev1.DNSClusterFirst,

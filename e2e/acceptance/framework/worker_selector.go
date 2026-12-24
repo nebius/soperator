@@ -68,17 +68,15 @@ func (s *WorkerSelector) Workers(ctx context.Context) ([]WorkerInfo, error) {
 		return nil, err
 	}
 
-	workers := make([]WorkerInfo, 0, len(names))
-	for _, name := range names {
-		node, err := s.slurm.NodeInfo(ctx, name)
-		if err != nil {
-			return nil, err
-		}
+	nodes, err := s.slurm.NodeInfosWithRetries(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	workers := make([]WorkerInfo, 0, len(nodes))
+	for _, node := range nodes {
 		workers = append(workers, WorkerInfo{Name: node.Name, SlurmNode: node})
 	}
-	sort.Slice(workers, func(i, j int) bool {
-		return workers[i].Name < workers[j].Name
-	})
+	sort.Slice(workers, func(i, j int) bool { return workers[i].Name < workers[j].Name })
 	return workers, nil
 }
 
@@ -130,6 +128,9 @@ func (s *WorkerSelector) GPUWorkers(ctx context.Context) ([]WorkerInfo, error) {
 }
 
 func (s *WorkerSelector) PickWorkers(ctx context.Context, count int) ([]WorkerInfo, error) {
+	if workerReservationFromContext(ctx) != nil {
+		return s.Acquire(ctx, WorkerRequirements{Count: count})
+	}
 	snapshot, err := s.Snapshot(ctx)
 	if err != nil {
 		return nil, err
@@ -138,6 +139,9 @@ func (s *WorkerSelector) PickWorkers(ctx context.Context, count int) ([]WorkerIn
 }
 
 func (s *WorkerSelector) PickCPUWorkers(ctx context.Context, count int) ([]WorkerInfo, error) {
+	if workerReservationFromContext(ctx) != nil {
+		return s.Acquire(ctx, WorkerRequirements{Kind: "CPU", Count: count})
+	}
 	snapshot, err := s.Snapshot(ctx)
 	if err != nil {
 		return nil, err
@@ -146,6 +150,9 @@ func (s *WorkerSelector) PickCPUWorkers(ctx context.Context, count int) ([]Worke
 }
 
 func (s *WorkerSelector) PickGPUWorkers(ctx context.Context, count int) ([]WorkerInfo, error) {
+	if workerReservationFromContext(ctx) != nil {
+		return s.Acquire(ctx, WorkerRequirements{Kind: "GPU", Count: count})
+	}
 	snapshot, err := s.Snapshot(ctx)
 	if err != nil {
 		return nil, err
@@ -154,15 +161,20 @@ func (s *WorkerSelector) PickGPUWorkers(ctx context.Context, count int) ([]Worke
 }
 
 func (s WorkerSnapshot) PickWorkers(count int) ([]WorkerInfo, error) {
-	return pickWorkers(s.Workers, desiredWorkerCount(s.NodeSets), count, "workers")
+	return PickWorkers(s.Workers, desiredWorkerCount(s.NodeSets), count, "workers", WorkerInfo.IsUsable)
+}
+
+// PickIdleWorkers picks workers that run no jobs, for allocations that need a whole worker right away.
+func (s WorkerSnapshot) PickIdleWorkers(count int) ([]WorkerInfo, error) {
+	return PickWorkers(s.Workers, desiredWorkerCount(s.NodeSets), count, "workers", WorkerInfo.IsIdle)
 }
 
 func (s WorkerSnapshot) PickCPUWorkers(count int) ([]WorkerInfo, error) {
-	return pickWorkers(s.CPUWorkers, desiredCPUWorkerCount(s.NodeSets), count, "CPU workers")
+	return PickWorkers(s.CPUWorkers, desiredCPUWorkerCount(s.NodeSets), count, "CPU workers", WorkerInfo.IsUsable)
 }
 
 func (s WorkerSnapshot) PickGPUWorkers(count int) ([]WorkerInfo, error) {
-	return pickWorkers(s.GPUWorkers, desiredGPUWorkerCount(s.NodeSets), count, "GPU workers")
+	return PickWorkers(s.GPUWorkers, desiredGPUWorkerCount(s.NodeSets), count, "GPU workers", WorkerInfo.IsUsable)
 }
 
 // PickWorkersByType selects CPU or GPU workers, accepting either type case-insensitively.
@@ -226,6 +238,7 @@ func classifyWorkers(snapshot *WorkerSnapshot, workers []WorkerInfo) error {
 			}
 			classified.NodeSetName = nodeSet.Name
 			classified.HasGPU = nodeSet.HasGPU
+			classified.ManualPower = nodeSet.Ephemeral && !nodeSet.AutoResume
 			snapshot.WorkersByNodeSet[nodeSet.Name] = append(snapshot.WorkersByNodeSet[nodeSet.Name], classified)
 			if nodeSet.HasGPU {
 				snapshot.GPUWorkers = append(snapshot.GPUWorkers, classified)
@@ -253,38 +266,56 @@ func classifyWorkers(snapshot *WorkerSnapshot, workers []WorkerInfo) error {
 	return nil
 }
 
-func pickWorkers(pool []WorkerInfo, configured, count int, label string) ([]WorkerInfo, error) {
+// PickWorkers randomly selects workers accepted by matches, distinguishing
+// unconfigured capacity from configured workers that are unavailable.
+// configured counts every worker of the NodeSets; parked workers in pool are
+// left out of it, as they are not capacity that a scenario can use. Powered-up
+// workers are preferred, so a job does not wait for a power up needlessly.
+func PickWorkers(pool []WorkerInfo, configured, count int, label string, matches func(WorkerInfo) bool) ([]WorkerInfo, error) {
 	if count < 1 {
 		return nil, fmt.Errorf("invalid %s count %d", label, count)
 	}
-	if configured < count {
-		return nil, &InsufficientWorkersError{Label: label, Found: configured, Need: count}
+	if available := AvailableCapacity(pool, configured); available < count {
+		return nil, &InsufficientWorkersError{Label: label, Found: available, Need: count}
 	}
 
-	usable := usableWorkers(pool)
+	usable := matchingWorkers(pool, matches)
 	if len(usable) < count {
-		return nil, unavailableWorkersError(pool, configured, count, label)
+		return nil, errors.New(WorkerAvailability(pool, configured, count, label, matches))
 	}
 
-	indices := rand.Perm(len(usable))[:count]
+	poweredUp := matchingWorkers(usable, func(worker WorkerInfo) bool { return worker.SlurmNode.IsReadyForImmediateWork() })
+	poweredDown := matchingWorkers(usable, func(worker WorkerInfo) bool { return !worker.SlurmNode.IsReadyForImmediateWork() })
 	out := make([]WorkerInfo, 0, count)
-	for _, i := range indices {
-		out = append(out, usable[i])
+	for _, group := range [][]WorkerInfo{poweredUp, poweredDown} {
+		for _, i := range rand.Perm(len(group)) {
+			if len(out) == count {
+				return out, nil
+			}
+			out = append(out, group[i])
+		}
 	}
 	return out, nil
 }
 
-func requireAllWorkersUsable(pool []WorkerInfo, configured int, label string) error {
-	if configured == len(pool) && len(usableWorkers(pool)) == configured {
-		return nil
-	}
-	return unavailableWorkersError(pool, configured, configured, label)
+// AvailableCapacity is the number of configured workers that a scenario can use: parked workers in
+// workers are left out.
+func AvailableCapacity(workers []WorkerInfo, configured int) int {
+	return max(0, configured-len(matchingWorkers(workers, WorkerInfo.IsParked)))
 }
 
-func usableWorkers(workers []WorkerInfo) []WorkerInfo {
+// requireAllWorkersUsable is strict: a parked worker is unavailable, because callers target every worker.
+func requireAllWorkersUsable(pool []WorkerInfo, configured int, label string) error {
+	if configured == len(pool) && len(matchingWorkers(pool, WorkerInfo.IsUsable)) == configured {
+		return nil
+	}
+	return errors.New(WorkerAvailability(pool, configured, configured, label, WorkerInfo.IsUsable))
+}
+
+func matchingWorkers(workers []WorkerInfo, matches func(WorkerInfo) bool) []WorkerInfo {
 	usable := make([]WorkerInfo, 0, len(workers))
 	for _, worker := range workers {
-		if worker.IsUsable() {
+		if matches(worker) {
 			usable = append(usable, worker)
 		}
 	}
@@ -321,15 +352,25 @@ func desiredGPUWorkerCount(nodeSets []NodeSetInfo) int {
 	return count
 }
 
-func unavailableWorkersError(pool []WorkerInfo, configured, need int, label string) error {
-	usable := usableWorkers(pool)
-	var problems []string
+// WorkerAvailability describes matching workers and missing, unexpected, or
+// unavailable workers. A positive need includes the requested count.
+func WorkerAvailability(pool []WorkerInfo, configured, need int, label string, matches func(WorkerInfo) bool) string {
+	usable := matchingWorkers(pool, matches)
+	var problems, parked []string
 	for _, worker := range pool {
-		if worker.IsUsable() {
+		if matches(worker) {
+			continue
+		}
+		if worker.IsParked() {
+			parked = append(parked, worker.Name)
 			continue
 		}
 		problems = append(problems, fmt.Sprintf("%s state=%s reason=%s",
 			worker.Name, worker.SlurmNode.State, worker.SlurmNode.Reason))
+	}
+	if len(parked) > 0 {
+		sort.Strings(parked)
+		problems = append(problems, "powered down without auto resume: "+strings.Join(parked, ", "))
 	}
 	if missing := configured - len(pool); missing > 0 {
 		problems = append(problems, fmt.Sprintf("%d configured %s missing from Slurm", missing, label))
@@ -338,10 +379,13 @@ func unavailableWorkersError(pool []WorkerInfo, configured, need int, label stri
 		problems = append(problems, fmt.Sprintf("%d unexpected %s present in Slurm", extra, label))
 	}
 	sort.Strings(problems)
-	message := fmt.Sprintf("found %d usable %s, need %d (%d configured, %d discovered)",
-		len(usable), label, need, configured, len(pool))
+	message := fmt.Sprintf("found %d usable %s", len(usable), label)
+	if need > 0 {
+		message += fmt.Sprintf(", need %d", need)
+	}
+	message += fmt.Sprintf(" (%d configured, %d discovered)", configured, len(pool))
 	if len(problems) > 0 {
 		message += ": " + strings.Join(problems, "; ")
 	}
-	return errors.New(message)
+	return message
 }

@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
@@ -213,7 +212,7 @@ func TestMetricsCollector_Describe(t *testing.T) {
 	}
 
 	// Base metrics
-	assert.Contains(t, found, `Desc{fqName: "slurm_node_info", help: "Slurm node info", unit: "", constLabels: {}, variableLabels: {node_name,instance_id,nodeset_name,state_base,state_is_drain,state_is_maintenance,state_is_reserved,state_is_completing,state_is_fail,state_is_planned,state_is_not_responding,state_is_invalid,state_is_cloud,state_is_power_down,state_is_power_drain,state_is_powered_down,state_is_powering_down,state_is_powering_up,state_is_power_up,is_unavailable,reservation_name,address,reason,comment}}`)
+	assert.Contains(t, found, `Desc{fqName: "slurm_node_info", help: "Slurm node info", unit: "", constLabels: {}, variableLabels: {node_name,instance_id,nodeset_name,state_base,state_is_drain,state_is_maintenance,state_is_reserved,state_is_completing,state_is_fail,state_is_planned,state_is_not_responding,state_is_invalid,state_is_cloud,state_is_power_down,state_is_power_drain,state_is_powered_down,state_is_powering_down,state_is_powering_up,state_is_power_up,state_is_reboot_requested,state_is_reboot_issued,is_unavailable,reservation_name,address,reason,comment}}`)
 	assert.Contains(t, found, `Desc{fqName: "slurm_node_cpus_total", help: "Total CPUs on the node", unit: "", constLabels: {}, variableLabels: {node_name}}`)
 	assert.Contains(t, found, `Desc{fqName: "slurm_node_cpus_allocated", help: "CPUs allocated on the node", unit: "", constLabels: {}, variableLabels: {node_name}}`)
 	assert.Contains(t, found, `Desc{fqName: "slurm_node_cpus_idle", help: "Idle CPUs on the node", unit: "", constLabels: {}, variableLabels: {node_name}}`)
@@ -334,14 +333,14 @@ func TestMetricsCollector_Collect_Success(t *testing.T) {
 				Tres:                "cpu=16,mem=191356M,gres/gpu=2",
 				Address:             "10.0.0.1",
 				Reservation:         longReservation,
-				CPUs:                ptr.To(int32(16)),
-				AllocCPUs:           ptr.To(int32(8)),
-				AllocIdleCPUs:       ptr.To(int32(8)),
-				EffectiveCPUs:       ptr.To(int32(16)),
-				AllocMemoryMB:       ptr.To(int64(64000)),
-				RealMemoryMB:        ptr.To(int64(191356)),
-				FreeMemoryMB:        ptr.To(int64(120000)),
-				SpecializedMemoryMB: ptr.To(int64(0)),
+				CPUs:                new(int32(16)),
+				AllocCPUs:           new(int32(8)),
+				AllocIdleCPUs:       new(int32(8)),
+				EffectiveCPUs:       new(int32(16)),
+				AllocMemoryMB:       new(int64(64000)),
+				RealMemoryMB:        new(int64(191356)),
+				FreeMemoryMB:        new(int64(120000)),
+				SpecializedMemoryMB: new(int64(0)),
 				Partitions:          []string{"gpu"},
 			},
 			{
@@ -353,14 +352,14 @@ func TestMetricsCollector_Collect_Success(t *testing.T) {
 				},
 				Tres:                "cpu=8,mem=64000M,gres/gpu=1",
 				Address:             "10.0.0.2",
-				CPUs:                ptr.To(int32(8)),
-				AllocCPUs:           ptr.To(int32(0)),
-				AllocIdleCPUs:       ptr.To(int32(8)),
-				EffectiveCPUs:       ptr.To(int32(8)),
-				AllocMemoryMB:       ptr.To(int64(0)),
-				RealMemoryMB:        ptr.To(int64(64000)),
-				FreeMemoryMB:        ptr.To(int64(50000)),
-				SpecializedMemoryMB: ptr.To(int64(0)),
+				CPUs:                new(int32(8)),
+				AllocCPUs:           new(int32(0)),
+				AllocIdleCPUs:       new(int32(8)),
+				EffectiveCPUs:       new(int32(8)),
+				AllocMemoryMB:       new(int64(0)),
+				RealMemoryMB:        new(int64(64000)),
+				FreeMemoryMB:        new(int64(50000)),
+				SpecializedMemoryMB: new(int64(0)),
 				Partitions:          []string{"main"},
 			},
 		}
@@ -400,7 +399,7 @@ func TestMetricsCollector_Collect_Success(t *testing.T) {
 				StartTime:      &startTime,
 				EndTime:        nil, // Job is still running
 				TresAllocated:  "cpu=4,mem=64000M",
-				CPUs:           ptr.To(int32(4)),
+				CPUs:           new(int32(4)),
 			},
 		}
 
@@ -461,6 +460,74 @@ func TestMetricsCollector_Collect_Success(t *testing.T) {
 
 		mockClient.AssertExpectations(t)
 	})
+}
+
+func TestMetricsCollector_NodeRebootFlags(t *testing.T) {
+	cases := []struct {
+		name         string
+		rebootStates []api.V0044NodeState
+		requested    string
+		issued       string
+	}{
+		{
+			name:         "reboot requested",
+			rebootStates: []api.V0044NodeState{api.V0044NodeStateREBOOTREQUESTED},
+			requested:    "true",
+		},
+		{
+			name:         "reboot issued",
+			rebootStates: []api.V0044NodeState{api.V0044NodeStateREBOOTISSUED},
+			issued:       "true",
+		},
+		{
+			name:         "both reboot flags",
+			rebootStates: []api.V0044NodeState{api.V0044NodeStateREBOOTREQUESTED, api.V0044NodeStateREBOOTISSUED},
+			requested:    "true",
+			issued:       "true",
+		},
+		{name: "reboot flags cleared"},
+	}
+
+	mockClient := &fake.MockClient{}
+	collector := newTestMetricsCollector(mockClient)
+	registry := prometheus.NewRegistry()
+	require.NoError(t, registry.Register(collector))
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			node := testNode("worker-0")
+			node.States[api.V0044NodeStateDRAIN] = struct{}{}
+			for _, state := range tc.rebootStates {
+				node.States[state] = struct{}{}
+			}
+			mockClient.EXPECT().ListNodes(mock.Anything).Return([]slurmapi.Node{node}, nil).Once()
+			require.NoError(t, collector.refreshNodes(t.Context(), nextNodesSequence(collector)))
+
+			families, err := registry.Gather()
+			require.NoError(t, err)
+			var nodeMetrics []*dto.Metric
+			for _, family := range families {
+				if family.GetName() == "slurm_node_info" {
+					nodeMetrics = family.GetMetric()
+					break
+				}
+			}
+			require.Len(t, nodeMetrics, 1)
+			metric := nodeMetrics[0]
+			assert.Equal(t, 1.0, metric.GetGauge().GetValue())
+			labels := make(map[string]string, len(metric.GetLabel()))
+			for _, label := range metric.GetLabel() {
+				labels[label.GetName()] = label.GetValue()
+			}
+			assert.Subset(t, labels, map[string]string{
+				"node_name":                 node.Name,
+				"state_base":                "IDLE",
+				"state_is_drain":            "true",
+				"state_is_reboot_requested": tc.requested,
+				"state_is_reboot_issued":    tc.issued,
+			})
+		})
+	}
 }
 
 func TestMetricsCollector_NodeFails(t *testing.T) {
@@ -1586,8 +1653,8 @@ func TestJobAllocatedResources_MemoryFallback(t *testing.T) {
 
 	t.Run("MemoryPerNode with NodeCount → memory reported", func(t *testing.T) {
 		job := slurmapi.Job{
-			MemoryPerNode: ptr.To(int64(8192)),
-			NodeCount:     ptr.To(int32(4)),
+			MemoryPerNode: new(int64(8192)),
+			NodeCount:     new(int32(4)),
 		}
 		_, _, mem, memOK := jobAllocatedResources(logger, job)
 		assert.True(t, memOK)
@@ -1598,7 +1665,7 @@ func TestJobAllocatedResources_MemoryFallback(t *testing.T) {
 		// Typical accounting-mode pending multi-node job: AllocationNodes=0 leaves NodeCount nil.
 		// Reporting MemoryPerNode×1 would silently undercount; better to omit the metric.
 		job := slurmapi.Job{
-			MemoryPerNode: ptr.To(int64(8192)),
+			MemoryPerNode: new(int64(8192)),
 			NodeCount:     nil,
 		}
 		_, _, _, memOK := jobAllocatedResources(logger, job)
@@ -1609,7 +1676,7 @@ func TestJobAllocatedResources_MemoryFallback(t *testing.T) {
 		// For running jobs the TRES path takes precedence and the NodeCount fallback is irrelevant.
 		job := slurmapi.Job{
 			TresAllocated: "cpu=4,mem=16384M",
-			MemoryPerNode: ptr.To(int64(8192)),
+			MemoryPerNode: new(int64(8192)),
 			NodeCount:     nil,
 		}
 		_, _, mem, memOK := jobAllocatedResources(logger, job)
@@ -1623,7 +1690,7 @@ func TestJobAllocatedResources_MemoryFallback(t *testing.T) {
 		// reflect what the user actually requested.
 		job := slurmapi.Job{
 			TresRequested: "cpu=192,mem=64000M,gres/gpu=8",
-			CPUs:          ptr.To(int32(1)),
+			CPUs:          new(int32(1)),
 		}
 		cpu, cpuOK, mem, memOK := jobAllocatedResources(logger, job)
 		assert.True(t, cpuOK)

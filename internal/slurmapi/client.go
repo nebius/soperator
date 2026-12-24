@@ -13,7 +13,6 @@ import (
 
 	api "github.com/SlinkyProject/slurm-client/api/v0044"
 	"github.com/hashicorp/go-retryablehttp"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"nebius.ai/slurm-operator/internal/metrics"
@@ -318,10 +317,10 @@ func (c *client) listAccountingJobs(ctx context.Context, params ListJobsParams) 
 		// (matching `sacct --truncate`). Downstream metrics like slurm_job_duration_seconds rely
 		// on the original timestamps, so any job whose lifetime extends outside the window would
 		// otherwise expose synthetic timestamps and cap its duration at the lookback.
-		DisableTruncateUsageTime: ptr.To("true"),
+		DisableTruncateUsageTime: new("true"),
 		// Per-step payloads are not used in downstream; skipping them keeps slurmdbd from
 		// returning batch/extern/application step entries that would otherwise inflate every scrape on busy clusters.
-		SkipSteps: ptr.To("true"),
+		SkipSteps: new("true"),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list jobs from accounting API: %w", err)

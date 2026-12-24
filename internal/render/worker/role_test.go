@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"k8s.io/utils/ptr"
 
 	"nebius.ai/slurm-operator/internal/consts"
 	"nebius.ai/slurm-operator/internal/naming"
@@ -33,7 +32,7 @@ func TestRenderNodeSetRBAC(t *testing.T) {
 			name: "ephemeral NodeSet active ordinals",
 			nodeSet: &values.SlurmNodeSet{
 				Name:           "workers",
-				EphemeralNodes: ptr.To(true),
+				EphemeralNodes: new(true),
 				ActiveNodes:    []int32{0, 3, 12},
 				StatefulSet: values.StatefulSet{
 					Name:     "workers",

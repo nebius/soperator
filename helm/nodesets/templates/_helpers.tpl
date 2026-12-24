@@ -1,10 +1,6 @@
-{{/* Resolve the image tag for the selected Slurm version. */}}
-{{- define "nodesets.slurmImageTag" -}}
-{{- $version := required "slurmVersion must be provided" .Values.slurmVersion -}}
-{{- required (printf "imageTagsBySlurmVersion must contain Slurm %s" $version) (index .Values.imageTagsBySlurmVersion $version) -}}
-{{- end -}}
-
-{{/* Expand the name of the chart. */}}
+{{/*
+Expand the name of the chart.
+*/}}
 {{- define "nodesets.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}

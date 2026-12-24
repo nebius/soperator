@@ -20,6 +20,8 @@ full field documentation lives in [api/v1/slurmcluster_types.go](../api/v1/slurm
   - `structured` renders `partitions`, each with `nodeSetRefs` or `isAll`, an optional `topologyRef`
     and a free-form `config` string.
 - `customCgroupConfig` and `plugStackConfig`: `cgroup.conf` and SPANK plugins in `plugstack.conf`.
+  Soperator supports only cgroup v2: it always renders `CgroupPlugin=cgroup/v2` and ignores `CgroupPlugin`
+  in `customCgroupConfig`.
 
 Worker nodes are described by separate `NodeSet` resources (see
 [api/v1alpha1/nodeset_types.go](../api/v1alpha1/nodeset_types.go)). Their `replicas`, `nodeConfig`
@@ -65,13 +67,23 @@ Use host ranges and NodeSet references instead.
 ## How it reaches the nodes
 
 Together with the ConfigMap, the operator creates a `JailedConfig` resource with the same name.
-It maps every key of the ConfigMap to a path under `/etc/slurm` and asks for `Reconfigure` as the update action.
+It maps every key of the ConfigMap to a path under `/etc/slurm`.
+
+The operator also puts the annotation `slurm.nebius.ai/reconfigure-immediate-key` on the ConfigMap,
+in the same update as the data. Its value is a hash of the content, so it changes with every change
+of the files.
 
 The `<cluster>-sconfigcontroller` Deployment watches the `JailedConfig` and its ConfigMap.
 On every reconcile it writes all files of the group into the jail, replacing each one atomically.
-When the content changed, it then calls the slurmrestd reconfigure endpoint and waits until `slurmd` on every
-responding node has restarted. There is no periodic resync: a reconcile runs when the ConfigMap or the
-`JailedConfig` changes, when the sconfigcontroller pod restarts, or when its leader changes.
+When the key differs from the one recorded in `status.reconfigured` of the `JailedConfig`, it then
+calls the slurmrestd reconfigure endpoint, records the key, and waits until `slurmd` on every
+responding node has restarted. A ConfigMap without the annotation is only written to the jail.
+There is no periodic resync: a reconcile runs when the ConfigMap or the `JailedConfig` changes,
+when the sconfigcontroller pod restarts, or when its leader changes.
+
+A ConfigMap referenced by `namespaceConfig.configMapRef` belongs to the user, and the operator does
+not write to it. The operator copies its `namespace.yaml` into the Slurm configs ConfigMap, so
+editing the referenced ConfigMap is all it takes.
 
 Inside the controller, worker and login containers `/etc/slurm` is a symlink to the jail copy, so the
 daemons and the users see the same files. `kubectl get jailedconfig` shows whether the files were

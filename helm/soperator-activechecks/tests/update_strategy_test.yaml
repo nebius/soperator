@@ -1,0 +1,12 @@
+suite: test manage-jail-state update strategy
+templates:
+  - templates/active-checks.yaml
+tests:
+  - it: should render runOnJobSpecChange for manage-jail-state
+    documentSelector:
+      path: metadata.name
+      value: soperator-manage-jail-state
+    asserts:
+      - equal:
+          path: spec.updateStrategy
+          value: runOnJobSpecChange

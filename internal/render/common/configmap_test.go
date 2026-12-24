@@ -10,20 +10,18 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
 	"nebius.ai/slurm-operator/internal/consts"
 	renderutils "nebius.ai/slurm-operator/internal/render/utils"
+	"nebius.ai/slurm-operator/internal/utils/jailedpayload"
 	"nebius.ai/slurm-operator/internal/values"
 )
 
 func Test_GenerateCGroupConfig(t *testing.T) {
-	t.Run("default config v2", func(t *testing.T) {
-		cluster := &values.SlurmCluster{
-			CgroupVersion: consts.CGroupV2,
-		}
+	t.Run("default config", func(t *testing.T) {
+		cluster := &values.SlurmCluster{}
 		got := generateCGroupConfig(cluster).Render()
 		want := `CgroupMountpoint=/sys/fs/cgroup
 ConstrainCores=yes
@@ -36,24 +34,9 @@ IgnoreSystemd=yes`
 		assert.Equal(t, want, got)
 	})
 
-	t.Run("default config v1", func(t *testing.T) {
-		cluster := &values.SlurmCluster{
-			CgroupVersion: consts.CGroupV1,
-		}
-		got := generateCGroupConfig(cluster).Render()
-		want := `CgroupMountpoint=/sys/fs/cgroup
-ConstrainCores=yes
-ConstrainDevices=yes
-ConstrainRAMSpace=yes
-CgroupPlugin=cgroup/v1
-ConstrainSwapSpace=yes`
-		assert.Equal(t, want, got)
-	})
-
 	t.Run("custom overrides defaults", func(t *testing.T) {
-		customConfig := "ConstrainCores=no\nAllowedKmemSpace=yes"
+		customConfig := "ConstrainCores=no\nMaxRAMPercent=95"
 		cluster := &values.SlurmCluster{
-			CgroupVersion:      consts.CGroupV2,
 			CustomCgroupConfig: &customConfig,
 		}
 		got := generateCGroupConfig(cluster).Render()
@@ -68,14 +51,13 @@ IgnoreSystemd=yes
 # Custom config
 ###
 ConstrainCores=no
-AllowedKmemSpace=yes`
+MaxRAMPercent=95`
 		assert.Equal(t, want, got)
 	})
 
 	t.Run("custom config with comments", func(t *testing.T) {
 		customConfig := "# This is a comment\nConstrainCores=no"
 		cluster := &values.SlurmCluster{
-			CgroupVersion:      consts.CGroupV2,
 			CustomCgroupConfig: &customConfig,
 		}
 		got := generateCGroupConfig(cluster).Render()
@@ -95,9 +77,8 @@ ConstrainCores=no`
 	})
 
 	t.Run("custom config with empty lines between entries", func(t *testing.T) {
-		customConfig := "ConstrainCores=no\n   \nAllowedKmemSpace=yes"
+		customConfig := "ConstrainCores=no\n   \nMaxRAMPercent=95"
 		cluster := &values.SlurmCluster{
-			CgroupVersion:      consts.CGroupV2,
 			CustomCgroupConfig: &customConfig,
 		}
 		got := generateCGroupConfig(cluster).Render()
@@ -112,14 +93,13 @@ IgnoreSystemd=yes
 # Custom config
 ###
 ConstrainCores=no
-AllowedKmemSpace=yes`
+MaxRAMPercent=95`
 		assert.Equal(t, want, got)
 	})
 
 	t.Run("custom config with malformed lines", func(t *testing.T) {
 		customConfig := "This line lacks equals"
 		cluster := &values.SlurmCluster{
-			CgroupVersion:      consts.CGroupV2,
 			CustomCgroupConfig: &customConfig,
 		}
 		got := generateCGroupConfig(cluster).Render()
@@ -141,7 +121,6 @@ This line lacks equals`
 	t.Run("empty custom config does not add block", func(t *testing.T) {
 		customConfig := "  \n\t"
 		cluster := &values.SlurmCluster{
-			CgroupVersion:      consts.CGroupV2,
 			CustomCgroupConfig: &customConfig,
 		}
 		got := generateCGroupConfig(cluster).Render()
@@ -157,9 +136,8 @@ IgnoreSystemd=yes`
 	})
 
 	t.Run("custom config adds new keys without overriding defaults", func(t *testing.T) {
-		customConfig := "AllowedKmemSpace=yes"
+		customConfig := "MaxRAMPercent=95"
 		cluster := &values.SlurmCluster{
-			CgroupVersion:      consts.CGroupV2,
 			CustomCgroupConfig: &customConfig,
 		}
 		got := generateCGroupConfig(cluster).Render()
@@ -174,7 +152,44 @@ IgnoreSystemd=yes
 ###
 # Custom config
 ###
-AllowedKmemSpace=yes`
+MaxRAMPercent=95`
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("custom CgroupPlugin cannot override cgroup v2", func(t *testing.T) {
+		customConfig := "CgroupPlugin=cgroup/v1\n  cgroupplugin = autodetect\nConstrainCores=no"
+		cluster := &values.SlurmCluster{
+			CustomCgroupConfig: &customConfig,
+		}
+		got := generateCGroupConfig(cluster).Render()
+		want := `CgroupMountpoint=/sys/fs/cgroup
+ConstrainDevices=yes
+ConstrainRAMSpace=yes
+CgroupPlugin=cgroup/v2
+ConstrainSwapSpace=no
+EnableControllers=yes
+IgnoreSystemd=yes
+###
+# Custom config
+###
+ConstrainCores=no`
+		assert.Equal(t, want, got)
+	})
+
+	t.Run("custom config with only CgroupPlugin does not add block", func(t *testing.T) {
+		customConfig := "CgroupPlugin=cgroup/v1"
+		cluster := &values.SlurmCluster{
+			CustomCgroupConfig: &customConfig,
+		}
+		got := generateCGroupConfig(cluster).Render()
+		want := `CgroupMountpoint=/sys/fs/cgroup
+ConstrainCores=yes
+ConstrainDevices=yes
+ConstrainRAMSpace=yes
+CgroupPlugin=cgroup/v2
+ConstrainSwapSpace=no
+EnableControllers=yes
+IgnoreSystemd=yes`
 		assert.Equal(t, want, got)
 	})
 }
@@ -320,19 +335,19 @@ func TestRenderSlurmSchedulingConfig(t *testing.T) {
 			}
 			cluster := &values.SlurmCluster{
 				SlurmConfig: slurmv1.SlurmConfig{
-					CompleteWait: ptr.To[int32](0),
-					MaxJobCount:  ptr.To[int32](100000),
-					MinJobAge:    ptr.To[int32](600),
+					CompleteWait: new(int32(0)),
+					MaxJobCount:  new(int32(100000)),
+					MinJobAge:    new(int32(600)),
 				},
 				NodeSets: []slurmv1alpha1.NodeSet{{Spec: slurmv1alpha1.NodeSetSpec{
-					Replicas: tt.replicas, EphemeralNodes: ptr.To(tt.ephemeral),
+					Replicas: tt.replicas, EphemeralNodes: new(tt.ephemeral),
 				}}},
 				CustomSlurmConfig: &custom,
 			}
 			result := RenderConfigMapSlurmConfigs(cluster)
 			base := result.Data[consts.ConfigMapKeySlurmBaseConfig]
 			properties := make(map[string]string)
-			for _, line := range strings.Split(base, "\n") {
+			for line := range strings.SplitSeq(base, "\n") {
 				key, value, ok := strings.Cut(line, "=")
 				if ok {
 					properties[key] = value
@@ -377,7 +392,7 @@ func TestRenderSlurmSchedulingConfig(t *testing.T) {
 func TestRenderSlurmConfigMapWithLargeSuspendTime(t *testing.T) {
 	result := RenderConfigMapSlurmConfigs(&values.SlurmCluster{
 		SlurmConfig: slurmv1.SlurmConfig{
-			SuspendTime: ptr.To[int32](1000000000),
+			SuspendTime: new(int32(1000000000)),
 		},
 	})
 
@@ -389,7 +404,7 @@ func TestRenderSlurmConfigMapWithLargeSuspendTime(t *testing.T) {
 
 func TestRenderSlurmConfigMapResumeTimeout(t *testing.T) {
 	result := RenderConfigMapSlurmConfigs(&values.SlurmCluster{
-		SlurmConfig: slurmv1.SlurmConfig{ResumeTimeout: ptr.To[int32](3600)},
+		SlurmConfig: slurmv1.SlurmConfig{ResumeTimeout: new(int32(3600))},
 	})
 
 	slurmConfig := result.Data[consts.ConfigMapKeySlurmBaseConfig]
@@ -477,6 +492,39 @@ func TestRenderSlurmConfigMapNamespace(t *testing.T) {
 	}
 }
 
+// Every change of the Slurm configs has to reach slurmctld at once, so the ConfigMap carries an
+// immediate reconfigure key that follows its content.
+func TestRenderConfigMapSlurmConfigs_ReconfigureKey(t *testing.T) {
+	cluster := &values.SlurmCluster{NamespaceConfig: values.NamespaceConfig{Enabled: true}}
+	result := RenderConfigMapSlurmConfigs(cluster)
+
+	keys := jailedpayload.ReconfigureKeysOf(&result)
+	assert.Equal(t, jailedpayload.ContentKey(&result), keys.Immediate)
+	assert.Empty(t, keys.Deferred)
+	assert.Equal(t, keys, jailedpayload.ReconfigureKeysOf(new(RenderConfigMapSlurmConfigs(cluster))), "the key is stable")
+
+	cluster.NamespaceConfig.Enabled = false
+	assert.NotEqual(t, keys.Immediate, jailedpayload.ReconfigureKeysOf(new(RenderConfigMapSlurmConfigs(cluster))).Immediate,
+		"other content, other key")
+}
+
+func TestRenderConfigMapSlurmConfigs_NamespaceConfig(t *testing.T) {
+	cluster := &values.SlurmCluster{NamespaceConfig: values.NamespaceConfig{Enabled: true}}
+	generated := RenderConfigMapSlurmConfigs(cluster).Data[consts.ConfigMapKeyNamespaceConfig]
+	assert.Contains(t, generated, "tmpfs: true")
+
+	cluster.NamespaceConfig.ConfigMapName = "custom-namespace"
+	assert.NotContains(t, RenderConfigMapSlurmConfigs(cluster).Data, consts.ConfigMapKeyNamespaceConfig,
+		"nothing to copy before the referenced ConfigMap was read")
+
+	custom := "custom configuration"
+	cluster.NamespaceConfig.CustomContent = &custom
+	assert.Equal(t, custom, RenderConfigMapSlurmConfigs(cluster).Data[consts.ConfigMapKeyNamespaceConfig])
+
+	cluster.NamespaceConfig.Enabled = false
+	assert.NotContains(t, RenderConfigMapSlurmConfigs(cluster).Data, consts.ConfigMapKeyNamespaceConfig)
+}
+
 func TestRenderConfigMapSlurmConfigs_FileNamesAndWarnings(t *testing.T) {
 	result := RenderConfigMapSlurmConfigs(&values.SlurmCluster{})
 
@@ -527,7 +575,7 @@ func TestRenderConfigMapSlurmConfigs_FileNamesAndWarnings(t *testing.T) {
 		SlurmConfigEntrypointWarning(),
 		result.Data[consts.ConfigMapKeySlurmK8sExtraConfig],
 	} {
-		for _, line := range strings.Split(warning, "\n") {
+		for line := range strings.SplitSeq(warning, "\n") {
 			if strings.HasPrefix(line, "#") {
 				assert.LessOrEqual(t, len(line), 80)
 			}
@@ -548,12 +596,12 @@ func TestRenderSlurmConfig_MetricsType(t *testing.T) {
 		},
 		{
 			name:        "Enabled=true renders MetricsType",
-			openMetrics: slurmv1.OpenMetrics{Enabled: ptr.To(true)},
+			openMetrics: slurmv1.OpenMetrics{Enabled: new(true)},
 			expectLine:  true,
 		},
 		{
 			name:        "Enabled=false omits MetricsType",
-			openMetrics: slurmv1.OpenMetrics{Enabled: ptr.To(false)},
+			openMetrics: slurmv1.OpenMetrics{Enabled: new(false)},
 			expectLine:  false,
 		},
 	}
@@ -591,7 +639,7 @@ func TestRenderPlugstack(t *testing.T) {
 		result := generateSpankConfig(&values.SlurmCluster{
 			PlugStackConfig: slurmv1.PlugStackConfig{
 				Pyxis: slurmv1.PluginConfigPyxis{
-					Required:     ptr.To(true),
+					Required:     new(true),
 					ImporterPath: "/opt/importer.sh",
 				},
 			},
@@ -604,8 +652,8 @@ func TestRenderPlugstack(t *testing.T) {
 		result := generateSpankConfig(&values.SlurmCluster{
 			PlugStackConfig: slurmv1.PlugStackConfig{
 				Pyxis: slurmv1.PluginConfigPyxis{
-					Required:      ptr.To(true),
-					UseSquashfuse: ptr.To(true),
+					Required:      new(true),
+					UseSquashfuse: new(true),
 					ImporterPath:  "/opt/importer.sh",
 				},
 			},
@@ -629,7 +677,7 @@ func TestRenderPlugstack(t *testing.T) {
 			PlugStackConfig: slurmv1.PlugStackConfig{
 				NcclDebug: slurmv1.PluginConfigNcclDebug{
 					Required:        true,
-					Enabled:         ptr.To(true),
+					Enabled:         new(true),
 					LogLevel:        "TRACE",
 					OutputToFile:    true,
 					OutputDirectory: "/tmp",
@@ -655,11 +703,11 @@ func TestRenderPlugstack(t *testing.T) {
 		result := generateSpankConfig(&values.SlurmCluster{
 			PlugStackConfig: slurmv1.PlugStackConfig{
 				NcclInspectorPreConf: slurmv1.PluginConfigNcclInspectorPreConf{
-					Required:                       ptr.To(true),
-					Enabled:                        ptr.To(true),
+					Required:                       new(true),
+					Enabled:                        new(true),
 					ProfilerPlugin:                 "/usr/lib/a.so",
 					DumpDir:                        "/tmp",
-					DumpVerbose:                    ptr.To(true),
+					DumpVerbose:                    new(true),
 					DumpThreadIntervalMicroseconds: 500,
 				},
 			},
@@ -811,7 +859,7 @@ func TestAddNodesToSlurmConfig(t *testing.T) {
 							},
 							NodeConfig: slurmv1alpha1.NodeConfig{
 								Features:   []string{"a", "b"},
-								AutoResume: ptr.To(true),
+								AutoResume: new(true),
 								Static:     "Gres=gpu:nvidia-a100:4 NodeCPUs=64 Boards=1 SocketsPerBoard=2 CoresPerSocket=32 ThreadsPerCode=1 Feature=c,d",
 							},
 						},
@@ -841,7 +889,7 @@ func TestAddNodesToSlurmConfig(t *testing.T) {
 								},
 							},
 							NodeConfig: slurmv1alpha1.NodeConfig{
-								AutoResume: ptr.To(false),
+								AutoResume: new(false),
 							},
 						},
 					},
@@ -870,8 +918,8 @@ func TestAddNodesToSlurmConfig(t *testing.T) {
 								},
 							},
 							NodeConfig: slurmv1alpha1.NodeConfig{
-								AutoResume:         ptr.To(false),
-								AutoSuspendSeconds: ptr.To[int32](0),
+								AutoResume:         new(false),
+								AutoSuspendSeconds: new(int32(0)),
 							},
 						},
 					},
@@ -900,7 +948,7 @@ func TestAddNodesToSlurmConfig(t *testing.T) {
 								},
 							},
 							NodeConfig: slurmv1alpha1.NodeConfig{
-								AutoSuspendSeconds: ptr.To[int32](600),
+								AutoSuspendSeconds: new(int32(600)),
 							},
 						},
 					},
@@ -929,7 +977,7 @@ func TestAddNodesToSlurmConfig(t *testing.T) {
 								},
 							},
 							NodeConfig: slurmv1alpha1.NodeConfig{
-								AutoSuspendSeconds: ptr.To[int32](0),
+								AutoSuspendSeconds: new(int32(0)),
 								Static:             `CPUs=4 SuspendTime = 600 suspendtime= 700 Boards=1 Reason="keep SuspendTime=600"`,
 							},
 						},
@@ -1017,7 +1065,7 @@ func TestAddNodesToSlurmConfig(t *testing.T) {
 								},
 							},
 							NodeConfig: slurmv1alpha1.NodeConfig{
-								AutoSuspendSeconds: ptr.To[int32](0),
+								AutoSuspendSeconds: new(int32(0)),
 								Static:             "feature=existing-license Feature = existing-license SuspendTime = 600 Feature=dropped State=DOWN CPUs=4\tFeature=existing-license",
 							},
 						},
@@ -1941,7 +1989,7 @@ NodeName=worker-h100-[0-3] AutoDetect=off Name=gpu Type=nvidia_h100 File=/dev/nv
 }
 
 func TestRenderSlurmConfigMapSuspendTimeout(t *testing.T) {
-	cluster := &values.SlurmCluster{SlurmConfig: slurmv1.SlurmConfig{SuspendTimeout: ptr.To[int32](300)}}
+	cluster := &values.SlurmCluster{SlurmConfig: slurmv1.SlurmConfig{SuspendTimeout: new(int32(300))}}
 	config := generateSlurmConfig(cluster).Render()
 	assert.Contains(t, config, "SuspendTimeout=300")
 	assert.Equal(t, 1, strings.Count(config, "SuspendTimeout="))
