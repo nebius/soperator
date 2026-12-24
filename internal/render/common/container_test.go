@@ -6,7 +6,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -33,7 +32,7 @@ func TestRenderContainerMunge_AppArmorProfile(t *testing.T) {
 			appArmorProfile: "localhost/slurm-profile",
 			expectedAppArmorProfile: &corev1.AppArmorProfile{
 				Type:             corev1.AppArmorProfileTypeLocalhost,
-				LocalhostProfile: ptr.To("slurm-profile"),
+				LocalhostProfile: new("slurm-profile"),
 			},
 			description: "should set AppArmorProfile to Localhost with profile name",
 		},
@@ -48,7 +47,7 @@ func TestRenderContainerMunge_AppArmorProfile(t *testing.T) {
 			appArmorProfile: "my-profile",
 			expectedAppArmorProfile: &corev1.AppArmorProfile{
 				Type:             corev1.AppArmorProfileTypeLocalhost,
-				LocalhostProfile: ptr.To("my-profile"),
+				LocalhostProfile: new("my-profile"),
 			},
 			description: "should default to localhost type",
 		},

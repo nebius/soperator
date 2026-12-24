@@ -39,15 +39,15 @@ func TestCustomSlurmConfigWithJobRequeue(t *testing.T) {
 			expected: "JobRequeue=0\n",
 		},
 		"empty": {
-			original: stringPointer(""),
+			original: new(""),
 			expected: "JobRequeue=0\n",
 		},
 		"without trailing newline": {
-			original: stringPointer("MinJobAge=60"),
+			original: new("MinJobAge=60"),
 			expected: "MinJobAge=60\nJobRequeue=0\n",
 		},
 		"with trailing newline": {
-			original: stringPointer("MinJobAge=60\n"),
+			original: new("MinJobAge=60\n"),
 			expected: "MinJobAge=60\nJobRequeue=0\n",
 		},
 	} {
@@ -110,8 +110,4 @@ func TestCompareWorkerStartTimesRejectsUnexpectedState(t *testing.T) {
 	)
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "among active workers")
-}
-
-func stringPointer(value string) *string {
-	return &value
 }

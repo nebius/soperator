@@ -33,6 +33,8 @@ RUN /bin/bash /usr/src/pam-soperator-jail/build_pam_soperator_jail.sh \
 FROM ${SLURM_BASE_IMAGE} AS worker_slurmd
 
 ARG SLURM_VERSION
+ARG SLURM_DEB_VERSION
+ARG CUDA_VERSION
 
 # Install useful packages
 RUN apt-get update && \
@@ -79,7 +81,8 @@ COPY ansible/spank_nccl_inspector_preconf.yml /opt/ansible/spank_nccl_inspector_
 COPY ansible/roles/spank_nccl_inspector_preconf /opt/ansible/roles/spank_nccl_inspector_preconf
 RUN cd /opt/ansible && \
     ansible-playbook -i inventory/ -c local \
-      -e "slurm_version=${SLURM_VERSION}" \
+      -e "slurm_apt_version=${SLURM_DEB_VERSION}" \
+      -e "cuda_version=${CUDA_VERSION}" \
       -e spank_nccl_inspector_preconf_dump_dir_create=false \
       spank_nccl_inspector_preconf.yml
 
@@ -99,7 +102,6 @@ RUN chown 0:0 /etc/enroot/enroot.conf && \
     chmod 644 /etc/enroot/enroot.conf.d/custom-dirs.conf
 
 # Install slurm pyxis plugin
-ARG SLURM_DEB_VERSION
 ARG PYXIS_VERSION
 COPY ansible/pyxis.yml /opt/ansible/pyxis.yml
 COPY ansible/roles/pyxis /opt/ansible/roles/pyxis
@@ -115,16 +117,10 @@ RUN cd /opt/ansible && \
 COPY ansible/nvidia_container_toolkit.yml /opt/ansible/nvidia_container_toolkit.yml
 COPY ansible/roles/nvidia_container_toolkit /opt/ansible/roles/nvidia_container_toolkit
 RUN cd /opt/ansible && \
-    ansible-playbook -i inventory/ -c local nvidia_container_toolkit.yml -t nvidia_container_toolkit
-
-# Install Docker
-COPY ansible/docker_engine.yml /opt/ansible/docker_engine.yml
-COPY ansible/roles/docker_engine /opt/ansible/roles/docker_engine
-RUN cd /opt/ansible && \
-    ansible-playbook -i inventory/ -c local docker_engine.yml && \
+    ansible-playbook -i inventory/ -c local nvidia_container_toolkit.yml -t nvidia_container_toolkit && \
     apt-get clean
 
-# Copy Docker daemon config
+# The worker bind-mounts this configuration for dockerd inside the jail.
 COPY images/worker/docker/daemon.json /etc/docker/daemon.json
 
 # Copy script for complementing jail filesystem in runtime
@@ -136,9 +132,6 @@ COPY images/common/scripts/bind_slurm_common.sh /opt/bin/slurm/
 # Copy scontrol wrapper that is bind-mounted over /usr/bin/scontrol in the jail
 COPY images/common/scripts/scontrol_wrapper.sh /opt/bin/slurm/
 
-# Copy script for preparing an SSHD configuration compatible with the PAM jail
-COPY images/common/scripts/prepare_sshd_pam_jail_config.sh /opt/bin/slurm/
-
 # Copy scripts for rebooting K8s nodes and handing off worker operations
 COPY images/common/scripts/reboot.sh /opt/bin/slurm/
 COPY images/common/scripts/worker_handoff.py /opt/bin/slurm/
@@ -146,7 +139,6 @@ COPY images/common/scripts/worker_handoff.py /opt/bin/slurm/
 RUN chmod +x /opt/bin/slurm/complement_jail.py && \
     chmod +x /opt/bin/slurm/bind_slurm_common.sh && \
     chmod +x /opt/bin/slurm/scontrol_wrapper.sh && \
-    chmod +x /opt/bin/slurm/prepare_sshd_pam_jail_config.sh && \
     chmod +x /opt/bin/slurm/reboot.sh && \
     chmod +x /opt/bin/slurm/worker_handoff.py
 

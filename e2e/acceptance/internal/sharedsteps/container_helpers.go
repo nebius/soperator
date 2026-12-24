@@ -28,7 +28,7 @@ func newWorkloadImages(neubuntuTag, trainingDiagTag string) workloadImages {
 	}
 }
 
-var nobleWorkloadImages = newWorkloadImages("noble-20261204091019", "13.0.3-ubuntu24.04-20261202110354")
+var nobleWorkloadImages = newWorkloadImages("noble-20261217100820", "13.4.3-ubuntu24.04-20261217145711")
 
 type workloadImagesKey struct{}
 

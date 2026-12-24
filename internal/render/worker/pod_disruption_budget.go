@@ -4,7 +4,6 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/utils/ptr"
 
 	"nebius.ai/slurm-operator/internal/consts"
 	"nebius.ai/slurm-operator/internal/render/common"
@@ -24,8 +23,8 @@ func RenderPodDisruptionBudget(nodeSet *values.SlurmNodeSet) *policyv1.PodDisrup
 			Labels:    labels,
 		},
 		Spec: policyv1.PodDisruptionBudgetSpec{
-			MaxUnavailable:             ptr.To(intstr.FromInt32(0)),
-			UnhealthyPodEvictionPolicy: ptr.To(policyv1.IfHealthyBudget),
+			MaxUnavailable:             new(intstr.FromInt32(0)),
+			UnhealthyPodEvictionPolicy: new(policyv1.IfHealthyBudget),
 			Selector: &metav1.LabelSelector{
 				MatchLabels: matchLabels,
 				// NotIn also protects existing and newly created pods without this label.

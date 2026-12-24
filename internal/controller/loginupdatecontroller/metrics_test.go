@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -37,7 +36,7 @@ func TestReconcileMetricsPreservePersistedScheduleAfterPatchFailure(t *testing.T
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r, sts, pods := testLoginReconciler(t, func(sts *kruisev1b1.StatefulSet, pods []*corev1.Pod) []*corev1.Pod {
-				sts.Spec.Replicas = ptr.To(int32(1))
+				sts.Spec.Replicas = new(int32(1))
 				if tt.announcedAt != "" {
 					pods[0].Annotations = map[string]string{
 						consts.AnnotationLoginUpdateAnnouncedAt: tt.announcedAt,

@@ -2,7 +2,6 @@ package accounting
 
 import (
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 
 	"nebius.ai/slurm-operator/internal/consts"
 	"nebius.ai/slurm-operator/internal/naming"
@@ -20,7 +19,7 @@ func RenderVolumeProjectionSlurmdbdConfigs(clusterName string) *corev1.VolumePro
 				{
 					Key:  consts.SlurmdbdConfFile,
 					Path: consts.SlurmdbdConfFile,
-					Mode: ptr.To(int32(0600)),
+					Mode: new(int32(0600)),
 				},
 			},
 		},
@@ -65,10 +64,10 @@ func RenderVolumeSlurmdbdSSLCACertificate(secretName string) corev1.Volume {
 					{
 						Key:  consts.SecretSlurmdbdSSLServerCACertificateFile,
 						Path: consts.SecretSlurmdbdSSLServerCACertificateFile,
-						Mode: ptr.To(consts.SecretSlurmdbdSSLServerCAFileMode),
+						Mode: new(consts.SecretSlurmdbdSSLServerCAFileMode),
 					},
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}
@@ -92,15 +91,15 @@ func RenderVolumeSlurmdbdSSLClientKey(secretName string) corev1.Volume {
 					{
 						Key:  consts.SecretSlurmdbdSSLClientKeyPrivateKeyFile,
 						Path: consts.SecretSlurmdbdSSLClientKeyPrivateKeyFile,
-						Mode: ptr.To(consts.SecretSlurmdbdSSLClientKeyFileMode),
+						Mode: new(consts.SecretSlurmdbdSSLClientKeyFileMode),
 					},
 					{
 						Key:  consts.SecretSlurmdbdSSLClientKeyCertificateFile,
 						Path: consts.SecretSlurmdbdSSLClientKeyCertificateFile,
-						Mode: ptr.To(consts.SecretSlurmdbdSSLClientKeyFileMode),
+						Mode: new(consts.SecretSlurmdbdSSLClientKeyFileMode),
 					},
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}

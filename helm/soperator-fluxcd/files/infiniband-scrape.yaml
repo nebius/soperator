@@ -1,0 +1,30 @@
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata:
+  name: soperator-infiniband
+spec:
+  namespaceSelector:
+    matchNames: [{{ .Values.observability.opentelemetry.namespace | quote }}]
+  selector:
+    matchLabels:
+      soperator.nebius.ai/infiniband: "true"
+  podMetricsEndpoints:
+    - port: ibmetrics
+      interval: 30s
+      scrapeTimeout: 10s
+      # Dashboards join against the host-network node_exporter target.
+      relabelConfigs:
+        - targetLabel: job
+          replacement: soperator-infiniband
+        - sourceLabels: [__meta_kubernetes_pod_host_ip]
+          regex: '([0-9.]+)'
+          targetLabel: instance
+          replacement: '${1}:9100'
+        - sourceLabels: [__meta_kubernetes_pod_host_ip]
+          regex: '(.*:.*)'
+          targetLabel: instance
+          replacement: '[${1}]:9100'
+      metricRelabelConfigs:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: 'node_infiniband_.*|node_scrape_collector_(success|duration_seconds)'

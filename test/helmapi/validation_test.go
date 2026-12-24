@@ -24,7 +24,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/discovery"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
@@ -37,7 +36,7 @@ type manifest struct {
 func TestFluxChartsApply(t *testing.T) {
 	testEnv := &envtest.Environment{
 		CRDs:               fluxCRDs(t),
-		UseExistingCluster: ptr.To(false),
+		UseExistingCluster: new(false),
 	}
 	config, err := testEnv.Start()
 	require.NoError(t, err)

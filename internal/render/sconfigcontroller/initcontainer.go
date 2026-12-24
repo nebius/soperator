@@ -4,7 +4,6 @@ import (
 	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 
 	"nebius.ai/slurm-operator/internal/consts"
 	"nebius.ai/slurm-operator/internal/render/common"
@@ -40,7 +39,7 @@ func renderInitContainerSConfigController(
 		Image:           consts.InitContainerImageSconfigController,
 		ImagePullPolicy: corev1.PullIfNotPresent,
 		SecurityContext: &corev1.SecurityContext{
-			RunAsUser: ptr.To(int64(0)),
+			RunAsUser: new(int64(0)),
 		},
 		VolumeMounts: []corev1.VolumeMount{
 			common.RenderVolumeMountJail(),

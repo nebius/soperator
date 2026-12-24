@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -77,8 +76,8 @@ func TestBuildSlurmLoginFrom_Docker(t *testing.T) {
 	}{
 		{name: "object omitted"},
 		{name: "enabled omitted", docker: &slurmv1.LoginDocker{}},
-		{name: "explicitly disabled", docker: &slurmv1.LoginDocker{Enabled: ptr.To(false)}},
-		{name: "enabled", docker: &slurmv1.LoginDocker{Enabled: ptr.To(true)}, enabled: true},
+		{name: "explicitly disabled", docker: &slurmv1.LoginDocker{Enabled: new(false)}},
+		{name: "enabled", docker: &slurmv1.LoginDocker{Enabled: new(true)}, enabled: true},
 	}
 
 	for _, test := range tests {
@@ -159,7 +158,7 @@ func TestResolveLoginUpdatePolicy(t *testing.T) {
 			time.Hour, "",
 		},
 		{
-			"schedule override", &slurmv1.LoginUpdatePolicy{Schedule: ptr.To("0 3 * * *")},
+			"schedule override", &slurmv1.LoginUpdatePolicy{Schedule: new("0 3 * * *")},
 			30 * 24 * time.Hour, "0 3 * * *",
 		},
 		{
@@ -167,7 +166,7 @@ func TestResolveLoginUpdatePolicy(t *testing.T) {
 			0, "",
 		},
 		{
-			"timezone and surrounding whitespace", &slurmv1.LoginUpdatePolicy{Schedule: ptr.To("  CRON_TZ=Europe/Amsterdam 0 3 * * 2  ")},
+			"timezone and surrounding whitespace", &slurmv1.LoginUpdatePolicy{Schedule: new("  CRON_TZ=Europe/Amsterdam 0 3 * * 2  ")},
 			30 * 24 * time.Hour, "CRON_TZ=Europe/Amsterdam 0 3 * * 2",
 		},
 	}
@@ -193,7 +192,7 @@ func TestResolveLoginUpdatePolicyRejectsInvalidConfiguration(t *testing.T) {
 		"CRON_TZ=UTC", "TZ=UTC", "CRON_TZ= 0 0 1 * *", "TZ= 0 0 1 * *",
 	} {
 		t.Run(spec, func(t *testing.T) {
-			_, _, err := ResolveLoginUpdatePolicy(&slurmv1.LoginUpdatePolicy{Schedule: ptr.To(spec)})
+			_, _, err := ResolveLoginUpdatePolicy(&slurmv1.LoginUpdatePolicy{Schedule: new(spec)})
 			require.Error(t, err)
 		})
 	}

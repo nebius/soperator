@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
@@ -132,7 +131,7 @@ func renderContainerNodeSetSlurmd(
 		)
 	}
 	if nodeSet.GPU.Enabled {
-		volumeMounts = append(volumeMounts, renderVolumeMountNvidia())
+		volumeMounts = append(volumeMounts, renderVolumeMountNvidia(), renderVolumeMountNvidiaPersistenced())
 		volumeMounts = append(volumeMounts, common.RenderVolumeMountsNvidiaIMEX()...)
 	}
 	if topologyEnabled {
@@ -233,7 +232,7 @@ func renderContainerNodeSetSlurmd(
 		}},
 		VolumeMounts: volumeMounts,
 		SecurityContext: &corev1.SecurityContext{
-			Privileged: ptr.To(true),
+			Privileged: new(true),
 			Capabilities: &corev1.Capabilities{
 				Add: []corev1.Capability{
 					consts.ContainerSecurityContextCapabilitySysAdmin,

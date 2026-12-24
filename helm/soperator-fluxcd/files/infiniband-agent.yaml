@@ -1,0 +1,25 @@
+podLabels:
+  soperator.nebius.ai/infiniband: "true"
+ports:
+  ibmetrics:
+    enabled: true
+    containerPort: 8889
+    servicePort: 8889
+    protocol: TCP
+config:
+  receivers:
+    nodeexporter/ib:
+      preset: none
+      enabled_collectors: [infiniband]
+      metrics_period: 20s
+      flags: ["--path.sysfs=/host/sys"]
+  exporters:
+    prometheus/ib:
+      endpoint: 0.0.0.0:8889
+      metric_expiration: 65s
+  service:
+    pipelines:
+      metrics/ib:
+        receivers: [nodeexporter/ib]
+        processors: [memory_limiter]
+        exporters: [prometheus/ib]

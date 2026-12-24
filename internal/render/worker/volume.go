@@ -3,7 +3,6 @@ package worker
 import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -47,7 +46,7 @@ func renderVolumesAndClaimTemplateSpecsForNodeSet(
 		}
 	}
 	if nodeSet.GPU.Enabled {
-		volumes = append(volumes, renderVolumeNvidia())
+		volumes = append(volumes, renderVolumeNvidia(), renderVolumeNvidiaPersistenced())
 		volumes = append(volumes, common.RenderVolumesNvidiaIMEX()...)
 	}
 
@@ -102,7 +101,7 @@ func renderSupervisordConfigMap(name string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: name,
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}
@@ -123,7 +122,7 @@ func renderVolumeHostLogJournal() corev1.Volume {
 		VolumeSource: corev1.VolumeSource{
 			HostPath: &corev1.HostPathVolumeSource{
 				Path: consts.VolumeHostPathJournal,
-				Type: ptr.To(corev1.HostPathType("")),
+				Type: new(corev1.HostPathType("")),
 			},
 		},
 	}
@@ -137,7 +136,7 @@ func renderVolumeSoperatorOutputs() corev1.Volume {
 		VolumeSource: corev1.VolumeSource{
 			HostPath: &corev1.HostPathVolumeSource{
 				Path: consts.VolumeHostPathSoperatorOutputs,
-				Type: ptr.To(corev1.HostPathDirectoryOrCreate),
+				Type: new(corev1.HostPathDirectoryOrCreate),
 			},
 		},
 	}
@@ -154,7 +153,7 @@ func renderVolumeNvidia() corev1.Volume {
 		VolumeSource: corev1.VolumeSource{
 			HostPath: &corev1.HostPathVolumeSource{
 				Path: consts.VolumeMountPathNvidia,
-				Type: ptr.To(corev1.HostPathType("")),
+				Type: new(corev1.HostPathType("")),
 			},
 		},
 	}
@@ -165,7 +164,34 @@ func renderVolumeMountNvidia() corev1.VolumeMount {
 	return corev1.VolumeMount{
 		Name:             consts.VolumeNameNvidia,
 		MountPath:        consts.VolumeMountPathNvidia,
-		MountPropagation: ptr.To(corev1.MountPropagationHostToContainer),
+		MountPropagation: new(corev1.MountPropagationHostToContainer),
+	}
+}
+
+// renderVolumeNvidiaPersistenced renders [corev1.Volume] containing the runtime directory of nvidia-persistenced.
+//
+// The NVIDIA container runtime injects only the socket file, and that mount goes stale when the daemon recreates its
+// socket. When the directory comes from the host, the kernel drops the injected mount as soon as the host deletes the
+// old socket, and the new one is visible through the directory. The host must keep the directory across restarts.
+func renderVolumeNvidiaPersistenced() corev1.Volume {
+	return corev1.Volume{
+		Name: consts.VolumeNameNvidiaPersistenced,
+		VolumeSource: corev1.VolumeSource{
+			HostPath: &corev1.HostPathVolumeSource{
+				Path: consts.VolumeMountPathNvidiaPersistenced,
+				Type: new(corev1.HostPathDirectoryOrCreate),
+			},
+		},
+	}
+}
+
+// renderVolumeMountNvidiaPersistenced renders [corev1.VolumeMount] for the runtime directory of nvidia-persistenced.
+// It is writable because the container runtime creates the socket mountpoint in it when the driver runs in a container
+// and the host directory is empty. (i.e. on driverless clusters)
+func renderVolumeMountNvidiaPersistenced() corev1.VolumeMount {
+	return corev1.VolumeMount{
+		Name:      consts.VolumeNameNvidiaPersistenced,
+		MountPath: consts.VolumeMountPathNvidiaPersistenced,
 	}
 }
 
@@ -180,7 +206,7 @@ func renderVolumeBoot() corev1.Volume {
 		VolumeSource: corev1.VolumeSource{
 			HostPath: &corev1.HostPathVolumeSource{
 				Path: consts.VolumeMountPathBoot,
-				Type: ptr.To(corev1.HostPathType("")),
+				Type: new(corev1.HostPathType("")),
 			},
 		},
 	}
@@ -191,7 +217,7 @@ func renderVolumeMountBoot() corev1.VolumeMount {
 	return corev1.VolumeMount{
 		Name:             consts.VolumeNameBoot,
 		MountPath:        consts.VolumeMountPathBoot,
-		MountPropagation: ptr.To(corev1.MountPropagationHostToContainer),
+		MountPropagation: new(corev1.MountPropagationHostToContainer),
 	}
 }
 
@@ -248,7 +274,7 @@ func renderVolumeSysctl(clusterName string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: naming.BuildConfigMapSysctlName(clusterName),
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}
@@ -276,7 +302,7 @@ func renderVolumeSshdConfigs(sshdConfigMapName string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: sshdConfigMapName,
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}
@@ -299,7 +325,7 @@ func renderVolumePAMSlurmAdopt(clusterName string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: naming.BuildConfigMapPAMSlurmAdoptName(clusterName),
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}

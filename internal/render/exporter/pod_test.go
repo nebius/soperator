@@ -7,7 +7,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -30,7 +29,7 @@ func TestRenderPodTemplateSpec(t *testing.T) {
 				Image: "exporter-image:latest",
 			},
 			VolumeJail: slurmv1.NodeVolume{
-				VolumeSourceName: ptr.To(consts.VolumeNameJail),
+				VolumeSourceName: new(consts.VolumeNameJail),
 			},
 			ServiceAccountName: saName,
 		},

@@ -617,6 +617,8 @@ slurmNodes:
       command: []
       args: []
     # ConfigMap containing a custom sshd_config; empty uses the default configuration
+    # A custom sshd_config must contain "UsePAM yes" and must not set ChrootDirectory:
+    # SSH sessions enter the jail through a PAM module
     sshdConfigMapRefName: ""
     # Authorized keys required for SSH connection to Slurm login nodes
     sshRootPublicKeys:
@@ -857,9 +859,9 @@ images:
   sssd: "cr.nebius.cloud/soperator/sssd:2.9.4-1-68"
   populateJail: ""
   populateJailRepository: "cr.nebius.cloud/soperator/populate_jail"
-  populateJailTag: "6.0.0-slurm26.05.6-nebius-1"
+  populateJailTag: ""
   slurmdbd: ""
-  soperatorExporter: "cr.nebius.cloud/soperator/soperator-exporter:6.0.0-slurm26.05.6-nebius-1"
+  soperatorExporter: "cr.nebius.cloud/soperator/soperator-exporter:6.0.0-slurm26.05.6-nebius-1-build2"
   sConfigController: "cr.nebius.cloud/soperator/sconfigcontroller:6.0.0"
   nodeExporter: "cr.nebius.cloud/soperator-proxy-docker-io/prom/node-exporter:v1.10.2"
   mariaDB: "docker-registry1.mariadb.com/library/mariadb:12.1.2"

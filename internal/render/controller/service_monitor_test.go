@@ -5,7 +5,6 @@ import (
 
 	prometheusv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	"github.com/stretchr/testify/assert"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -39,7 +38,7 @@ func TestRenderServiceMonitor_DefaultEndpoints(t *testing.T) {
 		for i, ep := range got.Spec.Endpoints {
 			assert.Equal(t, "/metrics/"+allNativeMetricsEndpoints[i], ep.Path, "endpoint %d path", i)
 			assert.Equal(t, consts.ContainerNameSlurmctld, ep.Port, "endpoint %d port", i)
-			assert.Equal(t, ptr.To(prometheusv1.Scheme("http")), ep.Scheme, "endpoint %d scheme (lowercase per prom-operator schema)", i)
+			assert.Equal(t, new(prometheusv1.Scheme("http")), ep.Scheme, "endpoint %d scheme (lowercase per prom-operator schema)", i)
 			assert.Equal(t, prometheusv1.Duration("30s"), ep.Interval, "endpoint %d interval", i)
 			assert.Equal(t, prometheusv1.Duration("28s"), ep.ScrapeTimeout, "endpoint %d timeout", i)
 			if assert.Len(t, ep.MetricRelabelConfigs, 1, "endpoint %d default labeldrop", i) {

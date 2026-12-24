@@ -200,7 +200,7 @@ func TestLoginMemoryRolloutWithStaleCurrentRevision(t *testing.T) {
 	}
 }
 
-func memoryTestWorkload(hard bool) loginMemoryWorkload {
+func memoryTestWorkload() loginMemoryWorkload {
 	session := memoryTestSession()
 	result := loginMemoryWorkload{Before: session.Memory, After: memoryTestSession().Memory}
 	result.After.Events["high"]++
@@ -212,40 +212,55 @@ func memoryTestWorkload(hard bool) loginMemoryWorkload {
 		{Current: result.Allocation.Held.Current, HighEvents: result.After.Events["high"]},
 		{Current: result.Allocation.Held.Current, HighEvents: result.After.Events["high"], ElapsedSeconds: loginMemoryHold.Seconds()},
 	}
-	if hard {
-		result.ReturnCode = -9
-		result.After.Events["oom"]++
-		result.After.Events["oom_kill"]++
-		peak := loginMemoryMax
-		result.After.Peak = &peak
-	}
 	return result
 }
 
-func TestLoginMemoryWorkloads(t *testing.T) {
-	for _, hard := range []bool{false, true} {
-		result := memoryTestWorkload(hard)
-		require.NoError(t, validateLoginMemoryWorkload(result, hard))
-		result.TimedOut = true
-		require.Error(t, validateLoginMemoryWorkload(result, hard), "a watchdog SIGKILL must not count as an OOM kill")
-		result = memoryTestWorkload(hard)
-		result.Allocation.LimitBypassed = true
-		require.Error(t, validateLoginMemoryWorkload(result, hard))
-		result = memoryTestWorkload(hard)
-		result.After.Events = result.Before.Events
-		require.Error(t, validateLoginMemoryWorkload(result, hard))
-	}
-	result := memoryTestWorkload(false)
+func TestLoginMemoryHigh(t *testing.T) {
+	result := memoryTestWorkload()
+	require.NoError(t, validateLoginMemoryHigh(result))
+	result.TimedOut = true
+	require.Error(t, validateLoginMemoryHigh(result))
+	result = memoryTestWorkload()
+	result.Allocation.LimitBypassed = true
+	require.Error(t, validateLoginMemoryHigh(result))
+	result = memoryTestWorkload()
+	result.After.Events = result.Before.Events
+	require.Error(t, validateLoginMemoryHigh(result))
+	result = memoryTestWorkload()
 	result.After.Events["oom_kill"]++
-	require.Error(t, validateLoginMemoryWorkload(result, false))
-	result = memoryTestWorkload(true)
-	result.ReturnCode = 137
-	require.Error(t, validateLoginMemoryWorkload(result, true))
-	result = memoryTestWorkload(true)
-	*result.After.Peak = loginMemoryMax + 1
-	require.NoError(t, validateLoginMemoryWorkload(result, true), "the kernel permits transient memory.max overshoot")
+	require.Error(t, validateLoginMemoryHigh(result))
+}
+
+func TestLoginMemoryOOM(t *testing.T) {
+	before := memoryTestSession().Memory
+	after := memoryTestSession().Memory
+	after.Events["oom"]++
+	after.Events["oom_kill"]++
+	peak := loginMemoryMax + 1
+	after.Peak = &peak
+	result := loginMemoryHardObservation{Before: before, After: after, PID: 123, Exited: true}
+	require.NoError(t, validateLoginMemoryOOM(result, before.Cgroup), "the kernel permits transient memory.max overshoot")
 	result.After.Peak = nil
-	require.NoError(t, validateLoginMemoryWorkload(result, true))
+	require.NoError(t, validateLoginMemoryOOM(result, before.Cgroup))
+
+	for _, tc := range []struct {
+		name   string
+		change func(*loginMemoryHardObservation)
+	}{
+		{"allocator still running at timeout", func(r *loginMemoryHardObservation) { r.Exited = false }},
+		{"allocator reached ceiling", func(r *loginMemoryHardObservation) { r.UnexpectedExit = "reached ceiling" }},
+		{"allocator failed", func(r *loginMemoryHardObservation) { r.UnexpectedExit = "MemoryError" }},
+		{"unknown PID", func(r *loginMemoryHardObservation) { r.PID = 0 }},
+		{"different cgroup", func(r *loginMemoryHardObservation) { r.After.Cgroup = "/sys/fs/cgroup/users/user-1001" }},
+		{"process exited without OOM", func(r *loginMemoryHardObservation) { r.After.Events = r.Before.Events }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			observed := result
+			tc.change(&observed)
+			require.Error(t, validateLoginMemoryOOM(observed, before.Cgroup))
+		})
+	}
+	require.Error(t, validateLoginMemoryOOM(result, "/sys/fs/cgroup/users/user-1001"))
 }
 
 func TestLoginMemoryNeighborAndContainerCounters(t *testing.T) {
@@ -277,15 +292,15 @@ func TestLoginMemoryServicesDetectsKillsOutsideTarget(t *testing.T) {
 }
 
 func TestLoginMemoryHighUsesObservationWindow(t *testing.T) {
-	result := memoryTestWorkload(false)
+	result := memoryTestWorkload()
 	result.Allocation.Held.Current = loginMemoryHigh - 1024
 	result.Allocation.Samples[1].Current = result.Allocation.Held.Current
-	require.NoError(t, validateLoginMemoryWorkload(result, false), "later reclaim must not erase an observed threshold crossing")
+	require.NoError(t, validateLoginMemoryHigh(result), "later reclaim must not erase an observed threshold crossing")
 	result.Allocation.Samples[0].Current = loginMemoryHigh - 1024
-	require.Error(t, validateLoginMemoryWorkload(result, false), "require a sample proving the threshold crossing")
-	result = memoryTestWorkload(false)
+	require.Error(t, validateLoginMemoryHigh(result), "require a sample proving the threshold crossing")
+	result = memoryTestWorkload()
 	result.Allocation.HeldSeconds = loginMemoryHold.Seconds() - 0.01
-	require.Error(t, validateLoginMemoryWorkload(result, false))
+	require.Error(t, validateLoginMemoryHigh(result))
 }
 
 func TestLoginMemoryPythonInheritedSwapLimit(t *testing.T) {
@@ -334,7 +349,7 @@ with tempfile.TemporaryDirectory() as directory:
     scope["time"].monotonic = lambda: clock[0]
     scope["time"].sleep = sleep
     scope["emit"] = lambda result: captured.update(result)
-    scope["allocate"]("high", config)
+    scope["allocate_high"](config)
 assert captured["held_seconds"] >= 0.3 and len(captured["samples"]) >= 2, captured
 assert captured["samples"][0]["current"] > config.memory_high
 assert captured["held"]["current"] < config.memory_high and captured["sampled_peak"] > config.memory_high
@@ -361,7 +376,7 @@ with tempfile.TemporaryDirectory() as directory:
     scope["time"].monotonic = lambda: next(clock)
     scope["time"].sleep = lambda duration: None
     scope["emit"] = lambda result: captured.update(result)
-    scope["allocate"]("high", config)
+    scope["allocate_high"](config)
 assert captured["held_seconds"] >= 5, captured
 assert captured["samples"][-1]["elapsed_seconds"] >= 5, captured
 assert captured["samples"][-2]["elapsed_seconds"] < 5, captured
@@ -502,7 +517,7 @@ with tempfile.TemporaryDirectory() as directory:
 
 func TestLoginMemoryPythonWatchdogAndConfiguration(t *testing.T) {
 	runLoginMemoryPython(t, `import tempfile
-config = scope["parse_arguments"](["--memory-high", "64", "--memory-max", "128", "--held-bytes", "16", "--hold-seconds", "0.3", "--workload-timeout", "0.1", "hard"])
+config = scope["parse_arguments"](["--memory-high", "64", "--memory-max", "128", "--held-bytes", "16", "--hold-seconds", "0.3", "--workload-timeout", "0.1", "high"])
 captured = {}
 class Child:
     returncode = None
@@ -525,11 +540,11 @@ with tempfile.TemporaryDirectory() as directory:
     clock = iter([10.0, 10.2])
     scope["time"].monotonic = lambda: next(clock)
     scope["emit"] = lambda result: captured.update(result)
-    scope["workload"]("hard", config)
+    scope["workload_high"](config)
 assert captured["killed"] and captured["timed_out"] and captured["returncode"] == -9, captured
 child_config = scope["parse_arguments"](captured["arguments"][2:])
 assert child_config.memory_high == 64 and child_config.memory_max == 128 and child_config.held_bytes == 16
-assert child_config.workload_timeout == 0.1 and child_config.action == "allocate" and child_config.arguments == ["hard"]
+assert child_config.workload_timeout == 0.1 and child_config.action == "allocate-high" and not child_config.arguments
 `)
 }
 
@@ -547,9 +562,47 @@ with tempfile.TemporaryDirectory() as directory:
     scope["snapshot"] = lambda group: {"high": "64", "max": "128"}
     scope["subprocess"].Popen = start
     scope["emit"] = lambda result: captured.update(result)
-    scope["workload"]("high", config)
+    scope["workload_high"](config)
 assert not captured["timed_out"] and captured["returncode"] == 0
 assert len(captured["allocation"]["buffer"]) == 131072
+`)
+}
+
+func TestLoginMemoryPythonObservesHardLimitOutsideTarget(t *testing.T) {
+	runLoginMemoryPython(t, `import tempfile
+config = scope["parse_arguments"](["--memory-high", "64", "--memory-max", "128", "--held-bytes", "16", "--hold-seconds", "1", "--workload-timeout", "5", "observe-hard"])
+with tempfile.TemporaryDirectory() as temporary:
+    directory = pathlib.Path(temporary)
+    group = directory / "user-1002"
+    group.mkdir()
+    session = group / "sessions"
+    start = directory / "start"
+    scope["publish"](directory / "ready", {"pid": 42, "start_time": "12", "cgroup": str(group)})
+    (group / "memory.current").write_text("90")
+    scope["process_status"] = lambda pid: {"Uid": "1002 1002 1002 1002"}
+    scope["process_cgroup"] = lambda pid=None: session if pid == 42 else directory / "init"
+
+    def snapshot(target):
+        assert target == group
+        return {"high": "64", "max": "128", "current": 10, "events": {"oom_kill": int(start.exists())}}
+
+    running = iter([True, True, False])
+    scope["snapshot"] = snapshot
+    scope["process_running"] = lambda pid, start_time: next(running) if (pid, start_time) == (42, "12") else False
+    result = scope["observe_hard"](directory, start, group, session, 1002, config)
+    assert result["pid"] == 42 and result["exited"], result
+    assert result["before"]["events"]["oom_kill"] == 0, result
+    assert result["after"]["events"]["oom_kill"] == 1 and result["sampled_peak"] == 90, result
+
+    start.unlink()
+    scope["process_cgroup"] = lambda pid=None: session
+    try:
+        scope["observe_hard"](directory, start, group, session, 1002, config)
+    except AssertionError as error:
+        assert "observer is inside the tested cgroup" in str(error), error
+    else:
+        raise AssertionError("started without an external observer")
+    assert not start.exists()
 `)
 }
 
@@ -594,7 +647,8 @@ func TestLoginMemoryProbeCommandParameters(t *testing.T) {
 		timeout time.Duration
 	}{
 		{"high", loginMemoryHighTimeout},
-		{"hard", loginMemoryHardTimeout},
+		{"allocate-hard", loginMemoryHardTimeout},
+		{"observe-hard", loginMemoryHardTimeout},
 	} {
 		command := "python3() { printf '%s\\n' \"$@\"; }\n" + s.probeCommand(tc.action, "argument'with quote")
 		output, err := exec.CommandContext(t.Context(), "bash", "-c", command).CombinedOutput()
@@ -624,7 +678,7 @@ scope["user_cgroup"] = lambda: pathlib.Path("/unused")
 scope["snapshot"] = lambda group: {"high": "max", "max": "max"}
 scope["subprocess"].Popen = lambda *args, **kwargs: sys.exit("started unsafe workload")
 try:
-    scope["workload"]("hard", scope["parse_arguments"](["--memory-high", "64", "--memory-max", "128", "--held-bytes", "16", "--hold-seconds", "0.3", "--workload-timeout", "0.1", "hard"]))
+    scope["workload_high"](scope["parse_arguments"](["--memory-high", "64", "--memory-max", "128", "--held-bytes", "16", "--hold-seconds", "0.3", "--workload-timeout", "0.1", "high"]))
 except AssertionError:
     pass
 else:

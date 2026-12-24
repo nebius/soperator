@@ -6,4 +6,4 @@ version: "6.0.0"
 appVersion: "6.0.0"
 kubeVersion: ">=1.29.0-0"
 annotations:
-  slurm.nebius.ai/slurm-version: "26.05.6-nebius-1"
+  slurm.nebius.ai/slurm-version: "26.05.6-nebius-1-build2"

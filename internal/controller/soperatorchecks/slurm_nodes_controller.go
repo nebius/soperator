@@ -14,7 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -707,8 +706,8 @@ func (c *SlurmNodesController) drainSlurmNode(
 
 	resp, err := slurmAPIClient.SlurmV0044PostNodeWithResponse(ctx, slurmNodeName,
 		api.V0044UpdateNodeMsg{
-			Reason: ptr.To(string(reason)),
-			State:  ptr.To([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateDRAIN}),
+			Reason: new(string(reason)),
+			State:  new([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateDRAIN}),
 		},
 	)
 	if err != nil {
@@ -794,7 +793,7 @@ func (c *SlurmNodesController) undrainSlurmNode(
 	// Use State=UNDRAIN instead State=RESUME so that DOWN nodes don't become IDLE
 	resp, err := slurmAPIClient.SlurmV0044PostNodeWithResponse(ctx, slurmNodeName,
 		api.V0044UpdateNodeMsg{
-			State: ptr.To([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateUNDRAIN}),
+			State: new([]api.V0044UpdateNodeMsgState{api.V0044UpdateNodeMsgStateUNDRAIN}),
 		},
 	)
 	if err != nil {

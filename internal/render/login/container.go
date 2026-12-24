@@ -81,7 +81,7 @@ func renderContainerSshd(
 		LivenessProbe:  container.LivenessProbe,
 		ReadinessProbe: container.ReadinessProbe,
 		SecurityContext: &corev1.SecurityContext{
-			Privileged: ptr.To(true),
+			Privileged: new(true),
 			Capabilities: &corev1.Capabilities{
 				Add: []corev1.Capability{
 					consts.ContainerSecurityContextCapabilitySysAdmin,

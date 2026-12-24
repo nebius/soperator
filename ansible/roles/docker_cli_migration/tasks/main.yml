@@ -1,0 +1,33 @@
+---
+
+- name: Identify the installed Docker CLI package
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Check the replacement packages before removing Ubuntu Docker
+  ansible.builtin.apt:
+    name: "{{ docker_engine_packages + docker_engine_cli_plugins }}"
+    install_recommends: false
+    state: present
+  check_mode: true
+  changed_when: false
+  when:
+    - "'docker.io' in ansible_facts.packages"
+    - docker_engine_packages is defined
+    - not ansible_check_mode
+
+- name: Restore the original CLI in jails with the legacy Docker wrapper
+  ansible.builtin.command: mv /usr/bin/docker.real /usr/bin/docker
+  args:
+    removes: /usr/bin/docker.real
+
+# Ubuntu's plugins can own the same files as the Docker CE plugins.
+- name: Remove Ubuntu Docker and its conflicting plugins
+  ansible.builtin.apt:
+    name:
+      - docker.io
+      - docker-buildx
+      - docker-compose-v2
+    state: absent
+    policy_rc_d: 101
+  when: "'docker.io' in ansible_facts.packages"

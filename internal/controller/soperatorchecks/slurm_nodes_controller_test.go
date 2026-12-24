@@ -17,7 +17,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/ptr"
 	"nebius.ai/slurm-operator/internal/consts"
 	"nebius.ai/slurm-operator/internal/slurmapi"
 	slurmapifake "nebius.ai/slurm-operator/internal/slurmapi/fake"
@@ -53,7 +52,7 @@ func Test_SlurmNodesController_findDegradedNodes(t *testing.T) {
 					States: map[api.V0044NodeState]struct{}{
 						api.V0044NodeStateDRAIN: {},
 					},
-					Reason: ptr.To(slurmapi.NodeReason{
+					Reason: new(slurmapi.NodeReason{
 						Reason:    fmt.Sprintf("%s: extra", consts.SlurmNodeReasonKillTaskFailed),
 						ChangedAt: time.Date(2024, time.March, 1, 1, 1, 1, 1, time.UTC),
 					}),
@@ -72,7 +71,7 @@ func Test_SlurmNodesController_findDegradedNodes(t *testing.T) {
 						States: map[api.V0044NodeState]struct{}{
 							api.V0044NodeStateDRAIN: {},
 						},
-						Reason: ptr.To(slurmapi.NodeReason{
+						Reason: new(slurmapi.NodeReason{
 							Reason:         consts.SlurmNodeReasonKillTaskFailed,
 							OriginalReason: fmt.Sprintf("%s: extra", consts.SlurmNodeReasonKillTaskFailed),
 							ChangedAt:      time.Date(2024, time.March, 1, 1, 1, 1, 1, time.UTC),
@@ -97,7 +96,7 @@ func Test_SlurmNodesController_findDegradedNodes(t *testing.T) {
 					States: map[api.V0044NodeState]struct{}{
 						api.V0044NodeStateDRAIN: {},
 					},
-					Reason: ptr.To(slurmapi.NodeReason{
+					Reason: new(slurmapi.NodeReason{
 						Reason:    maintenanceDrainReason(consts.SlurmNodeMaintenanceKindNVLGroup),
 						ChangedAt: time.Date(2024, time.March, 1, 1, 1, 1, 1, time.UTC),
 					}),
@@ -115,7 +114,7 @@ func Test_SlurmNodesController_findDegradedNodes(t *testing.T) {
 						States: map[api.V0044NodeState]struct{}{
 							api.V0044NodeStateDRAIN: {},
 						},
-						Reason: ptr.To(slurmapi.NodeReason{
+						Reason: new(slurmapi.NodeReason{
 							Reason:         consts.SlurmNodeReasonNodeReplacement,
 							OriginalReason: maintenanceDrainReason(consts.SlurmNodeMaintenanceKindNVLGroup),
 							ChangedAt:      time.Date(2024, time.March, 1, 1, 1, 1, 1, time.UTC),
@@ -149,7 +148,7 @@ func Test_SlurmNodesController_findDegradedNodes(t *testing.T) {
 					States: map[api.V0044NodeState]struct{}{
 						api.V0044NodeStateIDLE: {},
 					},
-					Reason: ptr.To(slurmapi.NodeReason{
+					Reason: new(slurmapi.NodeReason{
 						Reason:    consts.SlurmNodeReasonKillTaskFailed,
 						ChangedAt: time.Date(2024, time.March, 1, 1, 1, 1, 1, time.UTC),
 					}),
@@ -326,7 +325,7 @@ func TestSlurmNodesController_Reconcile_downDrainedWorkerStaysOutOfMaintenance(t
 	slurmNode.Reason.Reason = slurmNode.Reason.OriginalReason
 	// findDegradedNodes rewrites the listed reason in place, so each listing gets its own copy.
 	secondListing := slurmNode
-	secondListing.Reason = ptr.To(*slurmNode.Reason)
+	secondListing.Reason = new(*slurmNode.Reason)
 	apiClient, found := controller.slurmAPIClients.GetClient(slurmClusterName)
 	require.True(t, found)
 	slurmClient := apiClient.(*slurmapifake.MockClient)
@@ -360,23 +359,23 @@ func TestHardwareIssuesMessage(t *testing.T) {
 			name: "drain reason and comment",
 			node: slurmapi.Node{
 				Comment: "GPU 3: Xid 79",
-				Reason:  ptr.To(slurmapi.NodeReason{Reason: "[node_problem]", OriginalReason: "[node_problem] gpu_health_check: failed [hc_program]"}),
+				Reason:  new(slurmapi.NodeReason{Reason: "[node_problem]", OriginalReason: "[node_problem] gpu_health_check: failed [hc_program]"}),
 			},
 			want: "[node_problem] gpu_health_check: failed [hc_program]; GPU 3: Xid 79",
 		},
 		{
 			name: "drain reason without comment",
-			node: slurmapi.Node{Reason: ptr.To(slurmapi.NodeReason{OriginalReason: "[node_problem] gpu_health_check: failed"})},
+			node: slurmapi.Node{Reason: new(slurmapi.NodeReason{OriginalReason: "[node_problem] gpu_health_check: failed"})},
 			want: "[node_problem] gpu_health_check: failed",
 		},
 		{
 			name: "well-known reason when the original is missing",
-			node: slurmapi.Node{Reason: ptr.To(slurmapi.NodeReason{Reason: "[hardware_problem]"})},
+			node: slurmapi.Node{Reason: new(slurmapi.NodeReason{Reason: "[hardware_problem]"})},
 			want: "[hardware_problem]",
 		},
 		{
 			name: "comment only",
-			node: slurmapi.Node{Comment: "gpu health check failed", Reason: ptr.To(slurmapi.NodeReason{})},
+			node: slurmapi.Node{Comment: "gpu health check failed", Reason: new(slurmapi.NodeReason{})},
 			want: "gpu health check failed",
 		},
 		{
@@ -386,7 +385,7 @@ func TestHardwareIssuesMessage(t *testing.T) {
 		},
 		{
 			name: "long reason is capped",
-			node: slurmapi.Node{Reason: ptr.To(slurmapi.NodeReason{OriginalReason: strings.Repeat("x", MaxMessageLength+10)})},
+			node: slurmapi.Node{Reason: new(slurmapi.NodeReason{OriginalReason: strings.Repeat("x", MaxMessageLength+10)})},
 			want: strings.Repeat("x", MaxMessageLength),
 		},
 	}
@@ -595,7 +594,7 @@ func TestSlurmNodesController_processSetUnhealthy_reassignedInstanceUndrains(t *
 		Name:       "worker-0",
 		InstanceID: k8sNode.Name,
 		Comment:    "stale hardware issue comment",
-		Reason: ptr.To(slurmapi.NodeReason{
+		Reason: new(slurmapi.NodeReason{
 			ChangedAt: drainTime,
 		}),
 	})
@@ -672,7 +671,7 @@ func TestSlurmNodesController_processSetUnhealthy_missingWorkerPodFallsBackToSet
 		Name:       "worker-0",
 		InstanceID: k8sNode.Name,
 		Comment:    "gpu health check failed",
-		Reason: ptr.To(slurmapi.NodeReason{
+		Reason: new(slurmapi.NodeReason{
 			ChangedAt: drainTime,
 		}),
 	})
@@ -742,7 +741,7 @@ func TestSlurmNodesController_processSetUnhealthy_missingWorkerPodUndrainsWhenCu
 		Name:       "worker-0",
 		InstanceID: k8sNode.Name,
 		Comment:    "gpu health check failed",
-		Reason: ptr.To(slurmapi.NodeReason{
+		Reason: new(slurmapi.NodeReason{
 			ChangedAt: drainTime,
 		}),
 	})
@@ -809,7 +808,7 @@ func newSlurmNodesControllerForUnhealthyTest(
 		node.Name = fmt.Sprintf("worker-%d", i)
 		node.InstanceID = k8sNode.Name
 		node.Comment = "gpu health check failed"
-		node.Reason = ptr.To(slurmapi.NodeReason{
+		node.Reason = new(slurmapi.NodeReason{
 			OriginalReason: "[node_problem] gpu health check failed: failed",
 			ChangedAt:      drainTime,
 		})

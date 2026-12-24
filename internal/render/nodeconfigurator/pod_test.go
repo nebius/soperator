@@ -3,8 +3,6 @@ package nodeconfigurator
 import (
 	"testing"
 
-	"k8s.io/utils/ptr"
-
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
 )
 
@@ -35,14 +33,14 @@ func TestRenderPodSpecHostUsers(t *testing.T) {
 				Rebooter: slurmv1alpha1.Rebooter{
 					Enabled: true,
 					PodConfig: slurmv1alpha1.PodConfig{
-						HostUsers: ptr.To(false),
+						HostUsers: new(false),
 					},
 				},
 				CustomContainer: slurmv1alpha1.CustomContainer{
 					Enabled: false,
 				},
 			},
-			expectedHostUsers: ptr.To(false),
+			expectedHostUsers: new(false),
 		},
 		{
 			name: "rebooter enabled with HostUsers true",
@@ -50,14 +48,14 @@ func TestRenderPodSpecHostUsers(t *testing.T) {
 				Rebooter: slurmv1alpha1.Rebooter{
 					Enabled: true,
 					PodConfig: slurmv1alpha1.PodConfig{
-						HostUsers: ptr.To(true),
+						HostUsers: new(true),
 					},
 				},
 				CustomContainer: slurmv1alpha1.CustomContainer{
 					Enabled: false,
 				},
 			},
-			expectedHostUsers: ptr.To(true),
+			expectedHostUsers: new(true),
 		},
 		{
 			name: "sleep container enabled with HostUsers nil",
@@ -83,11 +81,11 @@ func TestRenderPodSpecHostUsers(t *testing.T) {
 				CustomContainer: slurmv1alpha1.CustomContainer{
 					Enabled: true,
 					PodConfig: slurmv1alpha1.PodConfig{
-						HostUsers: ptr.To(false),
+						HostUsers: new(false),
 					},
 				},
 			},
-			expectedHostUsers: ptr.To(false),
+			expectedHostUsers: new(false),
 		},
 		{
 			name: "sleep container enabled with HostUsers true",
@@ -98,11 +96,11 @@ func TestRenderPodSpecHostUsers(t *testing.T) {
 				CustomContainer: slurmv1alpha1.CustomContainer{
 					Enabled: true,
 					PodConfig: slurmv1alpha1.PodConfig{
-						HostUsers: ptr.To(true),
+						HostUsers: new(true),
 					},
 				},
 			},
-			expectedHostUsers: ptr.To(true),
+			expectedHostUsers: new(true),
 		},
 	}
 
@@ -140,17 +138,17 @@ func TestGetHostUsers(t *testing.T) {
 				Rebooter: slurmv1alpha1.Rebooter{
 					Enabled: true,
 					PodConfig: slurmv1alpha1.PodConfig{
-						HostUsers: ptr.To(true),
+						HostUsers: new(true),
 					},
 				},
 				CustomContainer: slurmv1alpha1.CustomContainer{
 					Enabled: false,
 					PodConfig: slurmv1alpha1.PodConfig{
-						HostUsers: ptr.To(false),
+						HostUsers: new(false),
 					},
 				},
 			},
-			expectedHostUsers: ptr.To(true),
+			expectedHostUsers: new(true),
 		},
 		{
 			name: "sleep container enabled returns sleep container HostUsers",
@@ -158,17 +156,17 @@ func TestGetHostUsers(t *testing.T) {
 				Rebooter: slurmv1alpha1.Rebooter{
 					Enabled: false,
 					PodConfig: slurmv1alpha1.PodConfig{
-						HostUsers: ptr.To(true),
+						HostUsers: new(true),
 					},
 				},
 				CustomContainer: slurmv1alpha1.CustomContainer{
 					Enabled: true,
 					PodConfig: slurmv1alpha1.PodConfig{
-						HostUsers: ptr.To(false),
+						HostUsers: new(false),
 					},
 				},
 			},
-			expectedHostUsers: ptr.To(false),
+			expectedHostUsers: new(false),
 		},
 	}
 

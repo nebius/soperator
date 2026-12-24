@@ -13,8 +13,8 @@ func TestWorkloadImagesByUbuntuVersion(t *testing.T) {
 		neubuntuTag     string
 		trainingDiagTag string
 	}{
-		{"omitted", "", "noble-20261204091019", "13.0.3-ubuntu24.04-20261202110354"},
-		{"Noble", "24.04", "noble-20261204091019", "13.0.3-ubuntu24.04-20261202110354"},
+		{"omitted", "", "noble-20261217100820", "13.4.3-ubuntu24.04-20261217145711"},
+		{"Noble", "24.04", "noble-20261217100820", "13.4.3-ubuntu24.04-20261217145711"},
 		{"Resolute", "26.04", "resolute-20261204091019", "13.5.0-ubuntu26.04-20261202110354"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

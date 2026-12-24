@@ -39,7 +39,9 @@ type NodeSetInfo struct {
 	HasGPU        bool
 	DockerEnabled bool
 	// Ephemeral NodeSets power their workers up and down on demand.
-	Ephemeral       bool
+	Ephemeral bool
+	// AutoResume lets Slurm power up a powered-down worker for a job.
+	AutoResume      bool
 	Phase           string
 	SlurmdResources corev1.ResourceList
 	JailSubMounts   []JailSubMountInfo
@@ -289,6 +291,7 @@ func (c *KubectlClient) NodeSets(ctx context.Context, clusterName string) ([]Nod
 			HasGPU:          nodeSet.Spec.GPU.Enabled,
 			DockerEnabled:   nodeSet.Spec.Docker.Enabled == nil || *nodeSet.Spec.Docker.Enabled,
 			Ephemeral:       nodeSet.Spec.EphemeralNodes != nil && *nodeSet.Spec.EphemeralNodes,
+			AutoResume:      nodeSet.Spec.NodeConfig.AutoResume == nil || *nodeSet.Spec.NodeConfig.AutoResume,
 			Phase:           nodeSet.Status.Phase,
 			SlurmdResources: nodeSet.Spec.Slurmd.Resources,
 			JailSubMounts:   jailSubMountInfos(nodeSet.Spec.Slurmd.Volumes.JailSubMounts),

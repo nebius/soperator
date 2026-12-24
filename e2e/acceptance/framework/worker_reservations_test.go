@@ -515,3 +515,47 @@ func TestAcquisitionMissingNodeRecordHonorsBudget(t *testing.T) {
 		require.NoError(t, FinishWorkerReservation(ctx, runtime))
 	})
 }
+
+func TestReservationCandidatesLeaveParkedWorkersToNamedAllocations(t *testing.T) {
+	runtime := newReservationRuntime()
+	runtime.authority.states = map[string]string{
+		"worker-0":        "IDLE",
+		"worker-manual-0": "IDLE+CLOUD",
+		"worker-manual-1": "IDLE+CLOUD+POWERED_DOWN",
+		"worker-auto-0":   "IDLE+CLOUD+POWERED_DOWN",
+	}
+	runtime.authority.nodeSets = `{"items":[
+		{"metadata":{"name":"worker"},"spec":{"replicas":1}},
+		{"metadata":{"name":"worker-manual"},"spec":{"replicas":2,"ephemeralNodes":true,"nodeConfig":{"autoResume":false}}},
+		{"metadata":{"name":"worker-auto"},"spec":{"replicas":1,"ephemeralNodes":true,"nodeConfig":{"autoResume":true}}}]}`
+	manager := NewReservationManager()
+	ctx := WithWorkerReservation(t.Context(), manager, "parked")
+	r := workerReservationFromContext(ctx)
+	r.backend = &slurmReservations{runtime: runtime, hosts: &manager.hosts}
+	selector := NewWorkerSelector(NewKubectlClient(runtime), NewSlurmClient(runtime), "soperator")
+	usable := func(discovery workerDiscovery) (order, usable []string) {
+		for _, candidate := range discovery.candidates {
+			order = append(order, candidate.worker.Name)
+			if candidate.usable() {
+				usable = append(usable, candidate.worker.Name)
+			}
+		}
+		return order, usable
+	}
+
+	discovery, err := selector.reservationCandidates(ctx, WorkerRequirements{Count: 3}, false)
+	require.NoError(t, err)
+	assert.Equal(t, 3, discovery.configured, "the parked worker is not capacity")
+	assert.Equal(t, 4, discovery.replicas, "availability reports count every worker")
+	order, available := usable(discovery)
+	assert.Equal(t, []string{"worker-0", "worker-manual-0", "worker-auto-0", "worker-manual-1"}, order, "powered-up workers come first")
+	assert.Equal(t, []string{"worker-0", "worker-manual-0", "worker-auto-0"}, available)
+
+	_, err = selector.reservationCandidates(ctx, WorkerRequirements{Count: 4}, false)
+	assert.True(t, IsInsufficientWorkers(err))
+
+	discovery, err = selector.reservationCandidates(ctx, WorkerRequirements{Count: 1, Names: []string{"worker-manual-1"}}, false)
+	require.NoError(t, err)
+	_, available = usable(discovery)
+	assert.Equal(t, []string{"worker-manual-1"}, available, "a named allocation may take a parked worker")
+}

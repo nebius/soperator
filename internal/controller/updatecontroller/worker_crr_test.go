@@ -13,7 +13,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -70,7 +69,7 @@ func TestWorkerCRRPersistsRecoveryBeforeCreateAndReusesRequestOnRetry(t *testing
 			require.Equal(t, pod.Name, request.Spec.PodName)
 			require.Len(t, request.Spec.Containers, 1)
 			require.Equal(t, consts.ContainerNameSlurmd, request.Spec.Containers[0].Name)
-			require.Equal(t, ptr.To(int64(300)), request.Spec.ActiveDeadlineSeconds)
+			require.Equal(t, new(int64(300)), request.Spec.ActiveDeadlineSeconds)
 			require.Nil(t, request.Spec.TTLSecondsAfterFinished)
 			if request.Spec.Strategy != nil {
 				require.False(t, request.Spec.Strategy.ForceRecreate)
@@ -130,7 +129,7 @@ func TestWorkerCRRRequiresTerminalRequestAndFreshSlurmRegistration(t *testing.T)
 			require.NoError(t, r.Get(t.Context(), client.ObjectKey{Namespace: pod.Namespace, Name: pod.Annotations[consts.AnnotationSoperatorWorkerRecoveryRequest]}, request))
 			request.Status.Phase = tt.phase
 			if tt.phase == kruisev1a1.ContainerRecreateRequestCompleted {
-				request.Status.CompletionTime = ptr.To(metav1.Now())
+				request.Status.CompletionTime = new(metav1.Now())
 				request.Status.ContainerRecreateStates = []kruisev1a1.ContainerRecreateRequestContainerRecreateState{{Name: consts.ContainerNameSlurmd, Phase: kruisev1a1.ContainerRecreateRequestSucceeded}}
 				if tt.failed {
 					request.Status.ContainerRecreateStates[0].Phase = kruisev1a1.ContainerRecreateRequestFailed
@@ -270,7 +269,7 @@ func TestWorkerCRRControllerKeepsUnhealthyWorkerProtected(t *testing.T) {
 			requireWorkerCounts(t, f, map[string]int{"waiting_for_node_replacement": 1})
 
 			request.Status.Phase = kruisev1a1.ContainerRecreateRequestCompleted
-			request.Status.CompletionTime = ptr.To(metav1.Now())
+			request.Status.CompletionTime = new(metav1.Now())
 			request.Status.ContainerRecreateStates = []kruisev1a1.ContainerRecreateRequestContainerRecreateState{{Name: consts.ContainerNameSlurmd, Phase: kruisev1a1.ContainerRecreateRequestSucceeded}}
 			if tt.failed {
 				request.Status.ContainerRecreateStates[0].Phase = kruisev1a1.ContainerRecreateRequestFailed
@@ -390,7 +389,7 @@ func testWorkerCRRRecovery(t *testing.T) (*RollingUpdateReconciler, *corev1.Pod,
 	node := &slurmapi.Node{
 		Name: pod.Name, States: nodeStates(api.V0044NodeStateDOWN, api.V0044NodeStateDRAIN, api.V0044NodeStateREBOOTISSUED),
 		Reason: &slurmapi.NodeReason{Reason: "[node_problem] GPU failure"}, NextStateAfterReboot: []api.V0044NodeNextStateAfterReboot{api.V0044NodeNextStateAfterRebootINVALID},
-		AllocCPUs: ptr.To(int32(0)), AllocMemoryMB: ptr.To(int64(0)),
+		AllocCPUs: new(int32(0)), AllocMemoryMB: new(int64(0)),
 	}
 	return r, &pod, node
 }
@@ -411,7 +410,7 @@ func newTestWorkerCRRFixture(t *testing.T) (*metricFixture, *slurmapifake.MockCl
 		WithStatusSubresource(&corev1.Pod{}, &kruisev1a1.ContainerRecreateRequest{}).Build())
 	f.nodes[0].States = nodeStates(api.V0044NodeStateDOWN, api.V0044NodeStateDRAIN, api.V0044NodeStateREBOOTISSUED)
 	f.nodes[0].NextStateAfterReboot = []api.V0044NodeNextStateAfterReboot{api.V0044NodeNextStateAfterRebootINVALID}
-	f.nodes[0].AllocCPUs, f.nodes[0].AllocMemoryMB = ptr.To(int32(0)), ptr.To(int64(0))
+	f.nodes[0].AllocCPUs, f.nodes[0].AllocMemoryMB = new(int32(0)), new(int64(0))
 
 	return f, slurm
 }
@@ -430,7 +429,7 @@ func startTestWorkerCRRRecovery(t *testing.T) (*metricFixture, *slurmapifake.Moc
 func completeTestWorkerCRR(t *testing.T, f *metricFixture, request *kruisev1a1.ContainerRecreateRequest) {
 	t.Helper()
 	request.Status.Phase = kruisev1a1.ContainerRecreateRequestCompleted
-	request.Status.CompletionTime = ptr.To(metav1.Now())
+	request.Status.CompletionTime = new(metav1.Now())
 	request.Status.ContainerRecreateStates = []kruisev1a1.ContainerRecreateRequestContainerRecreateState{{Name: consts.ContainerNameSlurmd, Phase: kruisev1a1.ContainerRecreateRequestSucceeded}}
 	require.NoError(t, f.r.Status().Update(t.Context(), request))
 	f.pod(t, func(pod *corev1.Pod) { pod.Status.ContainerStatuses[0].ContainerID = "containerd://restarted" })

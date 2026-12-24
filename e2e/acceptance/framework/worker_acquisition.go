@@ -1,6 +1,7 @@
 package framework
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -29,47 +30,100 @@ type WorkerRequirements struct {
 // Acquire waits for and reserves a complete allocation in an explicit ownership
 // scope. Snapshot selectors remain read-only and do not establish ownership.
 func (s *WorkerSelector) Acquire(ctx context.Context, needs WorkerRequirements) ([]WorkerInfo, error) {
-	return s.acquire(ctx, needs, false)
+	needs.Names = slices.Clone(needs.Names)
+	return s.acquire(ctx, func(context.Context) ([]WorkerRequirements, error) {
+		return []WorkerRequirements{needs}, nil
+	}, false, nil)
+}
+
+// AcquireAny refreshes ordered alternatives on each retry and reserves the first
+// complete available set. The optional eligible check runs only for an available
+// set, before reservation creation; false rejects unsupported topology. Capture
+// assertion baselines after acquisition, since these read-only checks can race.
+func (s *WorkerSelector) AcquireAny(
+	ctx context.Context,
+	alternatives func(context.Context) ([]WorkerRequirements, error),
+	eligible func(context.Context, WorkerRequirements) (bool, error),
+) ([]WorkerInfo, error) {
+	return s.acquire(ctx, alternatives, false, eligible)
 }
 
 // AcquireAllPoweredUp reserves every powered-up worker of kind before health
 // observations. It refreshes the footprint while waiting for busy or leased
 // workers, and fails on unhealthy workers without another reservation owner.
 func (s *WorkerSelector) AcquireAllPoweredUp(ctx context.Context, kind string) ([]WorkerInfo, error) {
-	return s.acquire(ctx, WorkerRequirements{Kind: kind, Idle: true}, true)
+	return s.acquire(ctx, func(context.Context) ([]WorkerRequirements, error) {
+		return []WorkerRequirements{{Kind: kind, Idle: true}}, nil
+	}, true, nil)
 }
 
-func (s *WorkerSelector) acquire(ctx context.Context, needs WorkerRequirements, allPoweredUp bool) ([]WorkerInfo, error) {
+func (s *WorkerSelector) acquire(
+	ctx context.Context,
+	alternatives func(context.Context) ([]WorkerRequirements, error),
+	allPoweredUp bool,
+	eligible func(context.Context, WorkerRequirements) (bool, error),
+) ([]WorkerInfo, error) {
 	reservation := workerReservationFromContext(ctx)
 	if reservation == nil {
 		return nil, fmt.Errorf("reserve workers: an ownership scope is required")
 	}
-	if needs.Count < 1 && !allPoweredUp {
-		return nil, fmt.Errorf("reserve workers: invalid count %d", needs.Count)
-	}
-	if kind := strings.ToUpper(needs.Kind); kind != "" && kind != "CPU" && kind != "GPU" {
-		return nil, fmt.Errorf("reserve workers: unsupported type %q", needs.Kind)
-	}
-	seen := make(map[string]bool, len(needs.Names))
-	for _, name := range needs.Names {
-		if !IsSlurmNodeName(name) || seen[name] {
-			return nil, fmt.Errorf("reserve workers: invalid or duplicate name %q", name)
-		}
-		seen[name] = true
-	}
-	if len(needs.Names) != 0 && len(needs.Names) < needs.Count {
-		return nil, fmt.Errorf("reserve workers: %d names cannot satisfy count %d", len(needs.Names), needs.Count)
-	}
-	needs.Names = slices.Clone(needs.Names)
+	var selected WorkerRequirements
 	backend := &slurmReservations{runtime: s.slurm.runtime, hosts: &reservation.manager.hosts}
 	workers, err := reservation.acquire(ctx, backend, func(waitCtx context.Context) (workerDiscovery, error) {
-		return s.reservationCandidates(waitCtx, needs, allPoweredUp)
+		choices, err := alternatives(waitCtx)
+		if err != nil {
+			return workerDiscovery{}, err
+		}
+		for _, needs := range choices {
+			if err := validateWorkerRequirements(needs, allPoweredUp); err != nil {
+				return workerDiscovery{}, err
+			}
+		}
+		var pending *workerDiscovery
+		var insufficient error = &InsufficientWorkersError{Label: "eligible complete worker sets", Found: 0, Need: 1}
+		for _, needs := range choices {
+			observation, err := s.reservationCandidates(waitCtx, needs, allPoweredUp)
+			if IsInsufficientWorkers(err) {
+				insufficient = err
+				continue
+			}
+			if err != nil {
+				return workerDiscovery{}, err
+			}
+			var usable int
+			for _, candidate := range observation.candidates {
+				if candidate.usable() {
+					usable++
+				}
+			}
+			if usable < observation.count {
+				if pending == nil {
+					pending = &observation
+				}
+				continue
+			}
+			if eligible != nil {
+				ok, err := eligible(waitCtx, needs)
+				if err != nil {
+					return workerDiscovery{}, err
+				}
+				if !ok {
+					continue
+				}
+			}
+			selected = needs
+			return observation, nil
+		}
+		if pending != nil {
+			return *pending, nil
+		}
+		return workerDiscovery{}, insufficient
 	}, func(verifyCtx context.Context, workers []WorkerInfo) ([]WorkerInfo, error) {
 		nodes, err := s.slurm.NodeInfosNoRetries(verifyCtx, WorkerNames(workers))
 		if err != nil {
 			return nil, err
 		}
-		if err := recoveredWorkers(verifyCtx, s.slurm.runtime, nodes, workers, needs.Idle); err != nil {
+		if err := recoveredWorkers(verifyCtx, s.slurm.runtime, nodes, workers, selected.Idle); err != nil {
 			return nil, err
 		}
 		for i := range workers {
@@ -81,6 +135,26 @@ func (s *WorkerSelector) acquire(ctx context.Context, needs WorkerRequirements, 
 		s.slurm.runtime.Logf("Reserved workers %v for %s", WorkerNames(workers), reservation.name)
 	}
 	return workers, err
+}
+
+func validateWorkerRequirements(needs WorkerRequirements, allPoweredUp bool) error {
+	if needs.Count < 1 && !allPoweredUp {
+		return fmt.Errorf("reserve workers: invalid count %d", needs.Count)
+	}
+	if kind := strings.ToUpper(needs.Kind); kind != "" && kind != "CPU" && kind != "GPU" {
+		return fmt.Errorf("reserve workers: unsupported type %q", needs.Kind)
+	}
+	seen := make(map[string]bool, len(needs.Names))
+	for _, name := range needs.Names {
+		if !IsSlurmNodeName(name) || seen[name] {
+			return fmt.Errorf("reserve workers: invalid or duplicate name %q", name)
+		}
+		seen[name] = true
+	}
+	if len(needs.Names) != 0 && len(needs.Names) < needs.Count {
+		return fmt.Errorf("reserve workers: %d names cannot satisfy count %d", len(needs.Names), needs.Count)
+	}
+	return nil
 }
 
 // Reserve acquires every named worker for a custom selection. Record baselines
@@ -132,17 +206,30 @@ func (s *WorkerSelector) reservationCandidates(ctx context.Context, needs Worker
 	if needs.Docker {
 		snapshot = snapshot.WithDocker()
 	}
-	var configured int
+	// Parked workers are not capacity for a general allocation; a named allocation may still take them.
+	skipParked := !allPoweredUp && len(needs.Names) == 0
+	parked := make(map[string]int)
+	if skipParked {
+		for _, worker := range snapshot.Workers {
+			if worker.IsParked() {
+				parked[worker.NodeSetName]++
+			}
+		}
+	}
+	var configured, replicas int
 	for _, nodeSet := range snapshot.NodeSets {
 		if needs.NodeSet != "" && nodeSet.Name != needs.NodeSet ||
 			strings.EqualFold(needs.Kind, "CPU") && nodeSet.HasGPU ||
 			strings.EqualFold(needs.Kind, "GPU") && !nodeSet.HasGPU {
 			continue
 		}
+		available := max(0, nodeSet.Replicas-parked[nodeSet.Name])
 		if needs.SameNodeSet {
-			configured = max(configured, nodeSet.Replicas)
+			configured = max(configured, available)
+			replicas = max(replicas, nodeSet.Replicas)
 		} else {
-			configured += max(0, nodeSet.Replicas)
+			configured += available
+			replicas += max(0, nodeSet.Replicas)
 		}
 	}
 	if configured < max(1, needs.Count) {
@@ -154,6 +241,7 @@ func (s *WorkerSelector) reservationCandidates(ctx context.Context, needs Worker
 	}
 	if len(needs.Names) != 0 {
 		configured = min(configured, len(needs.Names))
+		replicas = min(replicas, len(needs.Names))
 	}
 	ready := observed.ready
 	var candidates []workerCandidate
@@ -184,8 +272,15 @@ func (s *WorkerSelector) reservationCandidates(ctx context.Context, needs Worker
 		if needs.Idle && (!worker.IsIdle() || worker.SlurmNode.HasStateFlag("COMPLETING")) {
 			candidate.reason = "worker is not active and idle"
 		}
+		if skipParked && worker.IsParked() {
+			candidate.reason = "worker is powered down without auto resume"
+		}
 		candidates = append(candidates, candidate)
 	}
+	// Powered-up workers first, so a job does not wait for a power up needlessly.
+	slices.SortStableFunc(candidates, func(a, b workerCandidate) int {
+		return cmp.Compare(powerUpRank(a.worker), powerUpRank(b.worker))
+	})
 	count := needs.Count
 	if allPoweredUp {
 		if discovered != configured {
@@ -199,7 +294,14 @@ func (s *WorkerSelector) reservationCandidates(ctx context.Context, needs Worker
 	if needs.SameNodeSet {
 		candidates = candidatesInOneNodeSet(candidates, snapshot.NodeSets, count)
 	}
-	return workerDiscovery{candidates: candidates, configured: configured, count: count}, nil
+	return workerDiscovery{candidates: candidates, configured: configured, replicas: replicas, count: count}, nil
+}
+
+func powerUpRank(worker WorkerInfo) int {
+	if worker.SlurmNode.IsReadyForImmediateWork() {
+		return 0
+	}
+	return 1
 }
 
 func candidatesInOneNodeSet(candidates []workerCandidate, nodeSets []NodeSetInfo, count int) []workerCandidate {

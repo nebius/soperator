@@ -10,7 +10,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	slurmv1alpha1 "nebius.ai/slurm-operator/api/v1alpha1"
@@ -336,12 +335,12 @@ func TestRenderSlurmSchedulingConfig(t *testing.T) {
 			}
 			cluster := &values.SlurmCluster{
 				SlurmConfig: slurmv1.SlurmConfig{
-					CompleteWait: ptr.To[int32](0),
-					MaxJobCount:  ptr.To[int32](100000),
-					MinJobAge:    ptr.To[int32](600),
+					CompleteWait: new(int32(0)),
+					MaxJobCount:  new(int32(100000)),
+					MinJobAge:    new(int32(600)),
 				},
 				NodeSets: []slurmv1alpha1.NodeSet{{Spec: slurmv1alpha1.NodeSetSpec{
-					Replicas: tt.replicas, EphemeralNodes: ptr.To(tt.ephemeral),
+					Replicas: tt.replicas, EphemeralNodes: new(tt.ephemeral),
 				}}},
 				CustomSlurmConfig: &custom,
 			}
@@ -393,7 +392,7 @@ func TestRenderSlurmSchedulingConfig(t *testing.T) {
 func TestRenderSlurmConfigMapWithLargeSuspendTime(t *testing.T) {
 	result := RenderConfigMapSlurmConfigs(&values.SlurmCluster{
 		SlurmConfig: slurmv1.SlurmConfig{
-			SuspendTime: ptr.To[int32](1000000000),
+			SuspendTime: new(int32(1000000000)),
 		},
 	})
 
@@ -405,7 +404,7 @@ func TestRenderSlurmConfigMapWithLargeSuspendTime(t *testing.T) {
 
 func TestRenderSlurmConfigMapResumeTimeout(t *testing.T) {
 	result := RenderConfigMapSlurmConfigs(&values.SlurmCluster{
-		SlurmConfig: slurmv1.SlurmConfig{ResumeTimeout: ptr.To[int32](3600)},
+		SlurmConfig: slurmv1.SlurmConfig{ResumeTimeout: new(int32(3600))},
 	})
 
 	slurmConfig := result.Data[consts.ConfigMapKeySlurmBaseConfig]
@@ -597,12 +596,12 @@ func TestRenderSlurmConfig_MetricsType(t *testing.T) {
 		},
 		{
 			name:        "Enabled=true renders MetricsType",
-			openMetrics: slurmv1.OpenMetrics{Enabled: ptr.To(true)},
+			openMetrics: slurmv1.OpenMetrics{Enabled: new(true)},
 			expectLine:  true,
 		},
 		{
 			name:        "Enabled=false omits MetricsType",
-			openMetrics: slurmv1.OpenMetrics{Enabled: ptr.To(false)},
+			openMetrics: slurmv1.OpenMetrics{Enabled: new(false)},
 			expectLine:  false,
 		},
 	}
@@ -640,7 +639,7 @@ func TestRenderPlugstack(t *testing.T) {
 		result := generateSpankConfig(&values.SlurmCluster{
 			PlugStackConfig: slurmv1.PlugStackConfig{
 				Pyxis: slurmv1.PluginConfigPyxis{
-					Required:     ptr.To(true),
+					Required:     new(true),
 					ImporterPath: "/opt/importer.sh",
 				},
 			},
@@ -653,8 +652,8 @@ func TestRenderPlugstack(t *testing.T) {
 		result := generateSpankConfig(&values.SlurmCluster{
 			PlugStackConfig: slurmv1.PlugStackConfig{
 				Pyxis: slurmv1.PluginConfigPyxis{
-					Required:      ptr.To(true),
-					UseSquashfuse: ptr.To(true),
+					Required:      new(true),
+					UseSquashfuse: new(true),
 					ImporterPath:  "/opt/importer.sh",
 				},
 			},
@@ -678,7 +677,7 @@ func TestRenderPlugstack(t *testing.T) {
 			PlugStackConfig: slurmv1.PlugStackConfig{
 				NcclDebug: slurmv1.PluginConfigNcclDebug{
 					Required:        true,
-					Enabled:         ptr.To(true),
+					Enabled:         new(true),
 					LogLevel:        "TRACE",
 					OutputToFile:    true,
 					OutputDirectory: "/tmp",
@@ -704,11 +703,11 @@ func TestRenderPlugstack(t *testing.T) {
 		result := generateSpankConfig(&values.SlurmCluster{
 			PlugStackConfig: slurmv1.PlugStackConfig{
 				NcclInspectorPreConf: slurmv1.PluginConfigNcclInspectorPreConf{
-					Required:                       ptr.To(true),
-					Enabled:                        ptr.To(true),
+					Required:                       new(true),
+					Enabled:                        new(true),
 					ProfilerPlugin:                 "/usr/lib/a.so",
 					DumpDir:                        "/tmp",
-					DumpVerbose:                    ptr.To(true),
+					DumpVerbose:                    new(true),
 					DumpThreadIntervalMicroseconds: 500,
 				},
 			},
@@ -860,7 +859,7 @@ func TestAddNodesToSlurmConfig(t *testing.T) {
 							},
 							NodeConfig: slurmv1alpha1.NodeConfig{
 								Features:   []string{"a", "b"},
-								AutoResume: ptr.To(true),
+								AutoResume: new(true),
 								Static:     "Gres=gpu:nvidia-a100:4 NodeCPUs=64 Boards=1 SocketsPerBoard=2 CoresPerSocket=32 ThreadsPerCode=1 Feature=c,d",
 							},
 						},
@@ -890,7 +889,7 @@ func TestAddNodesToSlurmConfig(t *testing.T) {
 								},
 							},
 							NodeConfig: slurmv1alpha1.NodeConfig{
-								AutoResume: ptr.To(false),
+								AutoResume: new(false),
 							},
 						},
 					},
@@ -919,8 +918,8 @@ func TestAddNodesToSlurmConfig(t *testing.T) {
 								},
 							},
 							NodeConfig: slurmv1alpha1.NodeConfig{
-								AutoResume:         ptr.To(false),
-								AutoSuspendSeconds: ptr.To[int32](0),
+								AutoResume:         new(false),
+								AutoSuspendSeconds: new(int32(0)),
 							},
 						},
 					},
@@ -949,7 +948,7 @@ func TestAddNodesToSlurmConfig(t *testing.T) {
 								},
 							},
 							NodeConfig: slurmv1alpha1.NodeConfig{
-								AutoSuspendSeconds: ptr.To[int32](600),
+								AutoSuspendSeconds: new(int32(600)),
 							},
 						},
 					},
@@ -978,7 +977,7 @@ func TestAddNodesToSlurmConfig(t *testing.T) {
 								},
 							},
 							NodeConfig: slurmv1alpha1.NodeConfig{
-								AutoSuspendSeconds: ptr.To[int32](0),
+								AutoSuspendSeconds: new(int32(0)),
 								Static:             `CPUs=4 SuspendTime = 600 suspendtime= 700 Boards=1 Reason="keep SuspendTime=600"`,
 							},
 						},
@@ -1066,7 +1065,7 @@ func TestAddNodesToSlurmConfig(t *testing.T) {
 								},
 							},
 							NodeConfig: slurmv1alpha1.NodeConfig{
-								AutoSuspendSeconds: ptr.To[int32](0),
+								AutoSuspendSeconds: new(int32(0)),
 								Static:             "feature=existing-license Feature = existing-license SuspendTime = 600 Feature=dropped State=DOWN CPUs=4\tFeature=existing-license",
 							},
 						},
@@ -1990,7 +1989,7 @@ NodeName=worker-h100-[0-3] AutoDetect=off Name=gpu Type=nvidia_h100 File=/dev/nv
 }
 
 func TestRenderSlurmConfigMapSuspendTimeout(t *testing.T) {
-	cluster := &values.SlurmCluster{SlurmConfig: slurmv1.SlurmConfig{SuspendTimeout: ptr.To[int32](300)}}
+	cluster := &values.SlurmCluster{SlurmConfig: slurmv1.SlurmConfig{SuspendTimeout: new(int32(300))}}
 	config := generateSlurmConfig(cluster).Render()
 	assert.Contains(t, config, "SuspendTimeout=300")
 	assert.Equal(t, 1, strings.Count(config, "SuspendTimeout="))

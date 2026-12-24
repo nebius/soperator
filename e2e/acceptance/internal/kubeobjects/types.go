@@ -185,6 +185,7 @@ type NodeSetSpec struct {
 	Replicas                    int32               `json:"replicas"`
 	EphemeralNodes              *bool               `json:"ephemeralNodes"`
 	InitialNumberEphemeralNodes int32               `json:"initialNumberEphemeralNodes"`
+	NodeConfig                  NodeSetNodeConfig   `json:"nodeConfig"`
 	GPU                         NodeSetGPUSpec      `json:"gpu"`
 	Docker                      NodeSetDockerSpec   `json:"docker"`
 	Slurmd                      NodeSetSlurmd       `json:"slurmd"`
@@ -211,6 +212,13 @@ type NodeVolumeMount struct {
 	VolumeClaimTemplateSpec *json.RawMessage     `json:"volumeClaimTemplateSpec"`
 }
 
+type NodeSetNodeConfig struct {
+	// AutoResume is on when unset: Soperator renders AutoResume=Off only for an explicit false.
+	AutoResume *bool `json:"autoResume"`
+	// AutoSuspendSeconds is the NodeSet's own SuspendTime; unset leaves the partition or global one.
+	AutoSuspendSeconds *int32 `json:"autoSuspendSeconds"`
+}
+
 type NodeSetGPUSpec struct {
 	Enabled bool `json:"enabled"`
 }
@@ -223,10 +231,18 @@ type NodeSetStatus struct {
 	Phase      string             `json:"phase"`
 	Replicas   int32              `json:"replicas"`
 	Conditions []metav1.Condition `json:"conditions"`
+	// AppliedPowerState identifies the NodeSetPowerState generation that the PowerStateReady condition describes.
+	AppliedPowerState *NodeSetAppliedPowerState `json:"appliedPowerState"`
+}
+
+type NodeSetAppliedPowerState struct {
+	Generation  int64   `json:"generation"`
+	ActiveNodes []int32 `json:"activeNodes"`
 }
 
 type NodeSetPowerState struct {
-	Spec NodeSetPowerStateSpec `json:"spec"`
+	Metadata ObjectMeta            `json:"metadata"`
+	Spec     NodeSetPowerStateSpec `json:"spec"`
 }
 
 type NodeSetPowerStateSpec struct {
@@ -248,6 +264,12 @@ type KruiseStatefulSetSpec struct {
 	Template        struct {
 		Metadata ObjectMeta `json:"metadata"`
 	} `json:"template"`
+	VolumeClaimTemplates []struct {
+		Metadata ObjectMeta `json:"metadata"`
+	} `json:"volumeClaimTemplates"`
+	PersistentVolumeClaimRetentionPolicy *struct {
+		WhenScaled string `json:"whenScaled"`
+	} `json:"persistentVolumeClaimRetentionPolicy"`
 }
 
 type ActiveCheckList struct {

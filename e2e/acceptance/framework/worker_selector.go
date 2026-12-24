@@ -238,6 +238,7 @@ func classifyWorkers(snapshot *WorkerSnapshot, workers []WorkerInfo) error {
 			}
 			classified.NodeSetName = nodeSet.Name
 			classified.HasGPU = nodeSet.HasGPU
+			classified.ManualPower = nodeSet.Ephemeral && !nodeSet.AutoResume
 			snapshot.WorkersByNodeSet[nodeSet.Name] = append(snapshot.WorkersByNodeSet[nodeSet.Name], classified)
 			if nodeSet.HasGPU {
 				snapshot.GPUWorkers = append(snapshot.GPUWorkers, classified)
@@ -267,12 +268,15 @@ func classifyWorkers(snapshot *WorkerSnapshot, workers []WorkerInfo) error {
 
 // PickWorkers randomly selects workers accepted by matches, distinguishing
 // unconfigured capacity from configured workers that are unavailable.
+// configured counts every worker of the NodeSets; parked workers in pool are
+// left out of it, as they are not capacity that a scenario can use. Powered-up
+// workers are preferred, so a job does not wait for a power up needlessly.
 func PickWorkers(pool []WorkerInfo, configured, count int, label string, matches func(WorkerInfo) bool) ([]WorkerInfo, error) {
 	if count < 1 {
 		return nil, fmt.Errorf("invalid %s count %d", label, count)
 	}
-	if configured < count {
-		return nil, &InsufficientWorkersError{Label: label, Found: configured, Need: count}
+	if available := AvailableCapacity(pool, configured); available < count {
+		return nil, &InsufficientWorkersError{Label: label, Found: available, Need: count}
 	}
 
 	usable := matchingWorkers(pool, matches)
@@ -280,14 +284,27 @@ func PickWorkers(pool []WorkerInfo, configured, count int, label string, matches
 		return nil, errors.New(WorkerAvailability(pool, configured, count, label, matches))
 	}
 
-	indices := rand.Perm(len(usable))[:count]
+	poweredUp := matchingWorkers(usable, func(worker WorkerInfo) bool { return worker.SlurmNode.IsReadyForImmediateWork() })
+	poweredDown := matchingWorkers(usable, func(worker WorkerInfo) bool { return !worker.SlurmNode.IsReadyForImmediateWork() })
 	out := make([]WorkerInfo, 0, count)
-	for _, i := range indices {
-		out = append(out, usable[i])
+	for _, group := range [][]WorkerInfo{poweredUp, poweredDown} {
+		for _, i := range rand.Perm(len(group)) {
+			if len(out) == count {
+				return out, nil
+			}
+			out = append(out, group[i])
+		}
 	}
 	return out, nil
 }
 
+// AvailableCapacity is the number of configured workers that a scenario can use: parked workers in
+// workers are left out.
+func AvailableCapacity(workers []WorkerInfo, configured int) int {
+	return max(0, configured-len(matchingWorkers(workers, WorkerInfo.IsParked)))
+}
+
+// requireAllWorkersUsable is strict: a parked worker is unavailable, because callers target every worker.
 func requireAllWorkersUsable(pool []WorkerInfo, configured int, label string) error {
 	if configured == len(pool) && len(matchingWorkers(pool, WorkerInfo.IsUsable)) == configured {
 		return nil
@@ -339,13 +356,21 @@ func desiredGPUWorkerCount(nodeSets []NodeSetInfo) int {
 // unavailable workers. A positive need includes the requested count.
 func WorkerAvailability(pool []WorkerInfo, configured, need int, label string, matches func(WorkerInfo) bool) string {
 	usable := matchingWorkers(pool, matches)
-	var problems []string
+	var problems, parked []string
 	for _, worker := range pool {
 		if matches(worker) {
 			continue
 		}
+		if worker.IsParked() {
+			parked = append(parked, worker.Name)
+			continue
+		}
 		problems = append(problems, fmt.Sprintf("%s state=%s reason=%s",
 			worker.Name, worker.SlurmNode.State, worker.SlurmNode.Reason))
+	}
+	if len(parked) > 0 {
+		sort.Strings(parked)
+		problems = append(problems, "powered down without auto resume: "+strings.Join(parked, ", "))
 	}
 	if missing := configured - len(pool); missing > 0 {
 		problems = append(problems, fmt.Sprintf("%d configured %s missing from Slurm", missing, label))

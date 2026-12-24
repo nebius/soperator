@@ -162,7 +162,7 @@ func (s *StaticWorkerPowerDown) powerDownSelectedWorker(ctx context.Context) err
 	s.powerDownAt = time.Now()
 	// Slurm ignores a repeated power down while the node is powering down, so a retry is safe.
 	if _, err := s.runtime.Controller().RunWithDefaultRetry(ctx,
-		staticPowerDownCommand(s.target.worker.Name)); err != nil {
+		slurmPowerCommand(powerActionDown, s.target.worker.Name)); err != nil {
 		return fmt.Errorf("power down Slurm node %s: %w", s.target.worker.Name, err)
 	}
 	return nil
@@ -352,18 +352,6 @@ func pickIdleStaticWorker(nodeSets []kubeobjects.NodeSet, workers []framework.Wo
 	return candidates[0], nil
 }
 
-func isIdleForPowerDown(node framework.SlurmNodeInfo) bool {
-	return node.IsReadyForImmediateWork() && node.HasStateFlag("IDLE") && !node.HasStateFlag("COMPLETING")
-}
-
-func isPoweringOrPoweredDown(node framework.SlurmNodeInfo) bool {
-	return node.HasStateFlag("POWERING_DOWN") || node.HasStateFlag("POWERED_DOWN")
-}
-
-func isPowerDownInProgress(node framework.SlurmNodeInfo) bool {
-	return node.HasStateFlag("POWER_DOWN") || node.HasStateFlag("POWERING_DOWN")
-}
-
 // checkStaticWorkerReturned accepts the worker once a new pod is ready and a fresh slurmd has
 // returned the node to service.
 func checkStaticWorkerReturned(
@@ -388,8 +376,4 @@ func checkStaticWorkerReturned(
 			node.Name, node.SlurmdStartTime.Format(time.RFC3339), target.worker.SlurmNode.SlurmdStartTime.Format(time.RFC3339))
 	}
 	return nil
-}
-
-func staticPowerDownCommand(worker string) string {
-	return "scontrol power down " + framework.ShellQuote(worker)
 }

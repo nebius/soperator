@@ -6,7 +6,6 @@ import (
 	mariadbv1alpha1 "github.com/mariadb-operator/mariadb-operator/v25/api/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 )
 
 func TestMariaDbReconciler_patch(t *testing.T) {
@@ -17,7 +16,7 @@ func TestMariaDbReconciler_patch(t *testing.T) {
 		},
 		Spec: mariadbv1alpha1.MariaDBSpec{
 			Image: "mariadb:old",
-			MyCnf: ptr.To("[mariadb]\ninnodb_buffer_pool_size=32768M"),
+			MyCnf: new("[mariadb]\ninnodb_buffer_pool_size=32768M"),
 		},
 	}
 	desired := &mariadbv1alpha1.MariaDB{
@@ -27,7 +26,7 @@ func TestMariaDbReconciler_patch(t *testing.T) {
 		},
 		Spec: mariadbv1alpha1.MariaDBSpec{
 			Image: "mariadb:new",
-			MyCnf: ptr.To("[mariadb]\ninnodb_buffer_pool_size=2048M"),
+			MyCnf: new("[mariadb]\ninnodb_buffer_pool_size=2048M"),
 		},
 	}
 

@@ -136,7 +136,7 @@ func renderVolumeLoginState() corev1.Volume {
 		Name: consts.VolumeNameLoginState,
 		VolumeSource: corev1.VolumeSource{
 			DownwardAPI: &corev1.DownwardAPIVolumeSource{
-				DefaultMode: ptr.To(int32(0444)),
+				DefaultMode: new(int32(0444)),
 				Items: []corev1.DownwardAPIVolumeFile{
 					{
 						Path: "announced-at",
@@ -175,7 +175,7 @@ func renderVolumeSshdConfigs(sshdConfigMapName string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: sshdConfigMapName,
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}
@@ -199,7 +199,7 @@ func renderVolumeUserIsolation(clusterName string) corev1.Volume {
 				LocalObjectReference: corev1.LocalObjectReference{
 					Name: naming.BuildConfigMapUserIsolationName(clusterName),
 				},
-				DefaultMode: ptr.To(common.DefaultFileMode),
+				DefaultMode: new(common.DefaultFileMode),
 			},
 		},
 	}
@@ -222,7 +222,7 @@ func renderVolumeServiceAccount() corev1.Volume {
 		Name: volumeNameServiceAccount,
 		VolumeSource: corev1.VolumeSource{
 			Projected: &corev1.ProjectedVolumeSource{
-				DefaultMode: ptr.To(int32(0400)),
+				DefaultMode: new(int32(0400)),
 				Sources: []corev1.VolumeProjection{
 					{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token"}},
 					{ConfigMap: &corev1.ConfigMapProjection{

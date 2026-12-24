@@ -149,16 +149,16 @@ tests:
           path: spec.k8sJobSpec.jobContainer.appArmorProfile
           value: unconfined
 
-  - it: should resolve NCCL tests version from map for CUDA 13.0.3
+  - it: should resolve NCCL tests version from map for CUDA 13.4.3
     documentSelector:
       path: metadata.name
       value: test-cluster-test-nccl-map-lookup-alt
     set:
       slurmClusterRefName: test-cluster
-      cudaVersion: "13.0.3"
+      cudaVersion: "13.4.3"
       ncclTestsVersion: ""
       ncclTestsVersions:
-        "13.0.3": "2.20.0"
+        "13.4.3": "2.20.0"
       images:
         k8sJob: "test-image:latest"
         sansible: "sansible-image:latest"
@@ -194,10 +194,10 @@ tests:
       value: test-cluster-test-nccl-flat-override
     set:
       slurmClusterRefName: test-cluster
-      cudaVersion: "13.0.3"
+      cudaVersion: "13.4.3"
       ncclTestsVersion: "2.99.0"
       ncclTestsVersions:
-        "13.0.3": "2.20.0"
+        "13.4.3": "2.20.0"
       images:
         k8sJob: "test-image:latest"
         sansible: "sansible-image:latest"
@@ -299,7 +299,7 @@ tests:
       cudaVersion: "99.0.0"
       ncclTestsVersion: ""
       ncclTestsVersions:
-        "13.0.3": "2.20.0"
+        "13.4.3": "2.20.0"
       images:
         k8sJob: "test-image:latest"
         sansible: "sansible-image:latest"

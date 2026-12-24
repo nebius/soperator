@@ -1,5 +1,5 @@
 ---
 
-gdrcopy_version_by_ubuntu_release:
-  noble: 2.5.1
-  resolute: 2.5-1
+gdrcopy_version_by_cuda:
+  "13.4.3": "2.6-1"
+  "13.5.0": "2.6-1"

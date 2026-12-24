@@ -21,7 +21,7 @@ func TestParseRunOptionsDefaults(t *testing.T) {
 	assert.Empty(t, opts.ScenarioPaths)
 	assert.Equal(t, "artifacts", opts.OutputDir)
 	assert.Equal(t, 8, opts.Concurrency)
-	assert.Equal(t, time.Hour, opts.WorkerAcquireTimeout)
+	assert.Equal(t, 90*time.Minute, opts.WorkerAcquireTimeout)
 }
 
 func TestParseRunOptionsExplicitValues(t *testing.T) {
@@ -131,9 +131,9 @@ func TestRunRequiresExplicitSubcommand(t *testing.T) {
 
 func TestRunResolvesScenarioAliasesBeforeVersionFiltering(t *testing.T) {
 	for _, selector := range []string{
-		"features/worker_rolling_update.feature:16",
-		"e2e/acceptance/features/worker_rolling_update.feature:16",
-		"/checkout/soperator/e2e/acceptance/features/worker_rolling_update.feature:16",
+		"features/worker_rolling_update.feature:15",
+		"e2e/acceptance/features/worker_rolling_update.feature:15",
+		"/checkout/soperator/e2e/acceptance/features/worker_rolling_update.feature:15",
 	} {
 		t.Run(selector, func(t *testing.T) {
 			err := Run(context.Background(), []string{

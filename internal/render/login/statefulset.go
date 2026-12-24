@@ -7,7 +7,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -122,7 +121,7 @@ func RenderStatefulSet(
 						},
 					},
 					RestartPolicy:                 corev1.RestartPolicyAlways,
-					TerminationGracePeriodSeconds: ptr.To(common.DefaultPodTerminationGracePeriodSeconds),
+					TerminationGracePeriodSeconds: new(common.DefaultPodTerminationGracePeriodSeconds),
 					SecurityContext:               &corev1.PodSecurityContext{},
 					SchedulerName:                 corev1.DefaultSchedulerName,
 					PriorityClassName:             login.PriorityClass,
@@ -150,8 +149,8 @@ func renderUpdateStrategy(login *values.SlurmLogin) (kruisev1b1.StatefulSetUpdat
 			RollingUpdate: &kruisev1b1.RollingUpdateStatefulSetStrategy{
 				MaxUnavailable:  &login.StatefulSet.MaxUnavailable,
 				PodUpdatePolicy: kruisev1b1.RecreatePodUpdateStrategyType,
-				Partition:       ptr.To(int32(0)),
-				MinReadySeconds: ptr.To(int32(0)),
+				Partition:       new(int32(0)),
+				MinReadySeconds: new(int32(0)),
 			},
 		}, nil
 	default:

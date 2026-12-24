@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/utils/ptr"
 )
 
 // ParseAppArmorProfile converts AppArmor profile string to corev1.AppArmorProfile
@@ -22,11 +21,11 @@ func ParseAppArmorProfile(profileStr string) *corev1.AppArmorProfile {
 		profileName := strings.TrimPrefix(profileStr, "localhost/")
 		return &corev1.AppArmorProfile{
 			Type:             corev1.AppArmorProfileTypeLocalhost,
-			LocalhostProfile: ptr.To(profileName),
+			LocalhostProfile: new(profileName),
 		}
 	}
 	return &corev1.AppArmorProfile{
 		Type:             corev1.AppArmorProfileTypeLocalhost,
-		LocalhostProfile: ptr.To(profileStr),
+		LocalhostProfile: new(profileStr),
 	}
 }

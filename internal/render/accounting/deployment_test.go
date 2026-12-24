@@ -8,7 +8,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
@@ -138,12 +137,12 @@ func TestRenderDeploymentIdentityResolution(t *testing.T) {
 			assert.Equal(t, controller.ContainerSSSD.CustomEnv, sssd.Env)
 			assert.Equal(t, controller.ContainerSSSD.Resources, sssd.Resources.Requests)
 			assert.Equal(t, controller.ContainerSSSD.ReadinessProbe, sssd.ReadinessProbe)
-			assert.Equal(t, ptr.To(corev1.ContainerRestartPolicyAlways), sssd.RestartPolicy)
+			assert.Equal(t, new(corev1.ContainerRestartPolicyAlways), sssd.RestartPolicy)
 			assert.Contains(t, slurmdbd.Env, corev1.EnvVar{Name: "SOPERATOR_SSSD_ENABLED", Value: "true"})
 			require.NotNil(t, volumes[consts.VolumeNameSSSDSocket].EmptyDir)
 			require.NotNil(t, volumes[consts.VolumeNameSSSDConf].Secret)
 			assert.Equal(t, tt.secretName, volumes[consts.VolumeNameSSSDConf].Secret.SecretName)
-			assert.Equal(t, ptr.To(int32(0600)), volumes[consts.VolumeNameSSSDConf].Secret.DefaultMode)
+			assert.Equal(t, new(int32(0600)), volumes[consts.VolumeNameSSSDConf].Secret.DefaultMode)
 			for _, container := range []corev1.Container{slurmdbd, *sssd} {
 				assert.Contains(t, container.VolumeMounts, corev1.VolumeMount{
 					Name: consts.VolumeNameSSSDSocket, MountPath: "/var/lib/sss/pipes",

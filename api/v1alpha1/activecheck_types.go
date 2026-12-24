@@ -3,7 +3,6 @@ package v1alpha1
 import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 
 	"nebius.ai/slurm-operator/internal/consts"
 )
@@ -292,9 +291,9 @@ func init() {
 // SetDefaults sets default values for ActiveCheckSpec
 func (s *ActiveCheckSpec) SetDefaults() {
 	if s.Suspend == nil {
-		s.Suspend = ptr.To(true)
+		s.Suspend = new(true)
 	}
 	if s.RunAfterCreation == nil {
-		s.RunAfterCreation = ptr.To(true)
+		s.RunAfterCreation = new(true)
 	}
 }

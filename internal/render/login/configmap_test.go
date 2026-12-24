@@ -1,12 +1,12 @@
 package login
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/utils/ptr"
 
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/values"
@@ -33,7 +33,7 @@ func TestGenerateSshdConfig_AuthorizedKeysCommandDependsOnSSSD(t *testing.T) {
 	assert.Contains(t, withSSSD, "AuthorizedKeysCommandUser root")
 }
 
-func TestGenerateSshdConfig_KeepsChrootFallbackForOldImages(t *testing.T) {
+func TestGenerateSshdConfig_UsesPAMJail(t *testing.T) {
 	cluster := &values.SlurmCluster{
 		NodeLogin: values.SlurmLogin{
 			ContainerSshd: values.Container{
@@ -42,10 +42,17 @@ func TestGenerateSshdConfig_KeepsChrootFallbackForOldImages(t *testing.T) {
 		},
 	}
 
-	rendered := generateSshdConfig(cluster).Render()
-	assert.Contains(t, rendered, "UsePAM yes")
-	assert.Contains(t, rendered, "# Upgrade fallback for pre-PAM images")
-	assert.Contains(t, rendered, "ChrootDirectory /mnt/jail")
+	for _, withSSSD := range []bool{false, true} {
+		if withSSSD {
+			cluster.NodeLogin.ContainerSSSD = &values.Container{
+				NodeContainer: slurmv1.NodeContainer{Image: "sssd-image"},
+			}
+		}
+
+		rendered := generateSshdConfig(cluster).Render()
+		assert.Contains(t, strings.Split(rendered, "\n"), "UsePAM yes")
+		assert.NotContains(t, strings.ToLower(rendered), "chrootdirectory")
+	}
 }
 
 func TestGenerateUserIsolationConfig_Disabled(t *testing.T) {
@@ -60,7 +67,7 @@ func TestGenerateUserIsolationConfig_Disabled(t *testing.T) {
 	assert.NotContains(t, rendered, "SOPERATOR_USER_ISOLATION_CPU_WEIGHT")
 
 	// Configured but explicitly disabled.
-	cluster.NodeLogin.UserIsolation = &slurmv1.LoginUserIsolation{Enabled: ptr.To(false)}
+	cluster.NodeLogin.UserIsolation = &slurmv1.LoginUserIsolation{Enabled: new(false)}
 	rendered = generateUserIsolationConfig(cluster).Render()
 	assert.Contains(t, rendered, "SOPERATOR_USER_ISOLATION_ENABLED=false")
 
@@ -77,7 +84,7 @@ func TestGenerateUserIsolationConfig_Enabled(t *testing.T) {
 		NodeLogin: values.SlurmLogin{
 			DockerEnabled: true,
 			UserIsolation: &slurmv1.LoginUserIsolation{
-				Enabled:    ptr.To(true),
+				Enabled:    new(true),
 				MemoryHigh: &memoryHigh,
 				MemoryMax:  &memoryMax,
 				CPUWeight:  250,
@@ -98,7 +105,7 @@ func TestGenerateUserIsolationConfig_CPUQuota(t *testing.T) {
 	cluster := &values.SlurmCluster{
 		NodeLogin: values.SlurmLogin{
 			UserIsolation: &slurmv1.LoginUserIsolation{
-				Enabled:   ptr.To(true),
+				Enabled:   new(true),
 				CPUQuota:  &cpuQuota,
 				CPUPeriod: 50000,
 			},
@@ -119,7 +126,7 @@ func TestGenerateUserIsolationConfig_CPUQuota(t *testing.T) {
 func TestGenerateUserIsolationConfig_NoCPUQuotaByDefault(t *testing.T) {
 	cluster := &values.SlurmCluster{
 		NodeLogin: values.SlurmLogin{
-			UserIsolation: &slurmv1.LoginUserIsolation{Enabled: ptr.To(true), CPUPeriod: 50000},
+			UserIsolation: &slurmv1.LoginUserIsolation{Enabled: new(true), CPUPeriod: 50000},
 		},
 	}
 
@@ -138,7 +145,7 @@ func TestGenerateUserIsolationConfig_DerivedMemoryDefaults(t *testing.T) {
 					},
 				},
 			},
-			UserIsolation: &slurmv1.LoginUserIsolation{Enabled: ptr.To(true)},
+			UserIsolation: &slurmv1.LoginUserIsolation{Enabled: new(true)},
 		},
 	}
 
@@ -155,7 +162,7 @@ func TestGenerateUserIsolationConfig_DerivedMemoryDefaults(t *testing.T) {
 func TestGenerateUserIsolationConfig_EnabledWithoutContainerMemory(t *testing.T) {
 	cluster := &values.SlurmCluster{
 		NodeLogin: values.SlurmLogin{
-			UserIsolation: &slurmv1.LoginUserIsolation{Enabled: ptr.To(true)},
+			UserIsolation: &slurmv1.LoginUserIsolation{Enabled: new(true)},
 		},
 	}
 

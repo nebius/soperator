@@ -1,8 +1,6 @@
 package values
 
 import (
-	"k8s.io/utils/ptr"
-
 	slurmv1 "nebius.ai/slurm-operator/api/v1"
 	"nebius.ai/slurm-operator/internal/consts"
 )
@@ -16,11 +14,11 @@ func buildSlurmConfigFrom(slurmConfig *slurmv1.SlurmConfig) slurmv1.SlurmConfig 
 	if res.ResumeTimeout == nil {
 		// Slurm's own default is 60 seconds, which no worker pod can meet. Every ephemeral
 		// resume would then hit ResumeFailProgram and tear the pod back down.
-		res.ResumeTimeout = ptr.To[int32](consts.SlurmDefaultResumeTimeout)
+		res.ResumeTimeout = new(int32(consts.SlurmDefaultResumeTimeout))
 	}
 
 	if res.SuspendTimeout == nil {
-		res.SuspendTimeout = ptr.To[int32](consts.SlurmDefaultSuspendTimeout)
+		res.SuspendTimeout = new(int32(consts.SlurmDefaultSuspendTimeout))
 	}
 	return res
 }

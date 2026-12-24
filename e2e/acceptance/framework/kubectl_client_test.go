@@ -239,7 +239,7 @@ func TestKubectlClientPatchSlurmClusterCustomConfig(t *testing.T) {
 		patch string
 	}{
 		"set": {
-			value: ptrTo("JobRequeue=0\n"),
+			value: new("JobRequeue=0\n"),
 			patch: `{"spec":{"customSlurmConfig":"JobRequeue=0\n"}}`,
 		},
 		"remove": {
@@ -265,10 +265,6 @@ func TestKubectlClientPatchSlurmClusterCustomConfigRejectsEmptyName(t *testing.T
 	assert.ErrorContains(t, err, "name is empty")
 }
 
-func ptrTo[T any](value T) *T {
-	return &value
-}
-
 func TestKubectlClientNodeSetsFiltersByClusterName(t *testing.T) {
 	exec := &kubectlClientTestExec{kubectl: map[string]string{
 		"get\x00nodesets\x00-n\x00soperator\x00-o\x00json": `{
@@ -288,7 +284,7 @@ func TestKubectlClientNodeSetsFiltersByClusterName(t *testing.T) {
 				},
 				{
 					"metadata": {"name": "worker-cpu", "namespace": "soperator"},
-					"spec": {"clusterName": "soperator", "replicas": 3, "gpu": {"enabled": false}},
+					"spec": {"clusterName": "soperator", "replicas": 3, "gpu": {"enabled": false}, "ephemeralNodes": true, "nodeConfig": {"autoResume": false}},
 					"status": {"phase": "Ready", "replicas": 3}
 				},
 				{
@@ -310,6 +306,7 @@ func TestKubectlClientNodeSetsFiltersByClusterName(t *testing.T) {
 		Replicas:      3,
 		ReadyReplicas: 3,
 		DockerEnabled: true,
+		Ephemeral:     true,
 		Phase:         "Ready",
 	}, nodeSets[0])
 	assert.Equal(t, NodeSetInfo{
@@ -319,6 +316,7 @@ func TestKubectlClientNodeSetsFiltersByClusterName(t *testing.T) {
 		ReadyReplicas: 1,
 		HasGPU:        true,
 		DockerEnabled: true,
+		AutoResume:    true,
 		Phase:         "Ready",
 		JailSubMounts: []JailSubMountInfo{
 			{Name: "local-data", MountPath: "/scratch", UsesVolumeClaimTemplate: true},
