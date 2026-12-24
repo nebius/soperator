@@ -3,14 +3,14 @@ clusterName: "slurm1"
 slurmVersion: "26.05.6-nebius-1-build2"
 # Synced from versions.slurm in release.yaml.
 imageTagsBySlurmVersion:
-  "26.05.6-nebius-1-build2": 5.0.1-slurm26.05.6-nebius-1-build2 # default
-  "26.05.6-nebius-1": 5.0.1-slurm26.05.6-nebius-1
+  "26.05.6-nebius-1-build2": 5.0.2-slurm26.05.6-nebius-1-build2 # default
+  "26.05.6-nebius-1": 5.0.2-slurm26.05.6-nebius-1
 # Supported populate-jail image tags keyed by Slurm and CUDA versions.
 populateJailTagsBySlurmVersion:
   "26.05.6-nebius-1":
-    "13.0.3": 5.0.1-slurm26.05.6-nebius-1-cuda13.0.3
+    "13.0.3": 5.0.2-slurm26.05.6-nebius-1-cuda13.0.3
   "26.05.6-nebius-1-build2":
-    "13.4.3": 5.0.1-slurm26.05.6-nebius-1-build2-cuda13.4.3
+    "13.4.3": 5.0.2-slurm26.05.6-nebius-1-build2-cuda13.4.3
 # Controls whether pod workload resource names are prefixed with clusterName.
 # Supported values: enabled, disabled.
 # Use disabled only when the namespace contains a single SlurmCluster.
@@ -852,8 +852,8 @@ images:
   # Optional tag override. Empty value uses slurmVersion and cudaVersion.
   populateJailTag: ""
   slurmdbd: ""
-  soperatorExporter: "cr.nebius.cloud/soperator/soperator-exporter:5.0.1-slurm26.05.6-nebius-1-build2"
-  sConfigController: "cr.nebius.cloud/soperator/sconfigcontroller:5.0.1"
+  soperatorExporter: "cr.nebius.cloud/soperator/soperator-exporter:5.0.2-slurm26.05.6-nebius-1-build2"
+  sConfigController: "cr.nebius.cloud/soperator/sconfigcontroller:5.0.2"
   nodeExporter: "cr.nebius.cloud/soperator-proxy-docker-io/prom/node-exporter:v1.10.2"
   mariaDB: "docker-registry1.mariadb.com/library/mariadb:12.1.2"
 # Configuration for slurm scripts.
