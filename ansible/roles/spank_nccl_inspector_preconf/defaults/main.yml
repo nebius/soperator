@@ -1,6 +1,8 @@
 ---
 
-spank_nccl_inspector_preconf_deb_release: "8"
+spank_nccl_inspector_preconf_deb_release_by_cuda:
+  "13.4.3": "9"
+  "13.5.0": "8"
 spank_nccl_inspector_preconf_dump_dir: "/opt/soperator-outputs/shared/nccl_profiles"
 spank_nccl_inspector_preconf_dump_dir_mode: "0777"
 spank_nccl_inspector_preconf_dump_dir_create: true

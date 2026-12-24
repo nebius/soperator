@@ -51,5 +51,17 @@ class InjectErrorArgsTest(unittest.TestCase):
         self.assertTrue(self.module.INJECT_ERROR_MARKER.startswith("/opt/soperator-outputs/local/"))
 
 
+class HealthCheckerEnvTest(unittest.TestCase):
+    def test_dcgmi_debug_log_uses_supported_special_filename(self):
+        module = load_module()
+
+        env = module.health_checker_env()
+
+        for run_level in ("R1", "R2", "R3"):
+            with self.subTest(run_level=run_level):
+                self.assertEqual("-", env[f"HC_DCGMI_DIAG_{run_level}_DEBUGLOGFILE"])
+                self.assertEqual("NONE", env[f"HC_DCGMI_DIAG_{run_level}_DEBUGLEVEL"])
+
+
 if __name__ == "__main__":
     unittest.main()

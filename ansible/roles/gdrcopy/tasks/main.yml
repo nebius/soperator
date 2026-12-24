@@ -1,20 +1,20 @@
 ---
 
-- name: Ensure Ubuntu release is supported
+- name: Validate CUDA version for gdrcopy
   ansible.builtin.assert:
     that:
-      - ansible_facts['distribution_release'] in gdrcopy_version_by_ubuntu_release
-    fail_msg: >-
-      Unsupported Ubuntu release {{ ansible_facts['distribution_release'] }} for gdrcopy installation
+      - cuda_version is defined
+      - cuda_version | string in gdrcopy_version_by_cuda
+    fail_msg: "Unsupported CUDA version for gdrcopy: {{ cuda_version | default('undefined') }}"
   tags:
     - gdrcopy
 
 - name: Ensure gdrcopy packages are installed
   ansible.builtin.apt:
     name:
-      - gdrcopy={{ gdrcopy_version_by_ubuntu_release[ansible_facts['distribution_release']] }}
-      - gdrcopy-tests={{ gdrcopy_version_by_ubuntu_release[ansible_facts['distribution_release']] }}
-      - libgdrapi={{ gdrcopy_version_by_ubuntu_release[ansible_facts['distribution_release']] }}
+      - "gdrcopy={{ gdrcopy_version_by_cuda[cuda_version | string] }}"
+      - "gdrcopy-tests={{ gdrcopy_version_by_cuda[cuda_version | string] }}"
+      - "libgdrapi={{ gdrcopy_version_by_cuda[cuda_version | string] }}"
     state: present
     update_cache: true
   tags:

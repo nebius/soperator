@@ -48,9 +48,25 @@ func TestSlurmVersionAnnotationMatchesImages(t *testing.T) {
 		data, err := os.ReadFile(filepath.Join(chartsDir, chart, "image-release.yaml"))
 		require.NoError(t, err)
 		var release struct {
-			Tag string `json:"tag"`
+			DefaultUbuntu string            `json:"defaultUbuntu"`
+			CudaByUbuntu  map[string]string `json:"cudaByUbuntu"`
+			Variants      []struct {
+				Ubuntu string `json:"ubuntu"`
+				Cuda   string `json:"cuda"`
+				Tag    string `json:"tag"`
+			} `json:"variants"`
 		}
 		require.NoError(t, yaml.Unmarshal(data, &release))
-		require.Equalf(t, expectedTag, release.Tag, "%s image tag must match the Slurm version annotation", chart)
+
+		defaultCuda := release.CudaByUbuntu[release.DefaultUbuntu]
+		require.NotEmptyf(t, defaultCuda, "%s has no default CUDA for Ubuntu %s", chart, release.DefaultUbuntu)
+		var defaultVariantTags []string
+		for _, variant := range release.Variants {
+			if variant.Ubuntu == release.DefaultUbuntu && variant.Cuda == defaultCuda {
+				defaultVariantTags = append(defaultVariantTags, variant.Tag)
+			}
+		}
+		require.Lenf(t, defaultVariantTags, 1, "%s must have exactly one default image variant", chart)
+		require.Equalf(t, expectedTag, defaultVariantTags[0], "%s default image tag must match the Slurm version annotation", chart)
 	}
 }

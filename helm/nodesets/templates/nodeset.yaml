@@ -157,7 +157,7 @@ spec:
     {{- end }}
     {{- else }}
       repository: {{ (required ".Values.images.slurmd.repository is required as the default image is used." $.Values.images.slurmd.repository) | quote }}
-      tag: {{ default (print $variant.tag $variant.pyxis) $.Values.images.slurmd.tag | quote }}
+      tag: {{ default $variant.pyxisTag $.Values.images.slurmd.tag | quote }}
       pullPolicy: {{ $.Values.imagePullPolicy | quote }}
     {{- end }}
 
@@ -233,7 +233,7 @@ spec:
     {{- end }}
     {{- else }}
       repository: {{ (required ".Values.images.munge.repository is required as the default image is used." $.Values.images.munge.repository) | quote }}
-      tag: {{ default (print $variant.tag $variant.os) $.Values.images.munge.tag | quote }}
+      tag: {{ default $variant.tag $.Values.images.munge.tag | quote }}
       pullPolicy: {{ $.Values.imagePullPolicy | quote }}
     {{- end }}
 

@@ -107,14 +107,14 @@ func TestSrunProbeCommand(t *testing.T) {
 		{
 			name:      "enroot",
 			container: probeContainerEnroot,
-			want: "srun --nodes=1 --ntasks=1 --container-image='docker://cr.nebius.cloud#ml-containers/neubuntu:noble-20261204091019' " +
+			want: "srun --nodes=1 --ntasks=1 --container-image='docker://cr.nebius.cloud#ml-containers/neubuntu:noble-20261217100820' " +
 				"bash -lc 'ulimit -n'",
 		},
 		{
 			name:      "docker",
 			container: probeContainerDocker,
 			want: "srun --nodes=1 --ntasks=1 docker run --rm --name e2e-system-settings-${SLURM_JOB_ID} " +
-				"'cr.nebius.cloud/ml-containers/neubuntu:noble-20261204091019' bash -lc 'ulimit -n'",
+				"'cr.nebius.cloud/ml-containers/neubuntu:noble-20261217100820' bash -lc 'ulimit -n'",
 		},
 	}
 	for _, tt := range tests {
@@ -126,7 +126,7 @@ func TestSrunProbeCommand(t *testing.T) {
 
 func TestSrunProbeCommandAddsFlagsBeforeContainer(t *testing.T) {
 	assert.Equal(t,
-		"srun --nodes=1 --ntasks=1 --pty --container-image='docker://cr.nebius.cloud#ml-containers/neubuntu:noble-20261204091019' bash -lc 'ulimit -n'",
+		"srun --nodes=1 --ntasks=1 --pty --container-image='docker://cr.nebius.cloud#ml-containers/neubuntu:noble-20261217100820' bash -lc 'ulimit -n'",
 		srunProbeCommand(nobleWorkloadImages, "ulimit -n", probeContainerEnroot, nil, "--pty"),
 	)
 }
@@ -240,7 +240,7 @@ func TestValidateAdoptedSSHJobMemoryMax(t *testing.T) {
 func TestSrunProbeCommandForGPUContainers(t *testing.T) {
 	assert.Equal(t,
 		"NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=compute,graphics srun --nodes=1 --ntasks=1 "+
-			"--container-image='docker://cr.nebius.cloud#ml-containers/neubuntu:noble-20261204091019' bash -lc 'true'",
+			"--container-image='docker://cr.nebius.cloud#ml-containers/neubuntu:noble-20261217100820' bash -lc 'true'",
 		srunProbeCommand(nobleWorkloadImages, "true", probeContainerEnrootGPU, []string{"compute", "graphics"}),
 	)
 	assert.Contains(t, srunProbeCommand(nobleWorkloadImages, "true", probeContainerEnrootGPU, []string{"all"}), "NVIDIA_DRIVER_CAPABILITIES=all srun")

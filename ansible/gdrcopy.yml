@@ -3,6 +3,8 @@
 - name: Install gdrcopy
   hosts: localhost
   become: true
+  vars:
+    cuda_version: "{{ lookup('env', 'CUDA_VERSION') }}"
   roles:
     - gdrcopy
   tags:

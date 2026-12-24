@@ -33,6 +33,8 @@ RUN /bin/bash /usr/src/pam-soperator-jail/build_pam_soperator_jail.sh \
 FROM ${SLURM_BASE_IMAGE} AS login_sshd
 
 ARG SLURM_VERSION
+ARG SLURM_DEB_VERSION
+ARG CUDA_VERSION
 
 # Install OpenSSH server and process supervision
 # Create root .ssh directory
@@ -89,7 +91,8 @@ COPY ansible/spank_nccl_inspector_preconf.yml /opt/ansible/spank_nccl_inspector_
 COPY ansible/roles/spank_nccl_inspector_preconf /opt/ansible/roles/spank_nccl_inspector_preconf
 RUN cd /opt/ansible && \
     ansible-playbook -i inventory/ -c local \
-      -e "slurm_version=${SLURM_VERSION}" \
+      -e "slurm_apt_version=${SLURM_DEB_VERSION}" \
+      -e "cuda_version=${CUDA_VERSION}" \
       -e spank_nccl_inspector_preconf_dump_dir_create=false \
       spank_nccl_inspector_preconf.yml
 
@@ -108,7 +111,6 @@ RUN chown 0:0 /etc/enroot/enroot.conf && \
     chown 0:0 /etc/enroot/enroot.conf.d/custom-dirs.conf && \
     chmod 644 /etc/enroot/enroot.conf.d/custom-dirs.conf
 
-ARG SLURM_DEB_VERSION
 ARG PYXIS_VERSION
 # Install slurm pyxis plugin
 COPY ansible/pyxis.yml /opt/ansible/pyxis.yml

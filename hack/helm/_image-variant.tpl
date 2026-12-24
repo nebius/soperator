@@ -4,18 +4,12 @@
 {{- $ubuntu := toString (default $release.defaultUbuntu .Values.ubuntuVersion) -}}
 {{- $defaultCuda := required (printf "unsupported Ubuntu %s" $ubuntu) (index $release.cudaByUbuntu $ubuntu) -}}
 {{- $cuda := toString (default $defaultCuda .Values.cudaVersion) -}}
-{{- $supported := false -}}
+{{- $selected := dict -}}
 {{- range $release.variants -}}
-  {{- if and (eq .ubuntu $ubuntu) (eq .cuda $cuda) -}}{{- $supported = true -}}{{- end -}}
+  {{- if and (eq .ubuntu $ubuntu) (eq .cuda $cuda) -}}{{- $selected = . -}}{{- end -}}
 {{- end -}}
-{{- if not $supported -}}{{- fail (printf "unsupported Ubuntu %s / CUDA %s" $ubuntu $cuda) -}}{{- end -}}
-{{- $os := "" -}}
-{{- $pyxis := "" -}}
-{{- if ne $ubuntu "24.04" -}}
-  {{- $os = printf "-ubuntu%s" $ubuntu -}}
-  {{- $pyxis = printf "%s-pyxis%s" $os $release.pyxis -}}
-{{- end -}}
-{{- dict "cuda" $cuda "os" $os "pyxis" $pyxis "tag" $release.tag "registry" $release.registry | toJson -}}
+{{- if not $selected -}}{{- fail (printf "unsupported Ubuntu %s / CUDA %s" $ubuntu $cuda) -}}{{- end -}}
+{{- dict "cuda" $cuda "tag" (required "image variant tag is required" $selected.tag) "pyxisTag" (required "Pyxis image variant tag is required" $selected.pyxisTag) "populateJailTag" (required "populateJail image variant tag is required" $selected.populateJailTag) "registry" $release.registry | toJson -}}
 {{- end -}}
 
 {{- define "soperator.variantImages" -}}
@@ -23,8 +17,8 @@
 {{- range $key, $repo := .repositories -}}
   {{- if not (get $images $key) -}}
     {{- $pyxis := has $repo (list "login_sshd" "worker_slurmd" "slurm_check_job") -}}
-    {{- $suffix := ternary $.variant.pyxis $.variant.os $pyxis -}}
-    {{- $_ := set $images $key (printf "%s/%s:%s%s" $.variant.registry $repo $.variant.tag $suffix) -}}
+    {{- $tag := ternary $.variant.pyxisTag $.variant.tag $pyxis -}}
+    {{- $_ := set $images $key (printf "%s/%s:%s" $.variant.registry $repo $tag) -}}
   {{- end -}}
 {{- end -}}
 {{- $images | toJson -}}

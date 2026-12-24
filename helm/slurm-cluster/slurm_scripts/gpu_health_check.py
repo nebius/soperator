@@ -111,6 +111,14 @@ def ensure_output_dir(path_str: str) -> None:
         os.umask(old_umask)
 
 
+def health_checker_env() -> dict[str, str]:
+    env = os.environ.copy()
+    for run_level in ("R1", "R2", "R3"):
+        env[f"HC_DCGMI_DIAG_{run_level}_DEBUGLOGFILE"] = "-"
+        env[f"HC_DCGMI_DIAG_{run_level}_DEBUGLEVEL"] = "NONE"
+    return env
+
+
 try:
     # Get environment variables
     try:
@@ -128,9 +136,7 @@ try:
         sys.exit(0)
 
     # Set custom options for health-checker
-    env = os.environ.copy()
-    env["HC_DCGMI_DIAG_R1_DEBUGLOGFILE"] = "/dev/null"
-    env["HC_DCGMI_DIAG_R1_DEBUGLEVEL"] = "NONE"
+    env = health_checker_env()
 
     output_dir = "/opt/soperator-outputs/local/health_checker_cmd_stdout"
     ensure_output_dir(output_dir)
