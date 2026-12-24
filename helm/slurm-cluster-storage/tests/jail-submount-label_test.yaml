@@ -1,0 +1,89 @@
+suite: Jail submount DaemonSet selectors
+templates:
+  - templates/jail-submounts-mount-daemonset.yaml
+tests:
+  - it: preserves a short selector
+    set:
+      volume:
+        jailSubMounts:
+          - name: data
+            size: 1Gi
+            filestoreDeviceName: test
+    asserts:
+      - equal:
+          path: metadata.name
+          value: jail-submount-data-mount
+      - equal:
+          path: spec.selector.matchLabels.slurm
+          value: jail-submount-data-mount
+      - equal:
+          path: spec.template.metadata.labels.slurm
+          value: jail-submount-data-mount
+  - it: preserves a 63-character selector
+    set:
+      volume:
+        jailSubMounts:
+          - name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            size: 1Gi
+            filestoreDeviceName: test
+    asserts:
+      - equal:
+          path: metadata.name
+          value: jail-submount-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-mount
+      - equal:
+          path: spec.selector.matchLabels.slurm
+          value: jail-submount-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-mount
+      - equal:
+          path: spec.template.metadata.labels.slurm
+          value: jail-submount-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-mount
+  - it: shortens a 64-character selector
+    set:
+      volume:
+        jailSubMounts:
+          - name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            size: 1Gi
+            filestoreDeviceName: test
+    asserts:
+      - equal:
+          path: metadata.name
+          value: jail-submount-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-mount
+      - equal:
+          path: spec.selector.matchLabels.slurm
+          value: jail-submount-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-de74fe9fe827
+      - equal:
+          path: spec.template.metadata.labels.slurm
+          value: jail-submount-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-de74fe9fe827
+  - it: distinguishes a different suffix with the same prefix
+    set:
+      volume:
+        jailSubMounts:
+          - name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab
+            size: 1Gi
+            filestoreDeviceName: test
+    asserts:
+      - equal:
+          path: metadata.name
+          value: jail-submount-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab-mount
+      - equal:
+          path: spec.selector.matchLabels.slurm
+          value: jail-submount-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-3e7b85b617d7
+      - equal:
+          path: spec.template.metadata.labels.slurm
+          value: jail-submount-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-3e7b85b617d7
+  - it: trims a separator at the prefix boundary
+    set:
+      volume:
+        jailSubMounts:
+          - name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbb
+            size: 1Gi
+            filestoreDeviceName: test
+    asserts:
+      - equal:
+          path: metadata.name
+          value: jail-submount-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbb-mount
+      - equal:
+          path: spec.selector.matchLabels.slurm
+          value: jail-submount-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-f5737e0705e3
+      - equal:
+          path: spec.template.metadata.labels.slurm
+          value: jail-submount-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-f5737e0705e3
