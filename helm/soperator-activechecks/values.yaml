@@ -3,8 +3,8 @@ slurmClusterRefName: "soperator"
 slurmVersion: "26.05.6-nebius-1-build2"
 # Synced from versions.slurm in release.yaml.
 imageTagsBySlurmVersion:
-  "26.05.6-nebius-1-build2": 5.0.1-slurm26.05.6-nebius-1-build2 # default
-  "26.05.6-nebius-1": 5.0.1-slurm26.05.6-nebius-1
+  "26.05.6-nebius-1-build2": 5.0.2-slurm26.05.6-nebius-1-build2 # default
+  "26.05.6-nebius-1": 5.0.2-slurm26.05.6-nebius-1
 nodeSelector: {}
 affinity: {}
 tolerations: []

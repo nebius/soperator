@@ -1,5 +1,5 @@
 versions:
-  soperator: "5.0.1"
+  soperator: "5.0.2"
   nfsServer: "1.2.3"
   slurm:
     - "26.05.6-nebius-1-build2" # default
