@@ -1,0 +1,94 @@
+suite: test Slurm image version selection
+templates:
+  - templates/nodeset.yaml
+tests:
+  - it: should select default worker images from slurmVersion
+    set:
+      slurmVersion: "26.05.6-nebius-1"
+      imageTagsBySlurmVersion:
+        "26.05.6-nebius-1": "test-slurm-tag"
+      nodesets:
+        - name: test-workers
+          slurmd:
+            resources:
+              cpu: "1"
+              memory: "1Gi"
+            volumes:
+              spool:
+                emptyDir: {}
+              jail:
+                emptyDir: {}
+              jailSubMounts: []
+          munge:
+            resources:
+              cpu: "100m"
+              memory: "128Mi"
+    asserts:
+      - equal:
+          path: spec.slurmd.image.tag
+          value: "test-slurm-tag"
+      - equal:
+          path: spec.munge.image.tag
+          value: "test-slurm-tag"
+
+  - it: should reject an unsupported Slurm version
+    set:
+      slurmVersion: "unknown"
+      nodesets:
+        - name: test-workers
+          slurmd:
+            resources:
+              cpu: "1"
+              memory: "1Gi"
+            volumes:
+              spool:
+                emptyDir: {}
+              jail:
+                emptyDir: {}
+              jailSubMounts: []
+          munge:
+            resources:
+              cpu: "100m"
+              memory: "128Mi"
+    asserts:
+      - failedTemplate:
+          errorMessage: "imageTagsBySlurmVersion must contain Slurm unknown"
+
+  - it: should preserve per-container image overrides
+    set:
+      slurmVersion: "26.05.6-nebius-1"
+      nodesets:
+        - name: test-workers
+          slurmd:
+            image:
+              repository: "example.com/custom/slurmd"
+              tag: "custom"
+            resources:
+              cpu: "1"
+              memory: "1Gi"
+            volumes:
+              spool:
+                emptyDir: {}
+              jail:
+                emptyDir: {}
+              jailSubMounts: []
+          munge:
+            image:
+              repository: "example.com/custom/munge"
+              tag: "custom"
+            resources:
+              cpu: "100m"
+              memory: "128Mi"
+    asserts:
+      - equal:
+          path: spec.slurmd.image.repository
+          value: "example.com/custom/slurmd"
+      - equal:
+          path: spec.slurmd.image.tag
+          value: "custom"
+      - equal:
+          path: spec.munge.image.repository
+          value: "example.com/custom/munge"
+      - equal:
+          path: spec.munge.image.tag
+          value: "custom"

@@ -5,6 +5,9 @@
     - all
     - localhost
   become: true
+  vars:
+    cuda_version: "{{ lookup('env', 'CUDA_VERSION') }}"
+    slurm_apt_version: "{{ lookup('env', 'SLURM_DEB_VERSION') }}"
   roles:
     - spank_nccl_inspector_preconf
   tags:
