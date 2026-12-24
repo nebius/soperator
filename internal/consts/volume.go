@@ -50,6 +50,7 @@ const (
 	VolumeNameMungeKey                 = mungeKey
 	VolumenameRESTJWTKey               = RESTJWTKey
 	VolumeNameNvidia                   = nvidia
+	VolumeNameNvidiaPersistenced       = "nvidia-persistenced"
 	VolumeNameNvidiaIMEXCLI            = "nvidia-imex-cli"
 	VolumeNameNvidiaIMEXCLIJail        = "nvidia-imex-cli-jail"
 	VolumeNameNvidiaIMEXConfig         = "nvidia-imex-config"
@@ -91,6 +92,7 @@ const (
 	VolumeMountPathSSSDSocket               = "/var/lib/sss/pipes"
 	VolumeMountPathRESTJWTKey               = "/mnt/" + RESTJWTKey
 	VolumeMountPathNvidia                   = "/run/" + nvidia
+	VolumeMountPathNvidiaPersistenced       = "/run/nvidia-persistenced"
 	VolumeMountPathBoot                     = "/" + boot
 	VolumeMountPathSSHConfigs               = "/mnt/" + sshConfigs
 	VolumeMountPathLoginState               = "/run/soperator-login-state"

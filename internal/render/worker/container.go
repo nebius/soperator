@@ -131,7 +131,7 @@ func renderContainerNodeSetSlurmd(
 		)
 	}
 	if nodeSet.GPU.Enabled {
-		volumeMounts = append(volumeMounts, renderVolumeMountNvidia())
+		volumeMounts = append(volumeMounts, renderVolumeMountNvidia(), renderVolumeMountNvidiaPersistenced())
 		volumeMounts = append(volumeMounts, common.RenderVolumeMountsNvidiaIMEX()...)
 	}
 	if topologyEnabled {

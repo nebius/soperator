@@ -46,7 +46,7 @@ func renderVolumesAndClaimTemplateSpecsForNodeSet(
 		}
 	}
 	if nodeSet.GPU.Enabled {
-		volumes = append(volumes, renderVolumeNvidia())
+		volumes = append(volumes, renderVolumeNvidia(), renderVolumeNvidiaPersistenced())
 		volumes = append(volumes, common.RenderVolumesNvidiaIMEX()...)
 	}
 
@@ -165,6 +165,33 @@ func renderVolumeMountNvidia() corev1.VolumeMount {
 		Name:             consts.VolumeNameNvidia,
 		MountPath:        consts.VolumeMountPathNvidia,
 		MountPropagation: new(corev1.MountPropagationHostToContainer),
+	}
+}
+
+// renderVolumeNvidiaPersistenced renders [corev1.Volume] containing the runtime directory of nvidia-persistenced.
+//
+// The NVIDIA container runtime injects only the socket file, and that mount goes stale when the daemon recreates its
+// socket. When the directory comes from the host, the kernel drops the injected mount as soon as the host deletes the
+// old socket, and the new one is visible through the directory. The host must keep the directory across restarts.
+func renderVolumeNvidiaPersistenced() corev1.Volume {
+	return corev1.Volume{
+		Name: consts.VolumeNameNvidiaPersistenced,
+		VolumeSource: corev1.VolumeSource{
+			HostPath: &corev1.HostPathVolumeSource{
+				Path: consts.VolumeMountPathNvidiaPersistenced,
+				Type: new(corev1.HostPathDirectoryOrCreate),
+			},
+		},
+	}
+}
+
+// renderVolumeMountNvidiaPersistenced renders [corev1.VolumeMount] for the runtime directory of nvidia-persistenced.
+// It is writable because the container runtime creates the socket mountpoint in it when the driver runs in a container
+// and the host directory is empty. (i.e. on driverless clusters)
+func renderVolumeMountNvidiaPersistenced() corev1.VolumeMount {
+	return corev1.VolumeMount{
+		Name:      consts.VolumeNameNvidiaPersistenced,
+		MountPath: consts.VolumeMountPathNvidiaPersistenced,
 	}
 }
 
