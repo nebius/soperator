@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	loginAutoscalingParentRelease = "soperator-fluxcd"
+	loginAutoscalingParentRelease = fluxUmbrellaRelease
 	loginAutoscalingChildRelease  = "flux-system-soperator-fluxcd-slurm-cluster"
 )
 
@@ -91,14 +91,14 @@ func (s *LoginAutoscaling) updateLoginHelmValues(ctx context.Context, size int32
 		sizePath := []string{"slurmCluster", valuesKey, "slurmNodes", "login", "size"}
 		enabledPath := []string{"slurmCluster", valuesKey, "slurmNodes", "login", "autoscaling", "enabled"}
 		if restore {
-			restoreLoginHelmValue(values, s.initialHelmValues, sizePath)
-			restoreLoginHelmValue(values, s.initialHelmValues, enabledPath)
+			restoreValuesAt(values, s.initialHelmValues, sizePath)
+			restoreValuesAt(values, s.initialHelmValues, enabledPath)
 			if len(values) == 0 && s.initialHelmValues == nil {
 				values = nil
 			}
 		} else {
-			setLoginHelmValue(values, sizePath, size)
-			setLoginHelmValue(values, enabledPath, enabled)
+			setValuesAt(values, size, sizePath...)
+			setValuesAt(values, enabled, enabledPath...)
 		}
 
 		after, err := json.Marshal(values)
@@ -164,44 +164,6 @@ func (s *LoginAutoscaling) updateLoginHelmValues(ctx context.Context, size int32
 		}
 	}
 	return s.waitForLoginConfig(ctx, size, enabled)
-}
-
-func setLoginHelmValue(values map[string]any, path []string, value any) {
-	for _, key := range path[:len(path)-1] {
-		next, _ := values[key].(map[string]any)
-		if next == nil {
-			next = make(map[string]any)
-			values[key] = next
-		}
-		values = next
-	}
-	values[path[len(path)-1]] = value
-}
-
-func restoreLoginHelmValue(current, original map[string]any, path []string) {
-	key := path[0]
-	value, existed := original[key]
-	if len(path) == 1 {
-		if existed {
-			current[key] = value
-		} else {
-			delete(current, key)
-		}
-		return
-	}
-	child, ok := current[key].(map[string]any)
-	if !ok {
-		return
-	}
-	originalChild, _ := value.(map[string]any)
-	restoreLoginHelmValue(child, originalChild, path[1:])
-	if len(child) == 0 {
-		if !existed {
-			delete(current, key)
-		} else if value == nil {
-			current[key] = nil
-		}
-	}
 }
 
 func (s *LoginAutoscaling) waitForLoginConfig(ctx context.Context, size int32, enabled bool) error {

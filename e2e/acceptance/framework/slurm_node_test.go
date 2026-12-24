@@ -31,6 +31,20 @@ func TestParseSlurmNodeInfo(t *testing.T) {
 	assert.False(t, info.IsUsable())
 }
 
+func TestParseSlurmNodeInfoSuspendTime(t *testing.T) {
+	for _, tc := range []struct {
+		name, output, want string
+	}{
+		{"node level", "NodeName=worker-cpu-0 State=IDLE+CLOUD ResumeAfterTime=None SuspendTime=0 LastBusyTime=2026-12-21T10:00:00", "0"},
+		{"infinite", "NodeName=worker-cpu-0 State=IDLE+CLOUD ResumeAfterTime=None SuspendTime=INFINITE", "INFINITE"},
+		{"absent", "NodeName=worker-cpu-0 State=IDLE SuspendTimeout=60", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, ParseSlurmNodeInfo("worker-cpu-0", tc.output).SuspendTime)
+		})
+	}
+}
+
 func TestParseSlurmNodeInfoLeavesInvalidStartTimeUnset(t *testing.T) {
 	for _, value := range []string{"None", "invalid"} {
 		t.Run(value, func(t *testing.T) {

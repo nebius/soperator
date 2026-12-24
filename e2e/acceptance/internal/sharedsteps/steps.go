@@ -47,6 +47,8 @@ func RegisterAll(sc *godog.ScenarioContext, info *framework.ClusterInfo, runtime
 		NewFilesystemLayout(info, runtime, kubectl, selector),
 		NewNodeSetEphemeralModeTransition(info, runtime, kubectl),
 		NewStaticWorkerPowerDown(info, runtime, slurm, kubectl, selector),
+		NewEphemeralManualPower(info, runtime, slurm, kubectl, selector),
+		NewEphemeralAutoPower(info, runtime, slurm, kubectl),
 		NewNodeReplacement(runtime, slurm, selector),
 		NewWorkerRollingUpdate(info, runtime, slurm, kubectl, selector),
 		NewDockerContainers(info, runtime, slurm, kubectl, selector),
