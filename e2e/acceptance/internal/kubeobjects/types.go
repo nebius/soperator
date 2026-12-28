@@ -56,9 +56,14 @@ type SlurmClusterSpec struct {
 	Topology               *SlurmClusterTopology        `json:"topology"`
 	PartitionConfiguration PartitionConfiguration       `json:"partitionConfiguration"`
 	SlurmNodes             SlurmClusterNodes            `json:"slurmNodes"`
+	PopulateJail           SlurmClusterPopulateJail     `json:"populateJail"`
 	CustomSlurmConfig      *string                      `json:"customSlurmConfig"`
 	PAMSlurmAdopt          SlurmClusterPAMAdopt         `json:"pamSlurmAdopt"`
 	NamespaceConfig        *SlurmClusterNamespaceConfig `json:"namespaceConfig"`
+}
+
+type SlurmClusterPopulateJail struct {
+	Image string `json:"image"`
 }
 
 type SlurmClusterNodes struct {

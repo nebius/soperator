@@ -99,7 +99,7 @@ soperatorActiveChecks:
     ubuntuVersion: "26.04"
 ```
 
-Omitting both versions selects Ubuntu 24.04 with CUDA 13.0.3. If an upgrade profile already sets `cudaVersion`, remove it to use the selected Ubuntu release's default, or set it to a CUDA version declared for that release. Explicit image and `ncclTestsVersion` overrides retain precedence.
+Omitting both versions selects Ubuntu 24.04 with CUDA 13.4.3. If an upgrade profile already sets `cudaVersion`, remove it to use the selected Ubuntu release's default, or set it to a CUDA version declared for that release. Explicit image and `ncclTestsVersion` overrides retain precedence.
 
 ### Storage and Slurm upgrades
 

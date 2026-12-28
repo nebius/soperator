@@ -30,6 +30,8 @@ func (w WorkerInfo) IsIdle() bool {
 type ClusterInfo struct {
 	SlurmClusterName       string
 	TargetSoperatorVersion string
+	ExpectedUbuntuVersion  string
+	ExpectedCUDAVersion    string
 }
 
 func WorkerNames(workers []WorkerInfo) []string {

@@ -1,12 +1,9 @@
 package sharedsteps
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"testing"
 
-	"github.com/cucumber/godog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -91,29 +88,17 @@ func TestValidateSlurmNodeHealthOutputRejectsMissingState(t *testing.T) {
 }
 
 func TestJailUbuntuRelease(t *testing.T) {
-	t.Setenv("E2E_EXPECTED_UBUNTU_VERSION", "")
-	require.ErrorIs(t, NewClusterCreation(nil, nil, nil, nil).profileSpecifiesUbuntu(), godog.ErrSkip)
-
-	t.Setenv("E2E_EXPECTED_UBUNTU_VERSION", "26.04")
 	for _, tc := range []struct {
 		name, output string
-		readErr      error
 		wantError    string
 	}{
 		{name: "Ubuntu 26.04", output: "ID=ubuntu\nVERSION_ID=\"26.04\"\n"},
 		{name: "Ubuntu fallback", output: "ID=ubuntu\nVERSION_ID=24.04", wantError: `VERSION_ID="24.04"`},
 		{name: "another distribution", output: "ID=debian\nVERSION_ID=26.04", wantError: `ID="debian"`},
 		{name: "missing release", output: "ID=ubuntu", wantError: `VERSION_ID=""`},
-		{name: "unreadable file", readErr: errors.New("file missing"), wantError: "file missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runtime := workerSmokeTestRuntime{jail: framework.NewCommandScope(func(_ context.Context, cmd string) (string, error) {
-				require.Equal(t, "cat /etc/os-release", cmd)
-				return tc.output, tc.readErr
-			})}
-			steps := NewClusterCreation(nil, runtime, nil, nil)
-			require.NoError(t, steps.profileSpecifiesUbuntu())
-			err := steps.checkJailUbuntu(t.Context())
+			err := validateUbuntuRelease(tc.output, "26.04")
 			if tc.wantError == "" {
 				require.NoError(t, err)
 			} else {
@@ -121,6 +106,24 @@ func TestJailUbuntuRelease(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestValidatePopulateJailCUDAImage(t *testing.T) {
+	require.NoError(t, validatePopulateJailCUDAImage(
+		"cr.nebius.cloud/soperator/populate_jail:6.0.0-slurm26.05.6-nebius-1-build2-cuda13.4.3",
+		"13.4.3",
+	))
+	require.ErrorContains(t, validatePopulateJailCUDAImage(
+		"cr.nebius.cloud/soperator/populate_jail:6.0.0-slurm26.05.6-nebius-1-cuda13.5.0",
+		"13.4.3",
+	), "expected populateJail image with CUDA 13.4.3")
+}
+
+func TestValidateCUDACompilerVersion(t *testing.T) {
+	output := "nvcc: NVIDIA (R) Cuda compiler driver\nCuda compilation tools, release 13.4, V13.4.88\n"
+	require.NoError(t, validateCUDACompilerVersion(output, "13.4.3"))
+	require.ErrorContains(t, validateCUDACompilerVersion(output, "13.5.0"), "nvcc reports 13.4")
+	require.ErrorContains(t, validateCUDACompilerVersion("unexpected", "13.4.3"), "parse CUDA release")
 }
 
 func TestCheckNodeSetsReadyCountsActiveWorkersOfEphemeralNodeSets(t *testing.T) {

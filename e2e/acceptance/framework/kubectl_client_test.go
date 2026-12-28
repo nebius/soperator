@@ -115,6 +115,7 @@ func TestKubectlClientSlurmCluster(t *testing.T) {
 			"metadata": {"name": "soperator", "namespace": "soperator"},
 			"spec": {
 				"customSlurmConfig": "JobRequeue=0",
+				"populateJail": {"image": "registry/populate_jail:cuda13.4.3"},
 				"pamSlurmAdopt": {"enabled": true},
 				"slurmNodes": {
 					"accounting": {"enabled": true},
@@ -135,6 +136,7 @@ func TestKubectlClientSlurmCluster(t *testing.T) {
 	assert.Equal(t, SlurmClusterInfo{
 		Name:                  "soperator",
 		Namespace:             "soperator",
+		PopulateJailImage:     "registry/populate_jail:cuda13.4.3",
 		AccountingEnabled:     true,
 		LoginDockerEnabled:    true,
 		LoginTailscaleEnabled: true,
