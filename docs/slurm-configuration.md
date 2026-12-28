@@ -64,6 +64,33 @@ partitions compact as well: a line per node, for example per-node `Features` or 
 enumerate nodes one by one, grows with the cluster and can make the ConfigMap impossible to update.
 Use host ranges and NodeSet references instead.
 
+## Slurm node Extra field
+
+`nodeConfig.extraTemplate` of a `NodeSet` sets the `Extra` field of its Slurm nodes (available since
+6.0). It is not a part of `slurm.conf`: each worker passes it to `slurmd --extra` when it starts, so a
+change of the template starts a rollout of the `NodeSet`. Jobs can filter nodes on this field with
+[`--extra`](https://slurm.schedmd.com/extra_constraints.html):
+
+```yaml
+nodeConfig:
+  extraTemplate: '{ "ib_pod": "$TOPO_SWITCH_TIER2", "ib_su": "$TOPO_SWITCH_TIER1" }'
+```
+
+`$NAME` and `${NAME}` are replaced with environment variables of the `slurmd` container.
+`TOPO_SWITCH_TIER1` and `TOPO_SWITCH_TIER2` hold the network topology of the node, or `unknown`.
+Everything else is kept as is: quotes need no extra escaping, an unknown variable stays in the text, and
+shell syntax such as `$(command)` or `${NAME:-default}` is not supported.
+
+This option replaces `nodeConfig.dynamic` of 5.x, which bash evaluated. To migrate a value, remove the
+outer quotes and the backslashes:
+
+```yaml
+# 5.x
+dynamic: '"{ \"ib_pod\": \"$TOPO_SWITCH_TIER2\" }"'
+# 6.0
+extraTemplate: '{ "ib_pod": "$TOPO_SWITCH_TIER2" }'
+```
+
 ## How it reaches the nodes
 
 Together with the ConfigMap, the operator creates a `JailedConfig` resource with the same name.

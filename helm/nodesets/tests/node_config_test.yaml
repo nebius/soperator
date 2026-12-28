@@ -12,7 +12,7 @@ tests:
               - "gpu"
               - "cuda"
             static: "Boards=1 SocketsPerBoard=1 CoresPerSocket=8 ThreadsPerCore=1"
-            dynamic: "InstanceId={{ .PodName }}"
+            extraTemplate: '{ "ib_pod": "$TOPO_SWITCH_TIER2", "ib_su": "$TOPO_SWITCH_TIER1" }'
           slurmd:
             image:
               repository: "test/slurm"
@@ -37,7 +37,7 @@ tests:
             features:
               - "cpu"
             static: "Boards=1 SocketsPerBoard=1 CoresPerSocket=4 ThreadsPerCore=1"
-            dynamic: "InstanceId={{ .PodName }}"
+            extraTemplate: '{ "ib_pod": "$TOPO_SWITCH_TIER2", "ib_su": "$TOPO_SWITCH_TIER1" }'
           slurmd:
             image:
               repository: "test/slurm"
@@ -70,8 +70,8 @@ tests:
           path: spec.nodeConfig.static
           value: "Boards=1 SocketsPerBoard=1 CoresPerSocket=8 ThreadsPerCore=1"
       - equal:
-          path: spec.nodeConfig.dynamic
-          value: "InstanceId={{ .PodName }}"
+          path: spec.nodeConfig.extraTemplate
+          value: '{ "ib_pod": "$TOPO_SWITCH_TIER2", "ib_su": "$TOPO_SWITCH_TIER1" }'
 
   - it: should configure node features correctly for CPU workers
     set:
@@ -106,7 +106,7 @@ tests:
             features:
               - "cpu"
             static: "Boards=1 SocketsPerBoard=1 CoresPerSocket=4 ThreadsPerCore=1"
-            dynamic: "InstanceId={{ .PodName }}"
+            extraTemplate: '{ "ib_pod": "$TOPO_SWITCH_TIER2", "ib_su": "$TOPO_SWITCH_TIER1" }'
           slurmd:
             image:
               repository: "test/slurm"
@@ -136,8 +136,8 @@ tests:
           path: spec.nodeConfig.static
           value: "Boards=1 SocketsPerBoard=1 CoresPerSocket=4 ThreadsPerCore=1"
       - equal:
-          path: spec.nodeConfig.dynamic
-          value: "InstanceId={{ .PodName }}"
+          path: spec.nodeConfig.extraTemplate
+          value: '{ "ib_pod": "$TOPO_SWITCH_TIER2", "ib_su": "$TOPO_SWITCH_TIER1" }'
 
   - it: should configure priority class correctly
     set:
@@ -296,7 +296,7 @@ tests:
               - "gpu"
               - "cuda"
             static: "Boards=1 SocketsPerBoard=1 CoresPerSocket=8 ThreadsPerCore=1"
-            dynamic: "InstanceId={{ .PodName }}"
+            extraTemplate: '{ "ib_pod": "$TOPO_SWITCH_TIER2", "ib_su": "$TOPO_SWITCH_TIER1" }'
             gresConfig:
               - "AutoDetect=off Name=gpu Type=nvidia_h200 File=/dev/nvidia[0-3] Cores=32-63"
               - "AutoDetect=off Name=gpu Type=nvidia_h200 File=/dev/nvidia[4-7] Cores=0-31"
@@ -324,7 +324,7 @@ tests:
             features:
               - "cpu"
             static: "Boards=1 SocketsPerBoard=1 CoresPerSocket=4 ThreadsPerCore=1"
-            dynamic: "InstanceId={{ .PodName }}"
+            extraTemplate: '{ "ib_pod": "$TOPO_SWITCH_TIER2", "ib_su": "$TOPO_SWITCH_TIER1" }'
           slurmd:
             image:
               repository: "test/slurm"

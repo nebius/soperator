@@ -210,7 +210,7 @@ func renderContainerNodeSetSlurmd(
 			nodeSet.GPU.Enabled,
 			nodeSet.GPU.Nvidia.GDRCopyEnabled,
 			nodeSet.DockerEnabled,
-			nodeSet.NodeExtra,
+			nodeSet.NodeExtraTemplate,
 			realMemoryBytes,
 		),
 		renderSlurmdTopologyEnv(topologyEnabled)...,
@@ -344,7 +344,7 @@ func renderNodeSetSlurmdEnv(
 	nodeSetGPUEnabled bool,
 	enableGDRCopy bool,
 	dockerEnabled bool,
-	slurmNodeExtra string,
+	slurmNodeExtraTemplate string,
 	realMemoryBytes int64,
 ) []corev1.EnvVar {
 	envVar := []corev1.EnvVar{
@@ -375,10 +375,10 @@ func renderNodeSetSlurmdEnv(
 		},
 	}
 
-	if len(slurmNodeExtra) > 0 {
+	if len(slurmNodeExtraTemplate) > 0 {
 		envVar = append(envVar, corev1.EnvVar{
-			Name:  "SLURM_NODE_EXTRA",
-			Value: slurmNodeExtra,
+			Name:  "SLURM_NODE_EXTRA_TEMPLATE",
+			Value: slurmNodeExtraTemplate,
 		})
 	}
 	if enableGDRCopy {

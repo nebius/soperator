@@ -3,6 +3,7 @@ package worker_test
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	kruisev1b1 "github.com/openkruise/kruise-api/apps/v1beta1"
@@ -1096,6 +1097,54 @@ func TestRenderNodeSetStatefulSet_NodeRealMemoryMetadata(t *testing.T) {
 				return
 			}
 			t.Fatal("slurmd container not found")
+		})
+	}
+}
+
+func TestRenderNodeSetStatefulSet_NodeExtra(t *testing.T) {
+	const template = `{ "ib_pod": "$TOPO_SWITCH_TIER2" }`
+
+	for _, tt := range []struct {
+		name          string
+		extraTemplate string
+		want          map[string]string
+	}{
+		{name: "not set", want: map[string]string{}},
+		{name: "template", extraTemplate: template, want: map[string]string{"SLURM_NODE_EXTRA_TEMPLATE": template}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			nodeSet := &values.SlurmNodeSet{
+				Name:            "test-nodeset",
+				ParentalCluster: client.ObjectKey{Namespace: "test-namespace", Name: "test-cluster"},
+				ContainerSlurmd: values.Container{NodeContainer: slurmv1.NodeContainer{
+					Image:     "test-image",
+					Resources: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("1G"), corev1.ResourceCPU: resource.MustParse("1")},
+				}},
+				ContainerMunge:    values.Container{NodeContainer: slurmv1.NodeContainer{Image: "munge-image"}},
+				VolumeSpool:       corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+				VolumeJail:        corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+				StatefulSet:       values.StatefulSet{Replicas: 1},
+				GPU:               &slurmv1alpha1.GPUSpec{Enabled: false},
+				NodeExtraTemplate: tt.extraTemplate,
+			}
+
+			result, err := worker.RenderNodeSetStatefulSet(nodeSet, &slurmv1.Secrets{}, false, false)
+			if !assert.NoError(t, err) {
+				return
+			}
+
+			got := map[string]string{}
+			for _, container := range result.Spec.Template.Spec.Containers {
+				if container.Name != consts.ContainerNameSlurmd {
+					continue
+				}
+				for _, env := range container.Env {
+					if strings.HasPrefix(env.Name, "SLURM_NODE_EXTRA") {
+						got[env.Name] = env.Value
+					}
+				}
+			}
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
