@@ -110,13 +110,19 @@ func NewRunner(config RunnerConfig) (*Runner, error) {
 
 // Run executes the configured acceptance suite.
 func (r *Runner) Run(ctx context.Context) error {
-	ctx, err := sharedsteps.WithWorkloadImages(ctx, os.Getenv("E2E_EXPECTED_UBUNTU_VERSION"))
+	platform, err := sharedsteps.ResolvePlatformVersions(r.targetSoperatorVersion, os.Getenv("E2E_EXPECTED_UBUNTU_VERSION"))
+	if err != nil {
+		return err
+	}
+	ctx, err = sharedsteps.WithWorkloadImages(ctx, platform)
 	if err != nil {
 		return err
 	}
 	info := &framework.ClusterInfo{
 		SlurmClusterName:       r.slurmClusterName,
 		TargetSoperatorVersion: r.targetSoperatorVersion,
+		ExpectedUbuntuVersion:  platform.Ubuntu,
+		ExpectedCUDAVersion:    platform.CUDA,
 	}
 
 	return r.runConfiguredSuites(ctx, info, r.runtime, r.suites)

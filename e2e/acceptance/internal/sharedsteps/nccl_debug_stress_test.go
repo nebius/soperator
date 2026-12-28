@@ -21,7 +21,7 @@ func TestNCCLDebugStressStopsBeforeStressJobsIfImageSetupFails(t *testing.T) {
 	s.worker = framework.WorkerInfo{Name: "worker-cpu-1", SlurmNode: framework.SlurmNodeInfo{RealMemoryMiB: 8192}}
 	ctx, err := framework.NewArtifactsManager(t.TempDir(), runtime.Jail()).PrepareScenario(t.Context(), "test", "nccl_debug.feature", t.Name(), "1")
 	require.NoError(t, err)
-	ctx, err = WithWorkloadImages(ctx, "26.04")
+	ctx, err = WithWorkloadImages(ctx, PlatformVersions{Ubuntu: "26.04", CUDA: "13.5.0"})
 	require.NoError(t, err)
 
 	err = s.startNativeJobs(ctx, 2)

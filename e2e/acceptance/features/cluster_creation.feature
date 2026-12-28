@@ -29,6 +29,6 @@ Feature: Cluster creation
     And the manage-jail-state dry-run ActiveCheck status is Complete
 
   @soperator_version_>=6.0.0
-  Scenario: The Slurm jail uses the Ubuntu release requested by the profile
-    Given the E2E profile specifies an Ubuntu release
-    Then the Slurm jail reports the requested Ubuntu release
+  Scenario: The Slurm jail uses the expected platform versions
+    Then the Slurm jail reports the expected Ubuntu release
+    And the Slurm jail reports the expected CUDA version

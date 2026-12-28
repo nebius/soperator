@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nebius/soperator/e2e/acceptance/framework"
+	"github.com/nebius/soperator/e2e/acceptance/internal/versionfilter"
 )
 
 const containerLifecycleCommand = "echo ready; sleep 3600"
@@ -28,20 +29,47 @@ func newWorkloadImages(neubuntuTag, trainingDiagTag string) workloadImages {
 	}
 }
 
-var nobleWorkloadImages = newWorkloadImages("noble-20261217100820", "13.4.3-ubuntu24.04-20261217145711")
+var (
+	nobleCUDA134WorkloadImages = newWorkloadImages("noble-20261217100820", "13.4.3-ubuntu24.04-20261217145711")
+	nobleWorkloadImages        = nobleCUDA134WorkloadImages
+	resoluteWorkloadImages     = newWorkloadImages("resolute-20261204091019", "13.5.0-ubuntu26.04-20261202110354")
+)
+
+type PlatformVersions struct {
+	Ubuntu string
+	CUDA   string
+}
+
+func ResolvePlatformVersions(soperatorVersion, requestedUbuntu string) (PlatformVersions, error) {
+	version, err := versionfilter.ParseBaseVersion(soperatorVersion)
+	if err != nil {
+		return PlatformVersions{}, fmt.Errorf("resolve E2E platform versions: %w", err)
+	}
+	requestedUbuntu = strings.TrimSpace(requestedUbuntu)
+	if requestedUbuntu != "" && requestedUbuntu != "24.04" && requestedUbuntu != "26.04" {
+		return PlatformVersions{}, fmt.Errorf("resolve E2E platform versions: unsupported Ubuntu version %q", requestedUbuntu)
+	}
+	if requestedUbuntu == "26.04" {
+		if version.Major() < 6 {
+			return PlatformVersions{}, fmt.Errorf("resolve E2E platform versions: Ubuntu 26.04 requires Soperator 6.0.0 or newer")
+		}
+		return PlatformVersions{Ubuntu: "26.04", CUDA: "13.5.0"}, nil
+	}
+	return PlatformVersions{Ubuntu: "24.04", CUDA: "13.4.3"}, nil
+}
 
 type workloadImagesKey struct{}
 
 // WithWorkloadImages selects the workload images shared by all scenarios in a run.
-func WithWorkloadImages(ctx context.Context, ubuntuVersion string) (context.Context, error) {
+func WithWorkloadImages(ctx context.Context, platform PlatformVersions) (context.Context, error) {
 	var images workloadImages
-	switch ubuntuVersion {
-	case "", "24.04":
-		images = nobleWorkloadImages
-	case "26.04":
-		images = newWorkloadImages("resolute-20261204091019", "13.5.0-ubuntu26.04-20261202110354")
+	switch platform {
+	case PlatformVersions{Ubuntu: "24.04", CUDA: "13.4.3"}:
+		images = nobleCUDA134WorkloadImages
+	case PlatformVersions{Ubuntu: "26.04", CUDA: "13.5.0"}:
+		images = resoluteWorkloadImages
 	default:
-		return ctx, fmt.Errorf("select E2E workload images: unsupported Ubuntu version %q", ubuntuVersion)
+		return ctx, fmt.Errorf("select E2E workload images: unsupported Ubuntu %q and CUDA %q", platform.Ubuntu, platform.CUDA)
 	}
 	return context.WithValue(ctx, workloadImagesKey{}, images), nil
 }
@@ -50,7 +78,7 @@ func imagesForRun(ctx context.Context) workloadImages {
 	if images, ok := ctx.Value(workloadImagesKey{}).(workloadImages); ok {
 		return images
 	}
-	return nobleWorkloadImages
+	return nobleCUDA134WorkloadImages
 }
 
 const enrootImageSetupMemory = int64(4 * 1024 * 1024 * 1024)

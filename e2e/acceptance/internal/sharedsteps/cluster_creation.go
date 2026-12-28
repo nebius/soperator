@@ -3,7 +3,7 @@ package sharedsteps
 import (
 	"context"
 	"fmt"
-	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -22,6 +22,8 @@ const (
 	clusterCreationHCProgramTimeout = 3 * time.Minute
 )
 
+var cudaReleasePattern = regexp.MustCompile(`\brelease\s+([0-9]+\.[0-9]+)\b`)
+
 type ClusterCreation struct {
 	info                  *framework.ClusterInfo
 	runtime               framework.Runtime
@@ -29,15 +31,22 @@ type ClusterCreation struct {
 	selector              *framework.WorkerSelector
 	smokeWorkers          []framework.WorkerInfo
 	expectedUbuntuVersion string
+	expectedCUDAVersion   string
 }
 
 func NewClusterCreation(info *framework.ClusterInfo, runtime framework.Runtime, kubectl *framework.KubectlClient, selector *framework.WorkerSelector) *ClusterCreation {
+	var expectedUbuntuVersion, expectedCUDAVersion string
+	if info != nil {
+		expectedUbuntuVersion = info.ExpectedUbuntuVersion
+		expectedCUDAVersion = info.ExpectedCUDAVersion
+	}
 	return &ClusterCreation{
 		info:                  info,
 		runtime:               runtime,
 		kubectl:               kubectl,
 		selector:              selector,
-		expectedUbuntuVersion: os.Getenv("E2E_EXPECTED_UBUNTU_VERSION"),
+		expectedUbuntuVersion: expectedUbuntuVersion,
+		expectedCUDAVersion:   expectedCUDAVersion,
 	}
 }
 
@@ -57,24 +66,24 @@ func (s *ClusterCreation) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Step(`^hidden partition smoke job succeeds$`, s.checkHiddenSmokeJob)
 	sc.Step(`^each discovered nodeset accepts a targeted smoke job$`, s.checkNodeSetSmokeJobs)
 	sc.Step(`^user-configured node-local jail submounts have mode 777$`, s.checkNodeLocalJailSubmountPermissions)
-	sc.Step(`^the E2E profile specifies an Ubuntu release$`, s.profileSpecifiesUbuntu)
-	sc.Step(`^the Slurm jail reports the requested Ubuntu release$`, s.checkJailUbuntu)
+	sc.Step(`^the Slurm jail reports the expected Ubuntu release$`, s.checkJailUbuntu)
+	sc.Step(`^the Slurm jail reports the expected CUDA version$`, s.checkJailCUDA)
 }
 
 func (s *ClusterCreation) CleanupAndReset(ctx context.Context) { s.smokeWorkers = nil }
 
-func (s *ClusterCreation) profileSpecifiesUbuntu() error {
-	if s.expectedUbuntuVersion == "" {
-		return godog.ErrSkip
-	}
-	return nil
-}
-
 func (s *ClusterCreation) checkJailUbuntu(ctx context.Context) error {
+	if s.expectedUbuntuVersion == "" {
+		return fmt.Errorf("expected Ubuntu version is empty")
+	}
 	output, err := s.runtime.Jail().Run(ctx, "cat /etc/os-release")
 	if err != nil {
 		return fmt.Errorf("read /etc/os-release in the Slurm jail: %w", err)
 	}
+	return validateUbuntuRelease(output, s.expectedUbuntuVersion)
+}
+
+func validateUbuntuRelease(output, expected string) error {
 	var id, version string
 	for line := range strings.SplitSeq(output, "\n") {
 		key, value, _ := strings.Cut(line, "=")
@@ -88,8 +97,49 @@ func (s *ClusterCreation) checkJailUbuntu(ctx context.Context) error {
 			version = value
 		}
 	}
-	if id != "ubuntu" || version != s.expectedUbuntuVersion {
-		return fmt.Errorf("expected Ubuntu %s in the Slurm jail, /etc/os-release reports ID=%q VERSION_ID=%q", s.expectedUbuntuVersion, id, version)
+	if id != "ubuntu" || version != expected {
+		return fmt.Errorf("expected Ubuntu %s in the Slurm jail, /etc/os-release reports ID=%q VERSION_ID=%q", expected, id, version)
+	}
+	return nil
+}
+
+func (s *ClusterCreation) checkJailCUDA(ctx context.Context) error {
+	if s.expectedCUDAVersion == "" {
+		return fmt.Errorf("expected CUDA version is empty")
+	}
+	cluster, err := s.kubectl.SlurmCluster(ctx, s.info.SlurmClusterName)
+	if err != nil {
+		return err
+	}
+	if err := validatePopulateJailCUDAImage(cluster.PopulateJailImage, s.expectedCUDAVersion); err != nil {
+		return err
+	}
+	output, err := s.runtime.Jail().Run(ctx, "/usr/local/cuda/bin/nvcc --version")
+	if err != nil {
+		return fmt.Errorf("read CUDA compiler version in the Slurm jail: %w", err)
+	}
+	return validateCUDACompilerVersion(output, s.expectedCUDAVersion)
+}
+
+func validatePopulateJailCUDAImage(image, expected string) error {
+	if !strings.Contains(image, "cuda"+expected) {
+		return fmt.Errorf("expected populateJail image with CUDA %s, got %q", expected, image)
+	}
+	return nil
+}
+
+func validateCUDACompilerVersion(output, expected string) error {
+	parts := strings.Split(expected, ".")
+	if len(parts) < 2 {
+		return fmt.Errorf("expected CUDA version %q must contain major and minor components", expected)
+	}
+	expectedRelease := strings.Join(parts[:2], ".")
+	matches := cudaReleasePattern.FindStringSubmatch(output)
+	if len(matches) != 2 {
+		return fmt.Errorf("parse CUDA release from nvcc output: %q", strings.TrimSpace(output))
+	}
+	if matches[1] != expectedRelease {
+		return fmt.Errorf("expected CUDA release %s in the Slurm jail, nvcc reports %s", expectedRelease, matches[1])
 	}
 	return nil
 }

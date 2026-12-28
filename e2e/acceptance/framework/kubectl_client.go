@@ -50,6 +50,7 @@ type NodeSetInfo struct {
 type SlurmClusterInfo struct {
 	Name                      string
 	Namespace                 string
+	PopulateJailImage         string
 	AccountingEnabled         bool
 	LoginDockerEnabled        bool
 	LoginTailscaleEnabled     bool
@@ -105,6 +106,7 @@ func (c *KubectlClient) SlurmCluster(ctx context.Context, name string) (SlurmClu
 	return SlurmClusterInfo{
 		Name:                      cluster.Metadata.Name,
 		Namespace:                 cluster.Metadata.Namespace,
+		PopulateJailImage:         cluster.Spec.PopulateJail.Image,
 		AccountingEnabled:         cluster.Spec.SlurmNodes.Accounting.Enabled,
 		LoginDockerEnabled:        cluster.Spec.SlurmNodes.Login.Docker.Enabled,
 		LoginTailscaleEnabled:     tailscaleEnabled,
