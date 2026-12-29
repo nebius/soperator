@@ -46,7 +46,10 @@ echo "Export Soperator node metadata"
 /opt/bin/slurm/write_soperator_metadata.sh
 
 echo "Evaluate variables in the Slurm node 'Extra' field"
-evaluated_extra=$(eval echo "$SLURM_NODE_EXTRA")
+# Only $NAME and ${NAME} are replaced, so the template can hold plain JSON and cannot run commands.
+evaluated_extra=$(/usr/bin/python3 -I -c \
+    'import os, string, sys; print(string.Template(sys.argv[1]).safe_substitute(os.environ))' \
+    "${SLURM_NODE_EXTRA_TEMPLATE}")
 
 # The topology is passed to registration instead of being pushed with a separate scontrol update:
 # an update issued before slurmd starts makes slurmctld drop the InstanceId and Extra that

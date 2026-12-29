@@ -124,8 +124,8 @@ spec:
     static: {{ . | quote }}
     {{- end }}
 
-    {{- with .dynamic }}
-    dynamic: {{ . | quote }}
+    {{- with .extraTemplate }}
+    extraTemplate: {{ . | quote }}
     {{- end }}
 
     {{- with .gresConfig }}

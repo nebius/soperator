@@ -140,3 +140,16 @@ func metav1ObjectMeta(name, namespace string) metav1.ObjectMeta {
 		Namespace: namespace,
 	}
 }
+
+func TestBuildSlurmNodeSetFrom_NodeExtra(t *testing.T) {
+	nodeSet := &slurmv1alpha1.NodeSet{
+		ObjectMeta: metav1ObjectMeta("worker-a", "test-ns"),
+		Spec: slurmv1alpha1.NodeSetSpec{
+			NodeConfig: slurmv1alpha1.NodeConfig{ExtraTemplate: "template"},
+		},
+	}
+
+	result := BuildSlurmNodeSetFrom(nodeSet, "test-cluster", nil, nil)
+
+	assert.Equal(t, "template", result.NodeExtraTemplate)
+}

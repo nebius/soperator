@@ -584,12 +584,12 @@ type NodeConfig struct {
 	// +kubebuilder:default=""
 	Static string `json:"static,omitempty"`
 
-	// Dynamic provides a possibility to define "Extra" field of the corresponding Slurm node.
-	// It can use any environment variables that are available in the slurmd container when it starts.
+	// ExtraTemplate is the template of the "Extra" field of the corresponding Slurm nodes.
+	// $NAME and ${NAME} are replaced with environment variables of the slurmd container when it starts.
+	// Everything else, including quotes and unknown variables, is kept as is.
 	//
 	// +kubebuilder:validation:Optional
-	// +kubebuilder:default=""
-	Dynamic string `json:"dynamic,omitempty"`
+	ExtraTemplate string `json:"extraTemplate,omitempty"`
 
 	// GRESConfig provides a possibility to define node-scoped settings in gres.conf.
 	// Multiple lines can be passed. Each line will be prefixed with NodeName=<node-names-from-the-nodeset>.

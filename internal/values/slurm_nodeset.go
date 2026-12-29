@@ -57,7 +57,7 @@ type SlurmNodeSet struct {
 	PersistentVolumeClaimRetentionPolicy *kruisev1b1.StatefulSetPersistentVolumeClaimRetentionPolicy
 
 	Maintenance                  *consts.MaintenanceMode
-	NodeExtra                    string
+	NodeExtraTemplate            string
 	NodeStatic                   string
 	EnableHostUserNamespace      bool
 	WorkerInitRandomDelaySeconds int32
@@ -144,7 +144,7 @@ func BuildSlurmNodeSetFrom(
 		),
 		//
 		Maintenance:                  maintenance,
-		NodeExtra:                    nsSpec.NodeConfig.Dynamic,
+		NodeExtraTemplate:            nsSpec.NodeConfig.ExtraTemplate,
 		NodeStatic:                   nsSpec.NodeConfig.Static,
 		EnableHostUserNamespace:      nsSpec.EnableHostUserNamespace,
 		WorkerInitRandomDelaySeconds: ptr.Deref(nsSpec.WorkerInitRandomDelaySeconds, slurmv1alpha1.DefaultWorkerInitRandomDelaySeconds),

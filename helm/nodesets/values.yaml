@@ -156,9 +156,11 @@ nodesets:
       # Static string to be added to the Node's configuration
       # Optional
       static: "Boards=1 SocketsPerBoard=1 CoresPerSocket=8 ThreadsPerCore=1"
-      # Dynamic string to be added to the Node's configuration
+      # Template of the Slurm node's Extra field, which jobs can filter on with --extra.
+      # $NAME and ${NAME} are replaced with environment variables of the slurmd container when it starts.
+      # Everything else is kept as is, so write plain JSON without extra escaping.
       # Optional
-      dynamic: "InstanceId={{ .PodName }}"
+      extraTemplate: '{ "ib_pod": "$TOPO_SWITCH_TIER2", "ib_su": "$TOPO_SWITCH_TIER1" }'
       # GRESConfig strings to be added to the Node's configuration
       # Optional, defaults to empty list
       gresConfig:
@@ -346,7 +348,7 @@ nodesets:
       features:
         - "cpu"
       static: "Boards=1 SocketsPerBoard=1 CoresPerSocket=4 ThreadsPerCore=1"
-      dynamic: "InstanceId={{ .PodName }}"
+      extraTemplate: '{ "ib_pod": "$TOPO_SWITCH_TIER2", "ib_su": "$TOPO_SWITCH_TIER1" }'
     slurmd:
       resources:
         cpu: "500m"
