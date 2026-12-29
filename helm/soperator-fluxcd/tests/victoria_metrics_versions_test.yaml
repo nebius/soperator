@@ -8,7 +8,7 @@ tests:
     asserts:
       - equal:
           path: spec.chart.spec.version
-          value: 0.100.2
+          value: 0.102.0
 ---
 suite: test VictoriaMetrics operator CRD chart version
 templates:
@@ -32,4 +32,4 @@ tests:
     asserts:
       - equal:
           path: spec.chart.spec.version
-          value: 0.13.15
+          value: 0.13.16

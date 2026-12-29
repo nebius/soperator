@@ -94,7 +94,7 @@ func renderContainerDbwaiter(clusterName string, accounting *values.SlurmAccount
 		Image: utils.Ternary(
 			len(accounting.MariaDb.Image) > 0,
 			accounting.MariaDb.Image,
-			"docker-registry1.mariadb.com/library/mariadb:12.1.2",
+			consts.MariaDbDefaultImage,
 		),
 		ImagePullPolicy: corev1.PullIfNotPresent,
 		Env:             env,

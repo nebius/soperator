@@ -34980,7 +34980,7 @@ spec:
                                 type: boolean
                             type: object
                           podSecurityContext:
-                            description: 'Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#podsecuritycontext-v1-core'
+                            description: 'Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#podsecuritycontext-v1-core'
                             properties:
                               appArmorProfile:
                                 description: AppArmorProfile defines a pod or container's
@@ -35320,7 +35320,7 @@ spec:
                                       to be injected in a container.
                                     items:
                                       description: 'Refer to the Kubernetes docs:
-                                        https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#envvarsource-v1-core.'
+                                        https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#envvarsource-v1-core.'
                                       properties:
                                         name:
                                           description: Name of the environment variable.
@@ -35330,11 +35330,11 @@ spec:
                                           type: string
                                         valueFrom:
                                           description: 'Refer to the Kubernetes docs:
-                                            https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#envvarsource-v1-core.'
+                                            https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#envvarsource-v1-core.'
                                           properties:
                                             configMapKeyRef:
                                               description: 'Refer to the Kubernetes
-                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#configmapkeyselector-v1-core.'
+                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#configmapkeyselector-v1-core.'
                                               properties:
                                                 key:
                                                   type: string
@@ -35347,7 +35347,7 @@ spec:
                                               x-kubernetes-map-type: atomic
                                             fieldRef:
                                               description: 'Refer to the Kubernetes
-                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectfieldselector-v1-core.'
+                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#objectfieldselector-v1-core.'
                                               properties:
                                                 apiVersion:
                                                   type: string
@@ -35359,7 +35359,7 @@ spec:
                                               x-kubernetes-map-type: atomic
                                             secretKeyRef:
                                               description: 'Refer to the Kubernetes
-                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#secretkeyselector-v1-core.'
+                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#secretkeyselector-v1-core.'
                                               properties:
                                                 key:
                                                   type: string
@@ -35381,11 +35381,11 @@ spec:
                                       to be injected in the container.
                                     items:
                                       description: 'Refer to the Kubernetes docs:
-                                        https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#envfromsource-v1-core.'
+                                        https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#envfromsource-v1-core.'
                                       properties:
                                         configMapRef:
                                           description: 'Refer to the Kubernetes docs:
-                                            https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#localobjectreference-v1-core.'
+                                            https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#localobjectreference-v1-core.'
                                           properties:
                                             name:
                                               default: ""
@@ -35395,7 +35395,7 @@ spec:
                                           type: string
                                         secretRef:
                                           description: 'Refer to the Kubernetes docs:
-                                            https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#localobjectreference-v1-core.'
+                                            https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#localobjectreference-v1-core.'
                                           properties:
                                             name:
                                               default: ""
@@ -35434,12 +35434,106 @@ spec:
                                         description: Enabled is a flag to enable KubernetesAuth
                                         type: boolean
                                     type: object
+                                  lifecycle:
+                                    description: Lifecycle are actions that the management
+                                      system should take in response to container
+                                      lifecycle events.
+                                    properties:
+                                      postStart:
+                                        description: 'Refer to the Kubernetes docs:
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#lifecyclehandler-v1-core.'
+                                        properties:
+                                          exec:
+                                            description: 'Refer to the Kubernetes
+                                              docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#execaction-v1-core.'
+                                            properties:
+                                              command:
+                                                items:
+                                                  type: string
+                                                type: array
+                                                x-kubernetes-list-type: atomic
+                                            type: object
+                                          httpGet:
+                                            description: 'Refer to the Kubernetes
+                                              docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#httpgetaction-v1-core.'
+                                            properties:
+                                              host:
+                                                type: string
+                                              path:
+                                                type: string
+                                              port:
+                                                anyOf:
+                                                - type: integer
+                                                - type: string
+                                                x-kubernetes-int-or-string: true
+                                              scheme:
+                                                description: URIScheme identifies
+                                                  the scheme used for connection to
+                                                  a host for Get actions
+                                                type: string
+                                            required:
+                                            - port
+                                            type: object
+                                          sleep:
+                                            description: 'Refer to the Kubernetes
+                                              docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#sleepaction-v1-core'
+                                            properties:
+                                              seconds:
+                                                format: int64
+                                                type: integer
+                                            type: object
+                                        type: object
+                                      preStop:
+                                        description: 'Refer to the Kubernetes docs:
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#lifecyclehandler-v1-core.'
+                                        properties:
+                                          exec:
+                                            description: 'Refer to the Kubernetes
+                                              docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#execaction-v1-core.'
+                                            properties:
+                                              command:
+                                                items:
+                                                  type: string
+                                                type: array
+                                                x-kubernetes-list-type: atomic
+                                            type: object
+                                          httpGet:
+                                            description: 'Refer to the Kubernetes
+                                              docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#httpgetaction-v1-core.'
+                                            properties:
+                                              host:
+                                                type: string
+                                              path:
+                                                type: string
+                                              port:
+                                                anyOf:
+                                                - type: integer
+                                                - type: string
+                                                x-kubernetes-int-or-string: true
+                                              scheme:
+                                                description: URIScheme identifies
+                                                  the scheme used for connection to
+                                                  a host for Get actions
+                                                type: string
+                                            required:
+                                            - port
+                                            type: object
+                                          sleep:
+                                            description: 'Refer to the Kubernetes
+                                              docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#sleepaction-v1-core'
+                                            properties:
+                                              seconds:
+                                                format: int64
+                                                type: integer
+                                            type: object
+                                        type: object
+                                    type: object
                                   livenessProbe:
                                     description: LivenessProbe to be used in the Container.
                                     properties:
                                       exec:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#execaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#execaction-v1-core.'
                                         properties:
                                           command:
                                             items:
@@ -35452,7 +35546,7 @@ spec:
                                         type: integer
                                       httpGet:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#httpgetaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#httpgetaction-v1-core.'
                                         properties:
                                           host:
                                             type: string
@@ -35482,7 +35576,7 @@ spec:
                                         type: integer
                                       tcpSocket:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#tcpsocketaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#tcpsocketaction-v1-core.'
                                         properties:
                                           host:
                                             type: string
@@ -35514,7 +35608,7 @@ spec:
                                     properties:
                                       exec:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#execaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#execaction-v1-core.'
                                         properties:
                                           command:
                                             items:
@@ -35527,7 +35621,7 @@ spec:
                                         type: integer
                                       httpGet:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#httpgetaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#httpgetaction-v1-core.'
                                         properties:
                                           host:
                                             type: string
@@ -35557,7 +35651,7 @@ spec:
                                         type: integer
                                       tcpSocket:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#tcpsocketaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#tcpsocketaction-v1-core.'
                                         properties:
                                           host:
                                             type: string
@@ -35643,7 +35737,7 @@ spec:
                                     properties:
                                       exec:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#execaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#execaction-v1-core.'
                                         properties:
                                           command:
                                             items:
@@ -35656,7 +35750,7 @@ spec:
                                         type: integer
                                       httpGet:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#httpgetaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#httpgetaction-v1-core.'
                                         properties:
                                           host:
                                             type: string
@@ -35686,7 +35780,7 @@ spec:
                                         type: integer
                                       tcpSocket:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#tcpsocketaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#tcpsocketaction-v1-core.'
                                         properties:
                                           host:
                                             type: string
@@ -35706,7 +35800,7 @@ spec:
                                     description: VolumeMounts to be used in the Container.
                                     items:
                                       description: 'Refer to the Kubernetes docs:
-                                        https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#volumemount-v1-core.'
+                                        https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#volumemount-v1-core.'
                                       properties:
                                         mountPath:
                                           type: string
@@ -35727,6 +35821,12 @@ spec:
                               enabled:
                                 description: Enabled is a flag to enable replication.
                                 type: boolean
+                              gtidDomainId:
+                                description: |-
+                                  GtidDomainID is gtid_domain_id for all of the MariaDB nodes.
+                                  It is immutable.
+                                  See: https://mariadb.com/docs/server/ha-and-performance/standard-replication/gtid#gtid_domain_id
+                                type: integer
                               gtidStrictMode:
                                 description: |-
                                   GtidStrictMode determines whether the GTID strict mode is enabled.
@@ -35752,7 +35852,7 @@ spec:
                                       to be injected in a container.
                                     items:
                                       description: 'Refer to the Kubernetes docs:
-                                        https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#envvarsource-v1-core.'
+                                        https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#envvarsource-v1-core.'
                                       properties:
                                         name:
                                           description: Name of the environment variable.
@@ -35762,11 +35862,11 @@ spec:
                                           type: string
                                         valueFrom:
                                           description: 'Refer to the Kubernetes docs:
-                                            https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#envvarsource-v1-core.'
+                                            https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#envvarsource-v1-core.'
                                           properties:
                                             configMapKeyRef:
                                               description: 'Refer to the Kubernetes
-                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#configmapkeyselector-v1-core.'
+                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#configmapkeyselector-v1-core.'
                                               properties:
                                                 key:
                                                   type: string
@@ -35779,7 +35879,7 @@ spec:
                                               x-kubernetes-map-type: atomic
                                             fieldRef:
                                               description: 'Refer to the Kubernetes
-                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#objectfieldselector-v1-core.'
+                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#objectfieldselector-v1-core.'
                                               properties:
                                                 apiVersion:
                                                   type: string
@@ -35791,7 +35891,7 @@ spec:
                                               x-kubernetes-map-type: atomic
                                             secretKeyRef:
                                               description: 'Refer to the Kubernetes
-                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#secretkeyselector-v1-core.'
+                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#secretkeyselector-v1-core.'
                                               properties:
                                                 key:
                                                   type: string
@@ -35813,11 +35913,11 @@ spec:
                                       to be injected in the container.
                                     items:
                                       description: 'Refer to the Kubernetes docs:
-                                        https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#envfromsource-v1-core.'
+                                        https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#envfromsource-v1-core.'
                                       properties:
                                         configMapRef:
                                           description: 'Refer to the Kubernetes docs:
-                                            https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#localobjectreference-v1-core.'
+                                            https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#localobjectreference-v1-core.'
                                           properties:
                                             name:
                                               default: ""
@@ -35827,7 +35927,7 @@ spec:
                                           type: string
                                         secretRef:
                                           description: 'Refer to the Kubernetes docs:
-                                            https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#localobjectreference-v1-core.'
+                                            https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#localobjectreference-v1-core.'
                                           properties:
                                             name:
                                               default: ""
@@ -35848,12 +35948,106 @@ spec:
                                     - Never
                                     - IfNotPresent
                                     type: string
+                                  lifecycle:
+                                    description: Lifecycle are actions that the management
+                                      system should take in response to container
+                                      lifecycle events.
+                                    properties:
+                                      postStart:
+                                        description: 'Refer to the Kubernetes docs:
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#lifecyclehandler-v1-core.'
+                                        properties:
+                                          exec:
+                                            description: 'Refer to the Kubernetes
+                                              docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#execaction-v1-core.'
+                                            properties:
+                                              command:
+                                                items:
+                                                  type: string
+                                                type: array
+                                                x-kubernetes-list-type: atomic
+                                            type: object
+                                          httpGet:
+                                            description: 'Refer to the Kubernetes
+                                              docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#httpgetaction-v1-core.'
+                                            properties:
+                                              host:
+                                                type: string
+                                              path:
+                                                type: string
+                                              port:
+                                                anyOf:
+                                                - type: integer
+                                                - type: string
+                                                x-kubernetes-int-or-string: true
+                                              scheme:
+                                                description: URIScheme identifies
+                                                  the scheme used for connection to
+                                                  a host for Get actions
+                                                type: string
+                                            required:
+                                            - port
+                                            type: object
+                                          sleep:
+                                            description: 'Refer to the Kubernetes
+                                              docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#sleepaction-v1-core'
+                                            properties:
+                                              seconds:
+                                                format: int64
+                                                type: integer
+                                            type: object
+                                        type: object
+                                      preStop:
+                                        description: 'Refer to the Kubernetes docs:
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#lifecyclehandler-v1-core.'
+                                        properties:
+                                          exec:
+                                            description: 'Refer to the Kubernetes
+                                              docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#execaction-v1-core.'
+                                            properties:
+                                              command:
+                                                items:
+                                                  type: string
+                                                type: array
+                                                x-kubernetes-list-type: atomic
+                                            type: object
+                                          httpGet:
+                                            description: 'Refer to the Kubernetes
+                                              docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#httpgetaction-v1-core.'
+                                            properties:
+                                              host:
+                                                type: string
+                                              path:
+                                                type: string
+                                              port:
+                                                anyOf:
+                                                - type: integer
+                                                - type: string
+                                                x-kubernetes-int-or-string: true
+                                              scheme:
+                                                description: URIScheme identifies
+                                                  the scheme used for connection to
+                                                  a host for Get actions
+                                                type: string
+                                            required:
+                                            - port
+                                            type: object
+                                          sleep:
+                                            description: 'Refer to the Kubernetes
+                                              docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#sleepaction-v1-core'
+                                            properties:
+                                              seconds:
+                                                format: int64
+                                                type: integer
+                                            type: object
+                                        type: object
+                                    type: object
                                   livenessProbe:
                                     description: LivenessProbe to be used in the Container.
                                     properties:
                                       exec:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#execaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#execaction-v1-core.'
                                         properties:
                                           command:
                                             items:
@@ -35866,7 +36060,7 @@ spec:
                                         type: integer
                                       httpGet:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#httpgetaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#httpgetaction-v1-core.'
                                         properties:
                                           host:
                                             type: string
@@ -35896,7 +36090,7 @@ spec:
                                         type: integer
                                       tcpSocket:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#tcpsocketaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#tcpsocketaction-v1-core.'
                                         properties:
                                           host:
                                             type: string
@@ -35918,7 +36112,7 @@ spec:
                                     properties:
                                       exec:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#execaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#execaction-v1-core.'
                                         properties:
                                           command:
                                             items:
@@ -35931,7 +36125,7 @@ spec:
                                         type: integer
                                       httpGet:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#httpgetaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#httpgetaction-v1-core.'
                                         properties:
                                           host:
                                             type: string
@@ -35961,7 +36155,7 @@ spec:
                                         type: integer
                                       tcpSocket:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#tcpsocketaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#tcpsocketaction-v1-core.'
                                         properties:
                                           host:
                                             type: string
@@ -36047,7 +36241,7 @@ spec:
                                     properties:
                                       exec:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#execaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#execaction-v1-core.'
                                         properties:
                                           command:
                                             items:
@@ -36060,7 +36254,7 @@ spec:
                                         type: integer
                                       httpGet:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#httpgetaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#httpgetaction-v1-core.'
                                         properties:
                                           host:
                                             type: string
@@ -36090,7 +36284,7 @@ spec:
                                         type: integer
                                       tcpSocket:
                                         description: 'Refer to the Kubernetes docs:
-                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#tcpsocketaction-v1-core.'
+                                          https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#tcpsocketaction-v1-core.'
                                         properties:
                                           host:
                                             type: string
@@ -36110,7 +36304,7 @@ spec:
                                     description: VolumeMounts to be used in the Container.
                                     items:
                                       description: 'Refer to the Kubernetes docs:
-                                        https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#volumemount-v1-core.'
+                                        https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#volumemount-v1-core.'
                                       properties:
                                         mountPath:
                                           type: string
@@ -36185,22 +36379,22 @@ spec:
                                                 type: boolean
                                               nodeAffinity:
                                                 description: 'Refer to the Kubernetes
-                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#nodeaffinity-v1-core'
+                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#nodeaffinity-v1-core'
                                                 properties:
                                                   preferredDuringSchedulingIgnoredDuringExecution:
                                                     items:
                                                       description: 'Refer to the Kubernetes
-                                                        docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#preferredschedulingterm-v1-core'
+                                                        docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#preferredschedulingterm-v1-core'
                                                       properties:
                                                         preference:
                                                           description: 'Refer to the
-                                                            Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#nodeselectorterm-v1-core'
+                                                            Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#nodeselectorterm-v1-core'
                                                           properties:
                                                             matchExpressions:
                                                               items:
                                                                 description: 'Refer
                                                                   to the Kubernetes
-                                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#nodeselectorrequirement-v1-core'
+                                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#nodeselectorrequirement-v1-core'
                                                                 properties:
                                                                   key:
                                                                     type: string
@@ -36224,7 +36418,7 @@ spec:
                                                               items:
                                                                 description: 'Refer
                                                                   to the Kubernetes
-                                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#nodeselectorrequirement-v1-core'
+                                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#nodeselectorrequirement-v1-core'
                                                                 properties:
                                                                   key:
                                                                     type: string
@@ -36256,18 +36450,18 @@ spec:
                                                     x-kubernetes-list-type: atomic
                                                   requiredDuringSchedulingIgnoredDuringExecution:
                                                     description: 'Refer to the Kubernetes
-                                                      docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#nodeselector-v1-core'
+                                                      docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#nodeselector-v1-core'
                                                     properties:
                                                       nodeSelectorTerms:
                                                         items:
                                                           description: 'Refer to the
-                                                            Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#nodeselectorterm-v1-core'
+                                                            Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#nodeselectorterm-v1-core'
                                                           properties:
                                                             matchExpressions:
                                                               items:
                                                                 description: 'Refer
                                                                   to the Kubernetes
-                                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#nodeselectorrequirement-v1-core'
+                                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#nodeselectorrequirement-v1-core'
                                                                 properties:
                                                                   key:
                                                                     type: string
@@ -36291,7 +36485,7 @@ spec:
                                                               items:
                                                                 description: 'Refer
                                                                   to the Kubernetes
-                                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#nodeselectorrequirement-v1-core'
+                                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#nodeselectorrequirement-v1-core'
                                                                 properties:
                                                                   key:
                                                                     type: string
@@ -36320,27 +36514,27 @@ spec:
                                                 type: object
                                               podAntiAffinity:
                                                 description: 'Refer to the Kubernetes
-                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#podantiaffinity-v1-core.'
+                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#podantiaffinity-v1-core.'
                                                 properties:
                                                   preferredDuringSchedulingIgnoredDuringExecution:
                                                     items:
                                                       description: 'Refer to the Kubernetes
-                                                        docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#weightedpodaffinityterm-v1-core.'
+                                                        docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#weightedpodaffinityterm-v1-core.'
                                                       properties:
                                                         podAffinityTerm:
                                                           description: 'Refer to the
-                                                            Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#podaffinityterm-v1-core.'
+                                                            Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#podaffinityterm-v1-core.'
                                                           properties:
                                                             labelSelector:
                                                               description: 'Refer
                                                                 to the Kubernetes
-                                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#labelselector-v1-meta'
+                                                                docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#labelselector-v1-meta'
                                                               properties:
                                                                 matchExpressions:
                                                                   items:
                                                                     description: 'Refer
                                                                       to the Kubernetes
-                                                                      docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#labelselectorrequirement-v1-meta'
+                                                                      docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#labelselectorrequirement-v1-meta'
                                                                     properties:
                                                                       key:
                                                                         type: string
@@ -36388,17 +36582,17 @@ spec:
                                                   requiredDuringSchedulingIgnoredDuringExecution:
                                                     items:
                                                       description: 'Refer to the Kubernetes
-                                                        docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#podaffinityterm-v1-core.'
+                                                        docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#podaffinityterm-v1-core.'
                                                       properties:
                                                         labelSelector:
                                                           description: 'Refer to the
-                                                            Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#labelselector-v1-meta'
+                                                            Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#labelselector-v1-meta'
                                                           properties:
                                                             matchExpressions:
                                                               items:
                                                                 description: 'Refer
                                                                   to the Kubernetes
-                                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#labelselectorrequirement-v1-meta'
+                                                                  docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#labelselectorrequirement-v1-meta'
                                                                 properties:
                                                                   key:
                                                                     type: string
@@ -36615,6 +36809,19 @@ spec:
                                   It requires semi-synchronous replication to be enabled.
                                   See: https://mariadb.com/docs/server/ha-and-performance/standard-replication/semisynchronous-replication#rpl_semi_sync_master_timeout
                                 type: string
+                              semiSyncBootAsReplica:
+                                description: |-
+                                  SemiSyncBootAsReplica determines whether a node boots read-only and with primary-side semi-synchronous replication
+                                  disabled, so that it is never writable while it is unable to require a replica acknowledgement.
+                                  Both read_only and rpl_semi_sync_master_enabled are dynamic global variables that do not survive a restart, so setting
+                                  this to true renders them as ON and OFF respectively in the configuration file. The operator then enables
+                                  primary-side semi-synchronous replication in the current primary and hands write traffic back to it, in this order.
+                                  Setting it to false renders rpl_semi_sync_master_enabled=ON and omits read_only, so every node boots as a writable
+                                  semi-synchronous primary.
+                                  See: https://mariadb.com/docs/maxscale/mariadb-maxscale-tutorials/failure-tolerant-replication-and-failover#enable-semi-synchronous-replication
+                                  It requires semi-synchronous replication to be enabled.
+                                  It is disabled by default.
+                                type: boolean
                               semiSyncEnabled:
                                 description: |-
                                   SemiSyncEnabled determines whether semi-synchronous replication is enabled.
@@ -36622,6 +36829,15 @@ spec:
                                   before committing the transaction back to the client.
                                   See: https://mariadb.com/docs/server/ha-and-performance/standard-replication/semisynchronous-replication
                                   It is enabled by default
+                                type: boolean
+                              semiSyncWaitNoSlave:
+                                description: |-
+                                  SemiSyncWaitNoSlave determines whether the primary waits for the semi-synchronous ACK timeout to expire when it has
+                                  no semi-synchronous replicas connected. Disabling it makes it fall back to asynchronous commit immediately instead of
+                                  stalling for the whole semiSyncAckTimeout.
+                                  It requires semi-synchronous replication to be enabled.
+                                  It is enabled by default by the server.
+                                  See: https://mariadb.com/docs/server/ha-and-performance/standard-replication/semisynchronous-replication#rpl_semi_sync_master_wait_no_slave
                                 type: boolean
                               semiSyncWaitPoint:
                                 description: |-
@@ -36633,6 +36849,12 @@ spec:
                                 - AfterSync
                                 - AfterCommit
                                 type: string
+                              serverIdStartIndex:
+                                description: |-
+                                  ServerIDStartIndex sets the start index of the MariaDB nodes. Each subsequent replica will increment this by 1.
+                                  It is immutable.
+                                  See: https://mariadb.com/docs/server/ha-and-performance/standard-replication/replication-and-binary-log-system-variables#server_id
+                                type: integer
                               standaloneProbes:
                                 description: |-
                                   StandaloneProbes indicates whether to use the default non-HA startup and liveness probes.
@@ -36655,7 +36877,7 @@ spec:
                               for the container
                             type: object
                           securityContext:
-                            description: 'Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#securitycontext-v1-core.'
+                            description: 'Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#securitycontext-v1-core.'
                             properties:
                               allowPrivilegeEscalation:
                                 type: boolean
@@ -36718,12 +36940,12 @@ spec:
                                   whenDeleted:
                                     description: |-
                                       PersistentVolumeClaimRetentionPolicyType describes the lifecycle of persistent volume claims.
-                                      Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#statefulsetpersistentvolumeclaimretentionpolicy-v1-apps.
+                                      Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#statefulsetpersistentvolumeclaimretentionpolicy-v1-apps.
                                     type: string
                                   whenScaled:
                                     description: |-
                                       PersistentVolumeClaimRetentionPolicyType describes the lifecycle of persistent volume claims.
-                                      Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/#statefulsetpersistentvolumeclaimretentionpolicy-v1-apps.
+                                      Refer to the Kubernetes docs: https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.36/#statefulsetpersistentvolumeclaimretentionpolicy-v1-apps.
                                     type: string
                                 type: object
                               resizeInUseVolumes:
@@ -36850,6 +37072,10 @@ spec:
                                     type: object
                                     x-kubernetes-map-type: atomic
                                   storageClassName:
+                                    type: string
+                                  volumeAttributesClassName:
+                                    description: VolumeAttributesClassName references
+                                      a VolumeAttributesClass for the PVC.
                                     type: string
                                 type: object
                               waitForVolumeResize:

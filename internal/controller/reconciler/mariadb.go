@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	mariadbv1alpha1 "github.com/mariadb-operator/mariadb-operator/v25/api/v1alpha1"
+	mariadbv1alpha1 "github.com/mariadb-operator/mariadb-operator/v26/api/v1alpha1"
 
+	"github.com/prometheus/client_golang/prometheus"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -13,7 +15,21 @@ import (
 	"nebius.ai/slurm-operator/internal/logfield"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/metrics"
 )
+
+const mariaDbImageChangedReason = "MariaDBImageChanged"
+
+var mariaDbImageChanges = prometheus.NewCounter(prometheus.CounterOpts{
+	Namespace: "soperator",
+	Subsystem: "mariadb",
+	Name:      "image_changes_total",
+	Help:      "Number of MariaDB server image changes that Soperator applied to MariaDB resources.",
+})
+
+func init() {
+	metrics.Registry.MustRegister(mariaDbImageChanges)
+}
 
 type MariaDbReconciler struct {
 	*Reconciler
@@ -46,6 +62,7 @@ func (r *MariaDbReconciler) Reconcile(
 		logger.V(1).Info("Deleting MariaDb, because MariaDb is not needed")
 		return r.deleteIfOwnedByController(ctx, cluster, cluster.Namespace, *name)
 	}
+	r.recordImageChange(ctx, cluster, desired)
 	if err := r.reconcile(ctx, cluster, desired, r.patch, deps...); err != nil {
 		logger.V(1).
 			WithValues(logfield.ResourceKV(desired)...).
@@ -53,6 +70,25 @@ func (r *MariaDbReconciler) Reconcile(
 		return fmt.Errorf("reconciling MariaDb: %w", err)
 	}
 	return nil
+}
+
+// recordImageChange reports a MariaDB server image change, because it restarts the accounting database.
+func (r *MariaDbReconciler) recordImageChange(
+	ctx context.Context,
+	cluster *slurmv1.SlurmCluster,
+	desired *mariadbv1alpha1.MariaDB,
+) {
+	existing, err := r.getMariaDb(ctx, desired.Namespace, desired.Name)
+	if err != nil || existing.Spec.Image == "" || existing.Spec.Image == desired.Spec.Image {
+		return
+	}
+
+	log.FromContext(ctx).Info("Changing MariaDB image", "from", existing.Spec.Image, "to", desired.Spec.Image)
+	mariaDbImageChanges.Inc()
+	if r.Recorder != nil {
+		r.Recorder.Eventf(cluster, corev1.EventTypeNormal, mariaDbImageChangedReason,
+			"MariaDB %s image changes from %s to %s", desired.Name, existing.Spec.Image, desired.Spec.Image)
+	}
 }
 
 func (r *MariaDbReconciler) deleteIfOwnedByController(
@@ -105,6 +141,9 @@ func (r *MariaDbReconciler) patch(existing, desired client.Object) (client.Patch
 		dst.Spec.Storage.VolumeClaimTemplate = src.Spec.Storage.VolumeClaimTemplate
 		dst.Spec.Storage.Size = src.Spec.Storage.Size
 		dst.Spec.MyCnf = src.Spec.MyCnf
+		// The update type and its parameters stay as the mariadb-operator defaulted them.
+		dst.Spec.UpdateStrategy.AutoUpdateDataPlane = src.Spec.UpdateStrategy.AutoUpdateDataPlane
+		dst.Spec.UpdateStrategy.MariaDBAutoUpgradeEnabled = src.Spec.UpdateStrategy.MariaDBAutoUpgradeEnabled
 
 		return res
 	}

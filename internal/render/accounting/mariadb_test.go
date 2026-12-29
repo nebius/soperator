@@ -162,6 +162,12 @@ func Test_RenderMariaDb(t *testing.T) {
 	assert.Equal(t, consts.MariaDbSecretRootName, mariaDb.Spec.RootPasswordSecretKeyRef.SecretKeySelector.Name)
 	assert.Equal(t, consts.MariaDbPasswordKey, mariaDb.Spec.RootPasswordSecretKeyRef.SecretKeySelector.Key)
 	assert.Equal(t, fmt.Sprintf(consts.MariaDbMyCnfTemplate, int64(2048)), *mariaDb.Spec.MyCnf)
+	if assert.NotNil(t, mariaDb.Spec.UpdateStrategy.AutoUpdateDataPlane) {
+		assert.True(t, *mariaDb.Spec.UpdateStrategy.AutoUpdateDataPlane)
+	}
+	if assert.NotNil(t, mariaDb.Spec.UpdateStrategy.MariaDBAutoUpgradeEnabled) {
+		assert.True(t, *mariaDb.Spec.UpdateStrategy.MariaDBAutoUpgradeEnabled)
+	}
 }
 
 func Test_RenderMariaDb_NoResources(t *testing.T) {
@@ -190,6 +196,7 @@ innodb_default_row_format=DYNAMIC
 innodb_buffer_pool_size=32768M
 innodb_log_file_size=64M
 innodb_lock_wait_timeout=900
+loose-innodb_snapshot_isolation=OFF
 max_allowed_packet=16M`
 	assert.Equal(t, legacyMyCnf, *mariaDb.Spec.MyCnf)
 }

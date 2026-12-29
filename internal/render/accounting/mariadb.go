@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	mariadbv1alpha1 "github.com/mariadb-operator/mariadb-operator/v25/api/v1alpha1"
+	mariadbv1alpha1 "github.com/mariadb-operator/mariadb-operator/v26/api/v1alpha1"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -120,7 +120,7 @@ func RenderMariaDb(
 				},
 				SecurityContext: mariaDb.SecurityContext,
 			},
-			PodTemplate: mariadbv1alpha1.PodTemplate{
+			MariaDBPodTemplate: mariadbv1alpha1.MariaDBPodTemplate{
 				NodeSelector:       nodeFilter.NodeSelector,
 				Affinity:           affinityConfig,
 				Tolerations:        nodeFilter.Tolerations,
@@ -130,6 +130,12 @@ func RenderMariaDb(
 			},
 			Metrics: &mariadbv1alpha1.MariadbMetrics{
 				Enabled: mariaDb.Metrics.Enabled,
+			},
+			// The operator rolls the data plane with its own version, and the image entrypoint runs
+			// mariadb-upgrade when the image moves to another release series.
+			UpdateStrategy: mariadbv1alpha1.UpdateStrategy{
+				AutoUpdateDataPlane:       new(true),
+				MariaDBAutoUpgradeEnabled: new(true),
 			},
 			MyCnf: new(fmt.Sprintf(consts.MariaDbMyCnfTemplate, deriveMariaDbBufferPoolSizeMi(mariaDb.Resources.Memory()))),
 		},
