@@ -46,7 +46,7 @@ certManager:
   enabled: true
   interval: 5m
   timeout: 5m
-  version: v1.21.*
+  version: v1.22.*
   namespace: cert-manager-system
   releaseName: cert-manager
   valuesFrom:
@@ -63,6 +63,7 @@ certManager:
     - name: >-
         {{ if and .Values.observability.enabled .Values.observability.prometheusOperator.enabled }} {{ include "soperator-fluxcd.fullname" . }}-prometheus-operator-crds {{ end }}
   values:
+    imageRegistry: cr.nebius.cloud/soperator-proxy-quay-io
     enableCertificateOwnerRef: true
     crds:
       enabled: true
@@ -177,7 +178,7 @@ backup:
       pullPolicy: IfNotPresent
       registry: cr.nebius.cloud/soperator-proxy-docker-io
       repository: alpine/k8s
-      tag: 1.36.4
+      tag: 1.37.4
     nodeSelector:
       slurm.nebius.ai/nodeset: system
     affinity:
@@ -230,7 +231,7 @@ mariadbOperator:
   enabled: true
   interval: 5m
   timeout: 5m
-  version: 25.10.2
+  version: 26.10.2
   namespace: mariadb-operator-system
   releaseName: mariadb-operator
   valuesFrom:
@@ -351,7 +352,7 @@ observability:
       namespaces: []
       image:
         repository: cr.nebius.cloud/soperator-proxy-docker-io/alpine/curl
-        tag: "8.22.0"
+        tag: "8.24.0"
         pullPolicy: IfNotPresent
       imdsBaseUrl: http://169.254.169.254
       hostNetwork: true
@@ -1453,7 +1454,7 @@ observability:
         mode: warn
     interval: 5m
     timeout: 30m
-    version: 0.100.2
+    version: 0.102.0
     namespace: monitoring-system
     releaseName: metrics
     install:
@@ -1501,7 +1502,7 @@ observability:
       grafana:
         enabled: true
         image:
-          tag: "13.1.4"
+          tag: "13.4.1"
         nodeSelector:
           slurm.nebius.ai/nodeset: system
         affinity:
@@ -1986,7 +1987,7 @@ observability:
     enabled: true
     interval: 5m
     timeout: 5m
-    version: 0.13.15
+    version: 0.13.16
     namespace: logs-system
     releaseName: vm-logs
     valuesFrom:
@@ -2617,8 +2618,8 @@ soperator:
       manager:
         replicas: 2
         image:
-          repository: cr.nebius.cloud/soperator/kruise-manager
-          tag: v1.9.2-ca-fix
+          repository: cr.nebius.cloud/soperator-proxy-docker-io/openkruise/kruise-manager
+          tag: v1.9.3
           pullPolicy: IfNotPresent
         # The chart exposes no manager.affinity, so the two replicas get the pin but no
         # anti-affinity term.
@@ -2915,7 +2916,7 @@ notifier:
 csiDriverNfs:
   interval: 5m
   timeout: 20m
-  version: 4.11.0
+  version: 4.13.6
   namespace: nfs-system
   releaseName: csi-driver-nfs
   valuesFrom: []

@@ -103,7 +103,7 @@ tests:
             pullPolicy: IfNotPresent
             registry: cr.nebius.cloud/soperator-proxy-docker-io
             repository: alpine/k8s
-            tag: 1.36.4
+            tag: 1.37.4
         documentSelector: *baseConfigMap
 
   - it: should apply k8up overrides without losing image defaults
@@ -146,7 +146,7 @@ tests:
           value: 2000m
       - equal:
           path: data["values.yaml"].manager.image.tag
-          value: v1.9.2-ca-fix
+          value: v1.9.3
       - equal:
           path: data["values.yaml"].crds.managed
           value: true
@@ -175,8 +175,8 @@ tests:
           value:
             replicas: 2
             image:
-              repository: cr.nebius.cloud/soperator/kruise-manager
-              tag: v1.9.2-ca-fix
+              repository: cr.nebius.cloud/soperator-proxy-docker-io/openkruise/kruise-manager
+              tag: v1.9.3
               pullPolicy: IfNotPresent
             resources:
               limits:

@@ -1,0 +1,23 @@
+suite: test cert-manager chart version and images
+postRenderer:
+  cmd: yq
+  args: ['(select(.kind == "ConfigMap").data."values.yaml") |= from_yaml', '-']
+templates:
+  - templates/cert-manager.yaml
+tests:
+  - it: should use the cert-manager 1.22 chart
+    documentSelector: {path: kind, value: HelmRelease}
+    asserts:
+      - equal:
+          path: spec.chart.spec.version
+          value: v1.22.*
+
+  # The chart builds every cert-manager image from imageRegistry, and the tag from its appVersion.
+  - it: should pull cert-manager images through the quay.io proxy
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - equal:
+          path: data["values.yaml"].imageRegistry
+          value: cr.nebius.cloud/soperator-proxy-quay-io
+      - notExists:
+          path: data["values.yaml"].image
