@@ -2617,8 +2617,8 @@ soperator:
       manager:
         replicas: 2
         image:
-          repository: cr.nebius.cloud/soperator/kruise-manager
-          tag: v1.9.2-ca-fix
+          repository: cr.nebius.cloud/soperator-proxy-docker-io/openkruise/kruise-manager
+          tag: v1.9.3
           pullPolicy: IfNotPresent
         # The chart exposes no manager.affinity, so the two replicas get the pin but no
         # anti-affinity term.

@@ -49,7 +49,7 @@ tests:
         documentSelector: *helmRelease
       - equal:
           path: data["values.yaml"].manager.image.tag
-          value: v1.9.2-ca-fix
+          value: v1.9.3
         documentSelector: &baseConfigMap {path: kind, value: ConfigMap}
 
   - it: should set kruise images explicitly
@@ -58,8 +58,8 @@ tests:
       - equal:
           path: data["values.yaml"].manager.image
           value:
-            repository: cr.nebius.cloud/soperator/kruise-manager
-            tag: v1.9.2-ca-fix
+            repository: cr.nebius.cloud/soperator-proxy-docker-io/openkruise/kruise-manager
+            tag: v1.9.3
             pullPolicy: IfNotPresent
       - equal:
           path: data["values.yaml"].daemon.image.pullPolicy

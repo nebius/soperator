@@ -146,7 +146,7 @@ tests:
           value: 2000m
       - equal:
           path: data["values.yaml"].manager.image.tag
-          value: v1.9.2-ca-fix
+          value: v1.9.3
       - equal:
           path: data["values.yaml"].crds.managed
           value: true
@@ -175,8 +175,8 @@ tests:
           value:
             replicas: 2
             image:
-              repository: cr.nebius.cloud/soperator/kruise-manager
-              tag: v1.9.2-ca-fix
+              repository: cr.nebius.cloud/soperator-proxy-docker-io/openkruise/kruise-manager
+              tag: v1.9.3
               pullPolicy: IfNotPresent
             resources:
               limits:
