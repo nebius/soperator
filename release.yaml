@@ -52,7 +52,7 @@ baseImages:
     repository: cr.nebius.cloud/ml-containers/ansible_roles
     variants:
       - ubuntu: "24.04"
-        tag: "noble-20261217092404"
+        tag: "noble-20261229145952"
 
   slurmTrainingDiag:
     repository: cr.nebius.cloud/ml-containers/slurm_training_diag
@@ -60,8 +60,8 @@ baseImages:
       - slurm: "26.05.6-nebius-1"
         ubuntu: "24.04"
         cuda: "13.0.3"
-        tag: "slurm26.05.6-nebius-1-cuda13.0.3-doca3.3-ubuntu24.04-20261217145653"
+        tag: "slurm26.05.6-nebius-1-cuda13.0.3-doca3.3-ubuntu24.04-20261229141223"
       - slurm: "26.05.6-nebius-1-build2"
         ubuntu: "24.04"
         cuda: "13.4.3"
-        tag: "slurm26.05.6-nebius-1-build2-cuda13.4.3-doca3.5-ubuntu24.04-20261217145653"
+        tag: "slurm26.05.6-nebius-1-build2-cuda13.4.3-doca3.5-ubuntu24.04-20261229141223"
