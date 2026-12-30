@@ -4,6 +4,8 @@
 Only git is required. With an authenticated gh the mirror pull request is created
 automatically; without it the script prints a link that opens the prefilled form.
 """
+from __future__ import annotations
+
 import argparse
 import datetime
 import http.client
@@ -16,6 +18,10 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
+from typing import Any
+
+JSON = dict[str, Any]
 
 BRANCH_PREFIX = "fork-pr/"
 # Local refs outside refs/heads, so fetched fork commits never show up as branches.
@@ -35,24 +41,24 @@ class CIChangesError(MirrorError):
     """The mirror was refused because of CI definitions; main exits with CI_CHANGES_EXIT_CODE."""
 
 
-def run_gh(args):
+def run_gh(args: list[str]) -> str:
     result = subprocess.run(["gh", *args], capture_output=True, text=True)
     if result.returncode != 0:
         raise MirrorError(f"gh {' '.join(args[:2])}: {result.stderr.strip()}")
     return result.stdout.strip()
 
 
-def gh_available():
+def gh_available() -> bool:
     if not shutil.which("gh"):
         return False
     return subprocess.run(["gh", "auth", "status"], capture_output=True).returncode == 0
 
 
-def gh_api(path):
+def gh_api(path: str) -> Any:
     return json.loads(run_gh(["api", path]))
 
 
-def http_api(path):
+def http_api(path: str) -> Any:
     request = urllib.request.Request(
         f"https://api.github.com/{path}",
         headers={"Accept": "application/vnd.github+json", "User-Agent": "fork-pr-mirror"},
@@ -68,12 +74,12 @@ def http_api(path):
         raise MirrorError(f"query GitHub {path}: {error}") from error
 
 
-def printable(path):
+def printable(path: str) -> str:
     """Escape control characters, so a file name of the fork cannot fake lines of the output."""
     return "".join(char if char.isprintable() else char.encode("unicode_escape").decode() for char in path)
 
 
-def ago(delta):
+def ago(delta: datetime.timedelta) -> str:
     """Round down to whole units: a push must never look older than it is."""
     minutes = int(delta.total_seconds() // 60)
     for unit, size in (("day", 24 * 60), ("hour", 60), ("minute", 1)):
@@ -83,11 +89,11 @@ def ago(delta):
     return "less than a minute ago"
 
 
-def mirror_branch(number):
+def mirror_branch(number: int) -> str:
     return f"{BRANCH_PREFIX}{number}"
 
 
-def mirror_body(number):
+def mirror_body(number: int) -> str:
     return (
         f"CI mirror of #{number}.\n\n"
         "This pull request exists only to run CI with repository secrets for a pull request "
@@ -98,7 +104,8 @@ def mirror_body(number):
 class Mirror:
     """Operations on one repository; `api` and `gh` are injected so tests can replace them."""
 
-    def __init__(self, repo, remote, api, gh=None, cwd=None, out=print):
+    def __init__(self, repo: str, remote: str, api: Callable[[str], Any], gh: Callable[[list[str]], str] | None = None,
+                 cwd: str | os.PathLike[str] | None = None, out: Callable[[str], object] = print) -> None:
         self.repo = repo
         self.remote = remote
         self.api = api
@@ -106,7 +113,7 @@ class Mirror:
         self.cwd = cwd
         self.out = out
 
-    def git(self, *args, check=True):
+    def git(self, *args: str, check: bool = True) -> str:
         # File names of a fork are arbitrary bytes, so undecodable ones are escaped instead of failing.
         result = subprocess.run(["git", *args], cwd=self.cwd, capture_output=True, text=True,
                                 errors="backslashreplace")
@@ -114,18 +121,18 @@ class Mirror:
             raise MirrorError(f"git {' '.join(args)}: {result.stderr.strip()}")
         return result.stdout.strip()
 
-    def pull_request(self, number):
+    def pull_request(self, number: int) -> JSON:
         pr = self.api(f"repos/{self.repo}/pulls/{number}")
         head_repo = (pr["head"].get("repo") or {}).get("full_name")
         if head_repo == pr["base"]["repo"]["full_name"]:
             raise MirrorError(f"PR #{number} is not from a fork, CI already runs for it")
         return pr
 
-    def remote_branch_sha(self, number):
+    def remote_branch_sha(self, number: int) -> str:
         line = self.git("ls-remote", self.remote, f"refs/heads/{mirror_branch(number)}")
         return line.split()[0] if line else ""
 
-    def fetch_refs(self, number, base, mirrored_sha):
+    def fetch_refs(self, number: int, base: str, mirrored_sha: str) -> str:
         """Fetch the PR head, its base branch and the current mirror branch into local review refs."""
         refs = f"{REVIEW_REFS}/{number}"
         refspecs = [
@@ -137,7 +144,7 @@ class Mirror:
         self.git("fetch", "--no-tags", "--quiet", self.remote, *refspecs)
         return self.git("rev-parse", f"{refs}/head")
 
-    def changed_files(self, number, head):
+    def changed_files(self, number: int, head: str) -> tuple[str, list[str]]:
         """Return the merge base of the fetched PR head with its base branch and the files the PR changes."""
         merge_base = self.git("merge-base", f"{REVIEW_REFS}/{number}/base", head)
         # By default git quotes unusual names and reports a moved file only under its new path,
@@ -145,7 +152,7 @@ class Mirror:
         listing = self.git("diff", "--no-renames", "--name-only", "-z", merge_base, head)
         return merge_base, [path for path in listing.split("\0") if path]
 
-    def show(self, number):
+    def show(self, number: int) -> None:
         pr = self.pull_request(number)
         base = pr["base"]["ref"]
         mirrored = self.remote_branch_sha(number)
@@ -177,7 +184,7 @@ class Mirror:
                 self.out("The mirrored commit is not an ancestor of the head (rebase or force push): "
                          "review the full diff again.")
 
-    def head_pushed_at(self, pr):
+    def head_pushed_at(self, pr: JSON) -> datetime.datetime | None:
         """Return when the fork got the head commit of the PR, or None when GitHub does not tell.
 
         The dates inside a commit are written by its author, so the time comes from the push log of the fork.
@@ -197,7 +204,7 @@ class Mirror:
             return None
         return pushed if pushed.tzinfo else None
 
-    def head(self, number, now=None):
+    def head(self, number: int, now: datetime.datetime | None = None) -> None:
         """Print the head commit of the PR and, on a second line, when it was pushed if GitHub tells."""
         pr = self.open_pull_request(number)
         self.out(pr["head"]["sha"])
@@ -206,13 +213,13 @@ class Mirror:
             now = now or datetime.datetime.now(datetime.timezone.utc)
             self.out(f"pushed {ago(now - pushed)} ({pushed.astimezone(datetime.timezone.utc):%Y-%m-%d %H:%M:%S} UTC)")
 
-    def open_pull_request(self, number):
+    def open_pull_request(self, number: int) -> JSON:
         pr = self.pull_request(number)
         if pr["state"] != "open":
             raise MirrorError(f"PR #{number} is {pr['state']}")
         return pr
 
-    def mirror(self, number, reviewed, dry_run=False, allow_ci_changes=False):
+    def mirror(self, number: int, reviewed: str, dry_run: bool = False, allow_ci_changes: bool = False) -> None:
         pr = self.open_pull_request(number)
         base = pr["base"]["ref"]
         branch = mirror_branch(number)
@@ -281,7 +288,7 @@ class Mirror:
         self.out("Open this link and choose 'Create draft pull request' in the button menu:")
         self.out(link)
 
-    def cleanup(self, numbers, force=False, dry_run=False):
+    def cleanup(self, numbers: list[int], force: bool = False, dry_run: bool = False) -> None:
         pattern = re.compile(rf"refs/heads/{re.escape(BRANCH_PREFIX)}(\d+)$")
         listing = self.git("ls-remote", self.remote, f"refs/heads/{BRANCH_PREFIX}*")
         pushed = sorted(int(match.group(1)) for line in listing.splitlines()
@@ -308,14 +315,14 @@ class Mirror:
             self.out(f"{branch}: deleted, PR #{number} is {state}")
 
 
-def repo_from_remote(url):
+def repo_from_remote(url: str) -> str:
     match = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$", url)
     if not match:
         raise MirrorError(f"parse a GitHub repository from remote URL {url}, pass --repo")
     return f"{match.group(1)}/{match.group(2)}"
 
 
-def parse_args(argv):
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--remote", default="origin", help="git remote of the main repository (default: origin)")
     common.add_argument("--repo", help="owner/name of the main repository (default: taken from the remote URL)")
@@ -351,7 +358,7 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     try:
         use_gh = not args.no_gh and gh_available()

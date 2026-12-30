@@ -25,7 +25,6 @@ jobs:
       REPOSITORY: ${{ github.repository }}
       PR_NUMBER: ${{ github.event.issue.number }}
       COMMENTER: ${{ github.event.comment.user.login }}
-      COMMENT_BODY: ${{ github.event.comment.body }}
       TERRAFORM_REPOSITORY: nebius/nebius-solution-library
 
     steps:
@@ -45,9 +44,33 @@ jobs:
               ;;
           esac
 
+      - name: Checkout the command parser
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Parse command
+        id: command
+        shell: bash
+        env:
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          status=0
+          reply=$(python3 .github/scripts/e2e_command.py) || status=$?
+          if [[ -n "$reply" ]]; then
+            gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body "$reply"
+          fi
+          exit "$status"
+
       - name: Validate request
         id: request
+        if: steps.command.outputs.dispatch == 'true'
         shell: bash
+        env:
+          TERRAFORM_REF: ${{ steps.command.outputs.terraform_ref }}
+          USE_LOCAL: ${{ steps.command.outputs.use_local }}
         run: |
           fail_with_comment() {
             local message="$1"
@@ -56,24 +79,8 @@ jobs:
             exit 1
           }
 
-          usage='Usage: `/e2e [terraform-branch] [--scenarios="<selectors>"]` or `/e2e-full [terraform-branch] [--scenarios="<selectors>"]`. Separate selectors with commas, semicolons, or whitespace. Double quotes are optional for lists without whitespace. Example: `/e2e --scenarios="features/internal_ssh.feature:3, features/observability.feature"`.'
-          comment_body="${COMMENT_BODY//[[:space:]]/ }"
-          request_pattern="^/(e2e-full|e2e)([[:blank:]]+([^[:space:]\"-][^[:space:]\"]*))?([[:blank:]]+--scenarios=(\"([^\"]*)\"|([^[:space:]\"']*)))?[[:blank:]]*$"
-          if [[ "$comment_body" =~ $request_pattern ]]; then
-            e2e_command="${BASH_REMATCH[1]}"
-            terraform_ref="${BASH_REMATCH[3]:-main}"
-            scenarios="${BASH_REMATCH[6]:-${BASH_REMATCH[7]:-}}"
-          else
-            fail_with_comment "$usage"
-          fi
-
-          run_heavy=false
-          if [[ "$e2e_command" == "e2e-full" ]]; then
-            run_heavy=true
-          fi
-
-          if ! git check-ref-format --branch "$terraform_ref" >/dev/null 2>&1; then
-            fail_with_comment "Terraform branch \`$terraform_ref\` is not a valid Git branch name."
+          if ! git check-ref-format --branch "$TERRAFORM_REF" >/dev/null 2>&1; then
+            fail_with_comment "Terraform branch \`$TERRAFORM_REF\` is not a valid Git branch name."
           fi
 
           pr=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")
@@ -86,38 +93,43 @@ jobs:
             fail_with_comment "PR #$PR_NUMBER is not open."
           fi
           if [[ "$head_repo" != "$REPOSITORY" ]]; then
-            fail_with_comment "The \`/$e2e_command\` command does not support fork PRs."
+            fail_with_comment "The \`/e2e\` command does not support fork PRs."
           fi
 
           if ! git ls-remote --exit-code --heads \
             "https://github.com/$TERRAFORM_REPOSITORY.git" \
-            "refs/heads/$terraform_ref" >/dev/null; then
+            "refs/heads/$TERRAFORM_REF" >/dev/null; then
             fail_with_comment \
-              "Terraform branch \`$terraform_ref\` does not exist in \`$TERRAFORM_REPOSITORY\`."
+              "Terraform branch \`$TERRAFORM_REF\` does not exist in \`$TERRAFORM_REPOSITORY\`."
+          fi
+
+          e2e_ref=main
+          if [[ "$USE_LOCAL" == "true" ]]; then
+            e2e_ref="$head_ref"
           fi
 
           {
+            echo "e2e_ref=$e2e_ref"
             echo "head_ref=$head_ref"
             echo "head_sha=$head_sha"
-            echo "terraform_ref=$terraform_ref"
-            echo "run_heavy=$run_heavy"
-            echo "scenarios=$scenarios"
           } >> "$GITHUB_OUTPUT"
 
       - name: Dispatch E2E
+        if: steps.command.outputs.dispatch == 'true'
         shell: bash
         env:
+          E2E_REF: ${{ steps.request.outputs.e2e_ref }}
           HEAD_REF: ${{ steps.request.outputs.head_ref }}
           HEAD_SHA: ${{ steps.request.outputs.head_sha }}
-          TERRAFORM_REF: ${{ steps.request.outputs.terraform_ref }}
-          RUN_HEAVY: ${{ steps.request.outputs.run_heavy }}
-          SCENARIOS: ${{ steps.request.outputs.scenarios }}
+          TERRAFORM_REF: ${{ steps.command.outputs.terraform_ref }}
+          RUN_HEAVY: ${{ steps.command.outputs.run_heavy }}
+          SCENARIOS: ${{ steps.command.outputs.scenarios }}
         run: |
           if ! gh workflow run e2e_test.yml \
             --repo "$REPOSITORY" \
             --ref "$HEAD_REF" \
             -f "terraform_repo_ref=$TERRAFORM_REF" \
-            -f "soperator_e2e_repo_branch=$HEAD_REF" \
+            -f "soperator_e2e_repo_branch=$E2E_REF" \
             -f "soperator_build_sha=$HEAD_SHA" \
             -f profile=@auto-gpu \
             -f run_unstable_tests=false \
@@ -128,4 +140,19 @@ jobs:
             message="Could not dispatch E2E for \`$HEAD_REF\`. See the command workflow logs for details."
             gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body "$message"
             exit 1
+          fi
+
+      - name: Warn about unused E2E changes
+        if: steps.command.outputs.dispatch == 'true' && steps.command.outputs.use_local == 'false'
+        continue-on-error: true
+        shell: bash
+        run: |
+          # Use the files changed by the PR: e2e/ on release branches always differs from main.
+          changed=$(gh api --paginate --slurp \
+            "repos/$REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
+            | jq '[.[][] | .filename, (.previous_filename // empty)
+                | select(startswith("e2e/") and (endswith(".md") | not))] | length')
+          if (( changed > 0 )); then
+            gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body \
+              "⚠️ This PR changes \`e2e/\`, but this run uses the E2E code from \`main\`, so those changes are not tested. Use \`/e2e --local\` to test them."
           fi

@@ -364,6 +364,11 @@ jobs:
         # language=bash
         run: make test-python
 
+      - name: Check Python types
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: make typecheck-python
+
   build-soperator-images:
     needs:
       - changes

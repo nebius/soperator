@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Resolve an E2E build before claiming a profile or provisioning a cluster."""
+from __future__ import annotations
+
 import datetime
 import io
 import json
@@ -9,7 +11,12 @@ import subprocess
 import sys
 import time
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
+
+
+JSON = dict[str, Any]
 
 
 class InvalidBuildMetadata(ValueError):
@@ -17,10 +24,10 @@ class InvalidBuildMetadata(ValueError):
 
 
 class GitHub:
-    def __init__(self, repository):
+    def __init__(self, repository: str) -> None:
         self.repository = repository
 
-    def request(self, path, params=None, payload=None):
+    def request(self, path: str, params: JSON | None = None, payload: JSON | None = None) -> bytes:
         command = [
             "gh", "api", "--method", "PATCH" if payload is not None else "GET",
             "-H", "Cache-Control: no-cache", f"repos/{self.repository}/{path}",
@@ -40,11 +47,12 @@ class GitHub:
                     detail = (error.stderr or b"").decode(errors="replace")
                     raise RuntimeError(f"query GitHub {path}: {detail or error}") from error
                 time.sleep(5 * (attempt + 1))
+        raise AssertionError("unreachable: the last attempt returns or raises")
 
-    def api(self, path, **params):
+    def api(self, path: str, **params: object) -> JSON:
         return json.loads(self.request(path, params))
 
-    def version(self, artifact):
+    def version(self, artifact: JSON) -> dict[str, str]:
         archive = self.request(f"actions/artifacts/{artifact['id']}/zip")
         try:
             with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
@@ -61,11 +69,11 @@ class GitHub:
 class Selection:
     status: str
     reason: str = ""
-    run: dict = None
-    versions: dict = None
+    run: JSON | None = None
+    versions: dict[str, str] | None = None
 
 
-def build_runs(github, branch, sha, sleep):
+def build_runs(github: GitHub, branch: str, sha: str, sleep: Callable[[float], object]) -> list[JSON]:
     for attempt in range(3):
         response = github.api("actions/workflows/one_job.yml/runs", head_sha=sha, per_page=100)
         runs = [run for run in response["workflow_runs"]
@@ -76,7 +84,7 @@ def build_runs(github, branch, sha, sleep):
     return []
 
 
-def version_for_run(github, run):
+def version_for_run(github: GitHub, run: JSON) -> dict[str, str]:
     now = datetime.datetime.now(datetime.timezone.utc)
     artifacts = github.api(f"actions/runs/{run['id']}/artifacts", per_page=100)["artifacts"]
     valid = []
@@ -95,8 +103,10 @@ def version_for_run(github, run):
     return github.version(artifact)
 
 
-def select_build(github, branch, commits, scheduled, *, clock=time.monotonic,
-                 sleep=time.sleep, wait_seconds=3600, poll_seconds=30, on_wait=None):
+def select_build(github: GitHub, branch: str, commits: list[str], scheduled: bool, *,
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], object] = time.sleep,
+                 wait_seconds: float = 3600, poll_seconds: float = 30,
+                 on_wait: Callable[[JSON], object] | None = None) -> Selection:
     if scheduled:
         for sha in commits:
             for run in build_runs(github, branch, sha, sleep):
@@ -135,11 +145,11 @@ def select_build(github, branch, commits, scheduled, *, clock=time.monotonic,
         return Selection("skipped", f"The selected build is unusable: {error}.", run)
 
 
-def git(*args):
+def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
-def main():
+def main() -> None:
     from e2e_pr_comment import render_start, render_waiting
 
     github = GitHub(os.environ["GITHUB_REPOSITORY"])
@@ -148,7 +158,7 @@ def main():
     scheduled = os.environ.get("IS_SCHEDULED") == "true"
     commits = git("rev-list", "--first-parent", "--max-count=15", sha).splitlines() if scheduled else [sha]
 
-    def update_comment(body):
+    def update_comment(body: str) -> None:
         comment_id = os.environ.get("COMMENT_ID")
         if comment_id:
             try:
@@ -156,7 +166,7 @@ def main():
             except RuntimeError as error:
                 print(f"Update E2E progress comment: {error}", file=sys.stderr)
 
-    def on_wait(run):
+    def on_wait(run: JSON) -> None:
         update_comment(render_waiting(os.environ, run))
 
     selection = select_build(github, branch, commits, scheduled, on_wait=on_wait)

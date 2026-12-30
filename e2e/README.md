@@ -146,12 +146,27 @@ when it is empty. The resolved number is passed explicitly to the runner and
 shown in workflow logs, the summary and PR status comments. Set it to `1` for a
 baseline. PR commands use `8`.
 
-On a PR, use `/e2e [terraform-branch] --scenarios="<selectors>"` or
-`/e2e-full [terraform-branch] --scenarios="<selectors>"`. Use the same
-separators as the workflow input. Double quotes are optional for lists without
-whitespace; use double quotes when the list contains spaces:
+On a PR, comment `/e2e` to test the Soperator build of the PR:
 
 ```text
+/e2e [terraform-branch] [--local] [--full] [--scenarios="<selectors>"]
+```
+
+- By default, the E2E code comes from `main`, also for PRs to release branches.
+  `--local` takes it from the PR branch instead. Use it to test changes in
+  `e2e/`. Without it, the command warns when the PR changes code in `e2e/`.
+  `--local` does not affect the provisioning code in `cmd/e2e` and
+  `internal/e2e`, which always comes from the PR branch.
+- `--full` enables heavy scenarios.
+- `--scenarios` uses the same separators as the workflow input. Double quotes
+  are optional for lists without whitespace; use double quotes when the list
+  contains spaces.
+- `/e2e help` or `/e2e --help` replies with the usage and does not start a run.
+
+Arguments can be combined in any order; other flags are rejected:
+
+```text
+/e2e --local --full
 /e2e --scenarios="features/internal_ssh.feature:3, features/observability.feature"
 /e2e my-terraform-branch --scenarios=features/internal_ssh.feature:3
 ```
@@ -163,14 +178,13 @@ The PR branch must contain the updated workflow inputs (`run_heavy`,
 to pin the requested build commit.
 
 The default CLI, manual workflow, and `/e2e` exclude both `@heavy` and
-`@unstable`. `/e2e-full` enables heavy scenarios and still excludes unstable
-ones. Both PR commands support the optional Terraform branch and `--scenarios`;
-other flags are rejected. Periodic runs always include heavy scenarios and
+`@unstable`. `/e2e --full` enables heavy scenarios and still excludes unstable
+ones. Periodic runs always include heavy scenarios and
 exclude unstable ones. Explicit scenario selectors still obey these filters.
 `@manual` scenarios are excluded from every run that has no selectors, including
 periodic ones, and run only when a selector names their feature file or line.
 The heavy and unstable filters still apply to them, so a `@manual @heavy`
-scenario is run with a selector plus `--run-heavy` (or `/e2e-full`).
+scenario is run with a selector plus `--run-heavy` (or `/e2e --full`).
 
 ### Suite execution
 

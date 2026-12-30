@@ -136,9 +136,13 @@ test-python: ## Run all Python unit tests, each test file from its own directory
 		echo "Running $$test_file"; \
 		PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
 			-s "$$(dirname "$$test_file")" -p "$$(basename "$$test_file")" -v || rc=1; \
-	done < <(find . -path ./.git -prune -o -path ./e2e -prune -o \
+	done < <(find . -path ./.git -prune -o -path ./bin -prune -o -path ./e2e -prune -o \
 		-type f \( -name '*_test.py' -o -name 'test_*.py' \) -print0); \
 	exit $$rc
+
+.PHONY: typecheck-python
+typecheck-python: mypy ## Check the types of the CI scripts with mypy.
+	cd .github/scripts && $(MYPY) --cache-dir=$(LOCALBIN)/.mypy_cache
 
 .PHONY: test-coverage
 test-coverage: manifests generate fmt vet envtest ## Run tests and generate test coverage.
@@ -675,6 +679,7 @@ YQ				?= $(LOCALBIN)/yq
 MOCKERY			?= $(LOCALBIN)/mockery
 KIND			?= $(LOCALBIN)/kind
 FLUX			?= $(LOCALBIN)/flux
+MYPY			?= $(LOCALBIN)/mypy-venv/bin/mypy
 
 ## Tool Versions
 KUSTOMIZE_VERSION			?= v5.8.1
@@ -690,6 +695,7 @@ YQ_VERSION					?= 4.53.6
 MOCKERY_VERSION				?= 2.53.8
 KIND_VERSION				?= v0.33.0
 FLUX_VERSION				?= 2.9.6
+MYPY_VERSION				?= 2.5.0
 
 # Read the embedded module version: CLI version output can be unset by go install.
 define install-go-tool
@@ -732,6 +738,13 @@ golangci-lint: | $(LOCALBIN) ## Download golangci-lint locally if necessary.
 .PHONY: helmify
 helmify: | $(LOCALBIN) ## Download helmify locally if necessary.
 	$(call install-go-tool,$(HELMIFY),github.com/arttor/helmify/cmd/helmify,v$(HELMIFY_VERSION))
+
+.PHONY: mypy
+mypy: | $(LOCALBIN) ## Install mypy into a local virtual environment if necessary.
+	@if ! $(MYPY) --version 2>/dev/null | grep -qF "mypy $(MYPY_VERSION) "; then \
+		python3 -m venv --clear $(LOCALBIN)/mypy-venv; \
+		$(LOCALBIN)/mypy-venv/bin/pip install --quiet --disable-pip-version-check mypy==$(MYPY_VERSION); \
+	fi
 
 .PHONY: yq
 yq: | $(LOCALBIN) ## Download yq locally if necessary.

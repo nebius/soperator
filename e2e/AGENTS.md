@@ -112,7 +112,7 @@ again.
   is a guideline: very important coverage may stay untagged in default manual
   runs. Heavy scenarios are excluded from manual CLI, GitHub UI, and PR runs
   by default, included by `--run-heavy`, workflow input `run_heavy=true`, or
-  `/e2e-full`, and always included in periodic runs. If a long scenario's
+  `/e2e --full`, and always included in periodic runs. If a long scenario's
   importance is unclear, explicitly ask the user whether to add `@heavy` and
   explain its default manual exclusion, manual opt-in, and periodic inclusion.
   Classify heavy independently of unstable and version constraints.
@@ -128,9 +128,10 @@ again.
 
 The E2E workflow checks out the acceptance code from `main` for every tested
 branch, including `soperator-release-*`, unless a run overrides
-`soperator_e2e_repo_branch`. Treat `main` as the only home of `e2e/`: land
-scenario and framework changes there and do not backport them to release
-branches. If the current checkout is a release branch and the task is to add
+`soperator_e2e_repo_branch`. The `/e2e` PR command does the same unless it gets
+`--local`, which uses the code from the PR branch. Treat `main` as the only
+home of `e2e/`: land scenario and framework changes there and do not backport
+them to release branches. If the current checkout is a release branch and the task is to add
 or change a scenario, say so and propose a branch from `main` instead. The
 suite from `main` runs against every supported release, so version-specific
 behavior is expressed with `@soperator_version_...` tags and runtime checks,
@@ -232,7 +233,7 @@ reporting a real bare-metal host to Compute, or consuming a shared quota.
 `@manual` is not a substitute for `@unstable`: a flaky scenario stays
 `@unstable`. Keep `@heavy` on a long manual scenario so the duration
 classification stays correct once `@manual` is removed; running it then needs
-`--run-heavy`, `run_heavy=true` or `/e2e-full` in addition to the selector,
+`--run-heavy`, `run_heavy=true` or `/e2e --full` in addition to the selector,
 exactly as for any other heavy scenario. Add a comment
 next to the tag that explains the side effect and states what must happen
 before the tag can be removed.

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Compare rendered Slurm plugin configuration with a Git revision."""
 
+from __future__ import annotations
+
 import argparse
 import difflib
 import json
@@ -9,7 +11,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from typing import Any
 
+
+Sections = dict[str, list[str]]
 
 PROBE = Path(__file__).with_name("render_patch_slurm_config.go")
 PLUGIN_SELECTORS = {
@@ -32,7 +37,7 @@ PLUGIN_SELECTORS = {
 }
 
 
-def render(revision, directory):
+def render(revision: str, directory: Path) -> dict[str, Sections]:
     directory.mkdir()
     try:
         archive = subprocess.check_output(["git", "archive", revision])
@@ -51,13 +56,13 @@ def render(revision, directory):
     return {name: plugin_config(data, f"{revision} ({name})") for name, data in fixtures.items()}
 
 
-def config_lines(data, key, label):
+def config_lines(data: object, key: str, label: str) -> list[str]:
     if not isinstance(data, dict) or not isinstance(data.get(key), str):
         raise ValueError(f"{label} did not render {key}")
     return [line for text in data[key].splitlines() if (line := text.strip()) and not line.startswith("#")]
 
 
-def plugin_directives(lines):
+def plugin_directives(lines: list[str]) -> list[str]:
     entries = []
     for line in lines:
         key, separator, value = line.partition("=")
@@ -67,7 +72,7 @@ def plugin_directives(lines):
     return [f"{key}={value}" for key, value in sorted(entries, key=lambda entry: entry[0])]
 
 
-def plugin_config(data, label):
+def plugin_config(data: dict[str, Any], label: str) -> Sections:
     spank = config_lines(data, "plugstack.conf", label)
     slurm = config_lines(data, "slurm.conf", label)
     # Older releases render all Slurm settings directly into slurm.conf.
@@ -85,7 +90,7 @@ def plugin_config(data, label):
     return sections
 
 
-def compare(released, candidate, baseline):
+def compare(released: dict[str, Sections], candidate: dict[str, Sections], baseline: str) -> bool:
     if released.keys() != candidate.keys():
         raise ValueError("the baseline and candidate produced different Slurm configuration fixtures")
 
@@ -104,7 +109,7 @@ def compare(released, candidate, baseline):
     return changed
 
 
-def main(baseline):
+def main(baseline: str) -> int:
     try:
         with tempfile.TemporaryDirectory(prefix="patch-policy-slurm-config-") as workdir:
             root = Path(workdir)

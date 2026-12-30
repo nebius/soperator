@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
 """Compare checked-in Helm charts with a Git revision."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from copy import deepcopy
 from pathlib import Path
+from typing import Any, Union
 
+
+JSON = dict[str, Any]
+ObjectKey = tuple[str, str, str]  # kind, namespace, name
+Objects = dict[ObjectKey, JSON]
+Settings = dict[str, Union[bool, str]]
 
 NAMESPACE = "flux-system"
 UMBRELLA = "soperator-fluxcd"
@@ -21,7 +30,7 @@ KEEP = "helm.sh/resource-policy"
 OPTIONAL_FLAGS = ("nodesets.enabled", "notifier.enabled", "tailscale.enabled")
 
 
-def field(obj, *path):
+def field(obj: Any, *path: str) -> Any:
     for key in path:
         if not isinstance(obj, dict):
             return None
@@ -29,7 +38,7 @@ def field(obj, *path):
     return obj
 
 
-def yaml_docs(content):
+def yaml_docs(content: str) -> list[Any]:
     output = subprocess.run(
         ["yq", "eval-all", "-o=json", "-I=0", ".", "-"],
         input=content, capture_output=True, check=True, text=True,
@@ -37,7 +46,7 @@ def yaml_docs(content):
     return [doc for line in output.splitlines() if (doc := json.loads(line)) is not None]
 
 
-def yaml_file(path):
+def yaml_file(path: Path) -> JSON:
     try:
         docs = yaml_docs(path.read_text())
     except subprocess.CalledProcessError as error:
@@ -47,7 +56,7 @@ def yaml_file(path):
     return docs[0]
 
 
-def snapshot(revision, dest):
+def snapshot(revision: str, dest: Path) -> None:
     dest.mkdir()
     try:
         archive = subprocess.check_output(["git", "archive", revision, "helm"], stderr=subprocess.PIPE)
@@ -57,25 +66,25 @@ def snapshot(revision, dest):
         raise ValueError(f"{revision}: read required helm/ inputs: {detail}") from error
 
 
-def chart_inventory(root):
+def chart_inventory(root: Path) -> dict[str, JSON]:
     charts = {}
     for path in sorted(root.glob("helm/*/Chart.yaml")):
         chart = yaml_file(path)
         if not all(isinstance(chart.get(key), str) and chart[key] for key in ("name", "version")):
             raise ValueError(f"{path}: expected nonempty chart name and version")
         charts[path.parent.name] = chart
-    for chart in REQUIRED_CHARTS:
-        path = root / "helm" / chart
-        if chart not in charts:
+    for name in REQUIRED_CHARTS:
+        path = root / "helm" / name
+        if name not in charts:
             raise ValueError(f"{root.name}: required Helm chart {path.relative_to(root)} is missing")
         yaml_file(path / "values.yaml")
         if not any(template.is_file() and template.suffix in (".yaml", ".yml")
                    for template in (path / "templates").rglob("*")):
-            raise ValueError(f"{root.name}: no YAML templates found in helm/{chart}/templates")
+            raise ValueError(f"{root.name}: no YAML templates found in helm/{name}/templates")
     return charts
 
 
-def without_synced_versions(value, version, *keys):
+def without_synced_versions(value: JSON, version: str, *keys: str) -> JSON:
     result = dict(value)
     for key in keys:
         if key in result and str(result[key]) == version:
@@ -83,13 +92,14 @@ def without_synced_versions(value, version, *keys):
     return result
 
 
-def frozen_files(root, chart, umbrella_version):
+def frozen_files(root: Path, chart: str, umbrella_version: str) -> dict[Path, JSON | bytes]:
     directory = root / "helm" / chart
-    files = {}
+    files: dict[Path, JSON | bytes] = {}
     for path in sorted(directory.rglob("*")):
         relative = path.relative_to(directory)
         if not path.is_file() or "tests" in relative.parts or path.suffix == ".md":
             continue
+        value: JSON | bytes
         if relative == Path("Chart.yaml"):
             value = without_synced_versions(yaml_file(path), umbrella_version, "version", "appVersion")
         elif relative == Path("values.yaml"):
@@ -103,7 +113,7 @@ def frozen_files(root, chart, umbrella_version):
     return files
 
 
-def identity(obj):
+def identity(obj: JSON) -> ObjectKey:
     kind, name = field(obj, "kind"), field(obj, "metadata", "name")
     namespace = field(obj, "metadata", "namespace") or NAMESPACE
     if not all(isinstance(value, str) and value for value in (kind, namespace, name)):
@@ -111,7 +121,7 @@ def identity(obj):
     return kind, namespace, name
 
 
-def render_chart(root, chart, namespace, settings):
+def render_chart(root: Path, chart: str, namespace: str, settings: Settings) -> list[Any]:
     command = ["helm", "template", chart, str(root / "helm" / chart),
                "--namespace", namespace, "--is-upgrade"]
     for path, value in settings.items():
@@ -119,14 +129,14 @@ def render_chart(root, chart, namespace, settings):
     return yaml_docs(subprocess.run(command, capture_output=True, check=True, text=True).stdout)
 
 
-def render(root, settings, storage_chart):
-    objects = {}
+def render(root: Path, settings: Settings, storage_chart: str) -> Objects:
+    objects: Objects = {}
     for obj in render_chart(root, UMBRELLA, NAMESPACE, settings):
         key = identity(obj)
         if key in objects:
             raise ValueError(f"duplicate rendered object: {'/'.join(key)}")
         objects[key] = obj
-    releases = {key: obj.get("spec") for key, obj in objects.items() if key[0] == "HelmRelease"}
+    releases: dict[ObjectKey, Any] = {key: obj.get("spec") for key, obj in objects.items() if key[0] == "HelmRelease"}
     if not releases or any(not isinstance(spec, dict) or not spec for spec in releases.values()):
         raise ValueError(f"{root.name}: umbrella chart must render HelmReleases with valid specs")
     sources = [obj.get("spec") for key, obj in objects.items() if key[0] in SOURCE_KINDS]
@@ -142,8 +152,8 @@ def render(root, settings, storage_chart):
     return objects
 
 
-def bundled_script_keys(root):
-    keys = set()
+def bundled_script_keys(root: Path) -> set[str]:
+    keys: set[str] = set()
     for obj in render_chart(root, SLURM_CLUSTER, "soperator", {}):
         kind, _, name = identity(obj)
         if kind != "ConfigMap" or not name.endswith("-slurm-scripts"):
@@ -157,7 +167,7 @@ def bundled_script_keys(root):
     return keys
 
 
-def helm_identity(spec, namespace, name):
+def helm_identity(spec: JSON, namespace: str, name: str) -> JSON:
     target = spec.get("targetNamespace") or namespace
     release = spec.get("releaseName")
     if not release:
@@ -174,33 +184,33 @@ def helm_identity(spec, namespace, name):
     }
 
 
-def source_reference(spec, key, namespace):
+def source_reference(spec: JSON, key: str, namespace: str) -> JSON | None:
     source = spec.get("chartRef") if key == "chartRef" else field(spec, "chart", "spec", "sourceRef")
     return {**source, "namespace": source.get("namespace") or namespace} if source else None
 
 
-def dependencies(spec, namespace):
+def dependencies(spec: JSON, namespace: str) -> set[tuple[str, str, str]]:
     return {
         (dep.get("namespace") or namespace, dep["name"], dep.get("readyExpr") or "")
         for dep in spec.get("dependsOn") or []
     }
 
 
-def uninstall_attempts(spec, action):
+def uninstall_attempts(spec: JSON, action: str) -> float:
     config = spec.get(action) or {}
     remediation = config.get("remediation") or {}
     if field(config, "strategy", "name") == "RetryOnFailure":
         return 0
     if action == "upgrade" and remediation.get("strategy") != "uninstall":
         return 0
-    retries = remediation.get("retries") or 0
+    retries: int = remediation.get("retries") or 0
     if retries < 0:
         return float("inf")
     remediate_last = remediation.get("remediateLastFailure", action == "upgrade" and retries > 0)
     return retries + bool(remediate_last)
 
 
-def destructive_changes(old, new):
+def destructive_changes(old: JSON, new: JSON) -> Iterator[str]:
     for action, option in (("install", "replace"), ("upgrade", "force"), ("rollback", "force")):
         if field(new, action, option) is True and field(old, action, option) is not True:
             yield f"{action}.{option}"
@@ -209,8 +219,8 @@ def destructive_changes(old, new):
             yield f"{action}.remediation increases possible uninstalls"
 
 
-def managed_namespaces(spec, namespace, objects):
-    resources = []
+def managed_namespaces(spec: JSON, namespace: str, objects: Objects) -> set[str]:
+    resources: Any = []
     for ref in spec.get("valuesFrom") or []:
         obj = objects.get((ref["kind"], namespace, ref["name"]))
         payload = field(obj, "data", ref.get("valuesKey", "values.yaml"))
@@ -235,7 +245,7 @@ def managed_namespaces(spec, namespace, objects):
     }
 
 
-def storage_spec(spec, version):
+def storage_spec(spec: JSON, version: str) -> JSON:
     spec = deepcopy(spec)
     chart = field(spec, "chart", "spec")
     if chart is not None:
@@ -243,9 +253,11 @@ def storage_spec(spec, version):
     return spec
 
 
-def compare_objects(before, after, storage_chart, before_storage_version, after_storage_version):
-    failures = []
-    warnings = []
+def compare_objects(
+    before: Objects, after: Objects, storage_chart: str, before_storage_version: str, after_storage_version: str,
+) -> tuple[list[str], list[str]]:
+    failures: list[str] = []
+    warnings: list[str] = []
     existing_releases = {key[1:] for key in before if key[0] == "HelmRelease"}
     for key in before:
         if key[0] == "HelmRelease":
@@ -301,11 +313,11 @@ def compare_objects(before, after, storage_chart, before_storage_version, after_
     return failures, warnings
 
 
-def compare_charts(before, after):
+def compare_charts(before: Path, after: Path) -> tuple[list[str], list[str]]:
     old_charts = chart_inventory(before)
     new_charts = chart_inventory(after)
-    failures = []
-    warnings = []
+    failures: list[str] = []
+    warnings: list[str] = []
     for name, old in old_charts.items():
         new = new_charts.get(name)
         if new is None or old["name"] != new["name"]:
@@ -339,9 +351,9 @@ def compare_charts(before, after):
     if storage_defaults[0] != storage_defaults[1]:
         failures.append("The umbrella chart changed cluster storage defaults")
 
-    optional = {flag: True for flag in OPTIONAL_FLAGS}
+    optional: Settings = {flag: True for flag in OPTIONAL_FLAGS}
     optional["notifier.values.slack.webhookUrl"] = "https://example.invalid/webhook"
-    profiles = [("defaults", {}), ("optional components", optional)]
+    profiles: list[tuple[str, Settings]] = [("defaults", {}), ("optional components", optional)]
     old_storage = old_charts[STORAGE]
     new_storage = new_charts[STORAGE]
     for profile, settings in profiles:
@@ -356,7 +368,7 @@ def compare_charts(before, after):
     return failures, warnings
 
 
-def main(baseline):
+def main(baseline: str) -> int:
     with tempfile.TemporaryDirectory(prefix="soperator-patch-helm-") as directory:
         before = Path(directory) / "baseline"
         after = Path(directory) / "candidate"
