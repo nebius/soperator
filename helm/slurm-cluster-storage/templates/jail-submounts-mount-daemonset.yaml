@@ -11,11 +11,11 @@ spec:
   {{- end }}
   selector:
     matchLabels:
-      slurm: {{ include "slurm-cluster-storage.volume.jail-submount.mount" . }}
+      slurm: {{ include "slurm-cluster-storage.volume.jail-submount.mountLabel" . }}
   template:
     metadata:
       labels:
-        slurm: {{ include "slurm-cluster-storage.volume.jail-submount.mount" . }}
+        slurm: {{ include "slurm-cluster-storage.volume.jail-submount.mountLabel" . }}
     spec:
       containers:
         - name: mount-jail-submount-filestore

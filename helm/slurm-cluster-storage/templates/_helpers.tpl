@@ -191,3 +191,13 @@
 {{- define "slurm-cluster-storage.volume.jail-submount.device" -}}
     {{- required "Jail submount Filestore device name is required." .filestoreDeviceName | trim | include "mashedkebab" -}}
 {{- end }}
+
+{{/* Keep short selectors immutable. Hash the unquoted mount name, not the YAML string. */}}
+{{- define "slurm-cluster-storage.volume.jail-submount.mountLabel" -}}
+{{- $name := include "slurm-cluster-storage.volume.jail-submount.mount" . | trimAll "\"" -}}
+{{- if le (len $name) 63 -}}
+{{- $name | quote -}}
+{{- else -}}
+{{- printf "%s-%s" (regexReplaceAll "[-.]+$" (trunc 50 $name) "") (sha256sum $name | trunc 12) | quote -}}
+{{- end -}}
+{{- end -}}
