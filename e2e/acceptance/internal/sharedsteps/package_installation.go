@@ -3,8 +3,6 @@ package sharedsteps
 import (
 	"context"
 	"fmt"
-	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -47,6 +45,10 @@ func (s *PackageInstallation) CleanupAndReset(ctx context.Context) {
 	s.installedPackage = ""
 }
 
+func (s *PackageInstallation) packages() jailPackages {
+	return jailPackages{scope: s.runtime.Worker(s.packageWorker), logger: s.runtime, node: s.packageWorker.Name}
+}
+
 func (s *PackageInstallation) theNVIDIADriverIsWorkingOnAWorkerNode(ctx context.Context) error {
 	workers, err := s.selector.PickGPUWorkers(ctx, 1)
 	if err != nil {
@@ -55,91 +57,25 @@ func (s *PackageInstallation) theNVIDIADriverIsWorkingOnAWorkerNode(ctx context.
 	s.packageWorker = workers[0]
 
 	if _, err := s.runtime.Worker(s.packageWorker).RunWithDefaultRetry(ctx, "nvidia-smi >/dev/null"); err != nil {
-		s.logInstallFailureDiagnostics(ctx, s.packageWorker)
+		s.packages().logFailureDiagnostics(ctx)
 		return fmt.Errorf("verify nvidia-smi before install: %w", err)
-	}
-	return nil
-}
-
-func (s *PackageInstallation) installDebianPackage(ctx context.Context, name string) error {
-	if _, err := s.runtime.Worker(s.packageWorker).Run(ctx, "DEBIAN_FRONTEND=noninteractive apt-get update"); err != nil {
-		s.logInstallFailureDiagnostics(ctx, s.packageWorker, name)
-		return fmt.Errorf("update APT indexes on %s: %w", s.packageWorker.Name, err)
-	}
-	command := "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends " + framework.ShellQuote(name)
-	if _, err := s.runtime.Worker(s.packageWorker).Run(ctx, command); err != nil {
-		s.logInstallFailureDiagnostics(ctx, s.packageWorker, name)
-		return fmt.Errorf("install package %s on %s: %w", name, s.packageWorker.Name, err)
 	}
 	return nil
 }
 
 func (s *PackageInstallation) theNVIDIADriverIsStillWorkingOnTheWorkerNode(ctx context.Context) error {
 	if _, err := s.runtime.Worker(s.packageWorker).RunWithDefaultRetry(ctx, "nvidia-smi >/dev/null"); err != nil {
-		s.logInstallFailureDiagnostics(ctx, s.packageWorker)
+		s.packages().logFailureDiagnostics(ctx)
 		return fmt.Errorf("verify nvidia-smi on worker %s: %w", s.packageWorker.Name, err)
 	}
 	return nil
-}
-
-func (s *PackageInstallation) logInstallFailureDiagnostics(ctx context.Context, worker framework.WorkerInfo, packages ...string) {
-	var commands = []string{
-		"dpkg --audit || true",
-		"tail -n 60 /var/log/dpkg.log || true",
-		"tail -n 60 /var/log/apt/term.log || true",
-	}
-	if len(packages) > 0 {
-		commands = append(commands, "apt-cache policy "+framework.ShellJoin(packages...)+" || true")
-	}
-
-	for _, command := range commands {
-		output, err := s.runtime.Worker(worker).RunWithRetry(ctx, command, 2, 10*time.Second)
-		if err != nil {
-			s.runtime.Logf("Package installation debug command failed on %s (%s): %v", worker.Name, command, err)
-			continue
-		}
-		s.runtime.Logf("Package installation debug output on %s (%s):\n%s", worker.Name, command, strings.TrimSpace(output))
-	}
-}
-
-var debianPackageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+(:[a-z0-9][a-z0-9-]*)?$`)
-
-const packageInventoryCommand = "dpkg-query -W -f='${binary:Package}\\t${db:Status-Status}\\n'"
-
-func parsePackageInventory(output string) (map[string]bool, error) {
-	packages := make(map[string]bool)
-	for line := range strings.SplitSeq(strings.TrimSpace(output), "\n") {
-		if line == "" {
-			continue
-		}
-		name, status, ok := strings.Cut(line, "\t")
-		if !ok || !debianPackageName.MatchString(name) {
-			return nil, fmt.Errorf("parse package inventory row %q", line)
-		}
-		switch status {
-		case "installed", "unpacked", "half-installed", "half-configured", "triggers-awaited", "triggers-pending":
-			packages[name] = true
-		case "not-installed", "config-files":
-		default:
-			return nil, fmt.Errorf("parse package %s status %q", name, status)
-		}
-	}
-	return packages, nil
-}
-
-func (s *PackageInstallation) packageInventory(ctx context.Context) (map[string]bool, error) {
-	output, err := s.runtime.Worker(s.packageWorker).Run(ctx, packageInventoryCommand)
-	if err != nil {
-		return nil, fmt.Errorf("read package inventory on %s: %w; output: %s", s.packageWorker.Name, err, output)
-	}
-	return parsePackageInventory(output)
 }
 
 func (s *PackageInstallation) packageIsNotInstalled(ctx context.Context, name string) error {
 	if !debianPackageName.MatchString(name) {
 		return fmt.Errorf("validate Debian package name %q", name)
 	}
-	packages, err := s.packageInventory(ctx)
+	packages, err := s.packages().inventory(ctx)
 	if err != nil {
 		return err
 	}
@@ -158,43 +94,28 @@ func (s *PackageInstallation) installPackage(ctx context.Context, name string) e
 	if !debianPackageName.MatchString(name) {
 		return fmt.Errorf("validate Debian package name %q", name)
 	}
-	packages, err := s.packageInventory(ctx)
+	packages, err := s.packages().inventory(ctx)
 	if err != nil {
 		return err
 	}
 	for installed := range packages {
 		if installed == name || strings.HasPrefix(installed, name+":") {
-			return s.installDebianPackage(ctx, name)
+			return s.packages().install(ctx, name)
 		}
 	}
 	// Capture the baseline before APT runs, including when installation only partially succeeds.
 	s.originalPackages = packages
 	s.installedPackage = name
-	return s.installDebianPackage(ctx, name)
+	return s.packages().install(ctx, name)
 }
 
 func (s *PackageInstallation) uninstallPackage(ctx context.Context, name string) error {
 	if name != s.installedPackage || s.originalPackages == nil {
 		return fmt.Errorf("uninstall %s: no matching package installation baseline", name)
 	}
-	packages, err := s.packageInventory(ctx)
-	if err != nil {
+	// Remove only packages introduced by this installation.
+	if err := s.packages().removeAddedSince(ctx, s.originalPackages); err != nil {
 		return err
-	}
-	var added []string
-	for installed := range packages {
-		if !s.originalPackages[installed] {
-			added = append(added, installed)
-		}
-	}
-	sort.Strings(added)
-	if len(added) > 0 {
-		// Remove only packages introduced by this installation, avoiding global autoremove.
-		command := "DEBIAN_FRONTEND=noninteractive apt-get remove -y --no-auto-remove " + framework.ShellJoin(added...)
-		if _, err := s.runtime.Worker(s.packageWorker).Run(ctx, command); err != nil {
-			s.logInstallFailureDiagnostics(ctx, s.packageWorker, added...)
-			return fmt.Errorf("remove packages %v on %s: %w", added, s.packageWorker.Name, err)
-		}
 	}
 	if err := s.packageIsNotInstalled(ctx, name); err != nil {
 		return err
@@ -207,7 +128,7 @@ func (s *PackageInstallation) uninstallPackage(ctx context.Context, name string)
 func (s *PackageInstallation) commandSucceeds(ctx context.Context, command string) error {
 	output, err := s.runtime.Worker(s.packageWorker).Run(ctx, "timeout 30s "+framework.BashLC(command))
 	if err != nil {
-		s.logInstallFailureDiagnostics(ctx, s.packageWorker)
+		s.packages().logFailureDiagnostics(ctx)
 		return fmt.Errorf("run %q on worker %s: %w; output: %s", command, s.packageWorker.Name, err, output)
 	}
 	s.runtime.Logf("Command %q on worker %s:\n%s", command, s.packageWorker.Name, strings.TrimSpace(output))
