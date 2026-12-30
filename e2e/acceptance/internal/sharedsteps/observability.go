@@ -47,6 +47,7 @@ func (s *Observability) RegisterSteps(sc *godog.ScenarioContext) {
 	sc.Then(`^the Soperator Version panel returns the cluster version from VMSingle$`, s.checkGrafanaPanel)
 	sc.Given(`^the "(logs|jail-logs|events)" OpenTelemetry collector is enabled$`, s.requireOTelLogCollector)
 	sc.Then(`^the collector accepts new log records and successfully exports to every configured log destination$`, s.checkOTelLogFlow)
+	sc.Then(`^a new Slurm job's jail log reaches VictoriaLogs and every configured exporter sends logs$`, s.checkOTelJailLogFlow)
 }
 
 func (s *Observability) requireVMStackEnabled(ctx context.Context) error {

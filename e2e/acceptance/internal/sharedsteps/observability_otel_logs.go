@@ -2,12 +2,16 @@ package sharedsteps
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cucumber/godog"
 	"github.com/prometheus/common/expfmt"
@@ -15,6 +19,8 @@ import (
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/nebius/soperator/e2e/acceptance/framework"
 )
 
 const (
@@ -254,37 +260,171 @@ func (s *Observability) checkOTelLogFlow(ctx context.Context) error {
 	})
 }
 
+func (s *Observability) checkOTelJailLogFlow(ctx context.Context) error {
+	var workers []framework.WorkerInfo
+	var err error
+	if framework.HasWorkerReservation(ctx) {
+		workers, err = s.selector.Acquire(ctx, framework.WorkerRequirements{Count: 1, Idle: true})
+	} else {
+		var snapshot framework.WorkerSnapshot
+		if snapshot, err = s.selector.Snapshot(ctx); err == nil {
+			workers, err = snapshot.PickIdleWorkers(1)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("select active idle worker for jail log job: %w", err)
+	}
+	worker := workers[0].Name
+	release := s.otelLogs
+	namespace := release.targetNamespace()
+	selector := "app.kubernetes.io/instance=" + release.Spec.ReleaseName
+
+	var pod corev1.Pod
+	var baseline otelLogBaseline
+	err = s.runtime.WaitFor(ctx, "jail log collector baseline on "+worker, vmStackWait, vmStackPoll, func(ctx context.Context) (bool, error) {
+		workerPod, err := s.kubectl.WorkerPodForSlurmNode(ctx, worker)
+		if err != nil {
+			return false, err
+		}
+		node := workerPod.KubernetesNodeName
+		if !workerPod.Ready || node == "" {
+			return false, fmt.Errorf("worker pod %s is not ready", workerPod.PodName)
+		}
+		var pods corev1.PodList
+		if err := s.kubectl.GetJSON(ctx, &pods, "get", "pods", "-n", namespace, "-l", selector, "--field-selector=spec.nodeName="+node, "-o", "json"); err != nil {
+			return false, fmt.Errorf("list jail log collectors on %s: %w", node, err)
+		}
+		for _, candidate := range pods.Items {
+			if !observationPodReady(candidate) {
+				continue
+			}
+			baseline, err = s.readOTelLogPod(ctx, candidate, otelLogBaseline{})
+			if err != nil {
+				return false, fmt.Errorf("capture jail log counters on %s/%s: %w", namespace, candidate.Name, err)
+			}
+			pod = candidate
+			return true, nil
+		}
+		return false, fmt.Errorf("no ready jail log collector in %s on worker %s (Kubernetes node %s)", namespace, worker, node)
+	})
+	if err != nil {
+		return err
+	}
+
+	// TaskProlog writes a node-local log for the job step even with a trivial payload.
+	options := framework.SlurmCommandOptions{
+		Nodelist:  []string{worker},
+		Nodes:     1,
+		Args:      []string{"--job-name=e2e-jail-log-smoke", "--ntasks=1", "--cpus-per-task=1", "--mem=256M", "--immediate=60"},
+		TimeLimit: time.Minute,
+	}
+	jobStartedAt := time.Now()
+	output, err := framework.NewSlurmClient(s.runtime).RunSlurm(ctx, "srun", options, "printenv", "SLURM_JOB_ID")
+	if err != nil {
+		return fmt.Errorf("run jail log job on worker %s: %w", worker, err)
+	}
+	jobID, err := strconv.ParseUint(strings.TrimSpace(output), 10, 64)
+	if err != nil || jobID == 0 {
+		return fmt.Errorf("read Slurm job ID from worker %s: got %q", worker, strings.TrimSpace(output))
+	}
+
+	return s.runtime.WaitFor(ctx, fmt.Sprintf("jail log collection and export for Slurm job %d on %s", jobID, worker), vmStackWait, vmStackPoll, func(ctx context.Context) (bool, error) {
+		var currentPod corev1.Pod
+		if err := s.kubectl.GetJSON(ctx, &currentPod, "get", "pod", pod.Name, "-n", namespace, "-o", "json"); err != nil {
+			return false, fmt.Errorf("read jail log collector on worker %s: %w", worker, err)
+		}
+		if currentPod.UID != pod.UID {
+			return false, &framework.PermanentError{Err: fmt.Errorf("jail log collector pod %s was replaced after the baseline", pod.Name)}
+		}
+		if !observationPodReady(currentPod) {
+			return false, fmt.Errorf("jail log collector pod %s is not ready", pod.Name)
+		}
+		current, err := s.readOTelLogPod(ctx, currentPod, baseline)
+		if err != nil {
+			return false, err
+		}
+		if current.pod != baseline.pod {
+			return false, &framework.PermanentError{Err: fmt.Errorf("jail log collector container changed after the baseline on worker %s", worker)}
+		}
+		reset, err := current.counters.progressSince(baseline.counters, baseline.routes.exporters)
+		if reset {
+			return false, &framework.PermanentError{Err: fmt.Errorf("jail log counters reset after the baseline on worker %s", worker)}
+		}
+		if err != nil {
+			return false, err
+		}
+		err = s.checkVictoriaJailJobLog(ctx, namespace, worker, jobID, jobStartedAt)
+		return err == nil, err
+	})
+}
+
+func (s *Observability) checkVictoriaJailJobLog(ctx context.Context, namespace, worker string, jobID uint64, startedAt time.Time) error {
+	id := strconv.FormatUint(jobID, 10)
+	query := url.Values{
+		"query": {fmt.Sprintf(`log_type:="task_prolog" job_id:=%q slurm_node_name:=%q`, id, worker)},
+		"start": {startedAt.UTC().Format(time.RFC3339)},
+		"limit": {"1"},
+	}
+	endpoint := fmt.Sprintf("/api/v1/namespaces/%s/services/vm-logs-victoria-logs-single-server:9428/proxy/select/logsql/query?%s", namespace, query.Encode())
+	raw, err := s.runtime.Kubectl().Run(ctx, "--request-timeout=20s", "get", "--raw", endpoint)
+	if err != nil {
+		return fmt.Errorf("query VictoriaLogs for Slurm job %d: %w", jobID, err)
+	}
+	if strings.TrimSpace(raw) == "" {
+		return fmt.Errorf("no task prolog log for Slurm job %d on %s in VictoriaLogs", jobID, worker)
+	}
+	var record struct {
+		JobID string `json:"job_id"`
+		Type  string `json:"log_type"`
+		Node  string `json:"slurm_node_name"`
+	}
+	if err := json.Unmarshal([]byte(raw), &record); err != nil {
+		return fmt.Errorf("decode VictoriaLogs record for Slurm job %d: %w", jobID, err)
+	}
+	if record.JobID != id || record.Type != "task_prolog" || record.Node != worker {
+		return fmt.Errorf("VictoriaLogs returned job %q, type %q, node %q for Slurm job %d on %s", record.JobID, record.Type, record.Node, jobID, worker)
+	}
+	return nil
+}
+
 func (s *Observability) observeOTelLogPod(ctx context.Context, pod corev1.Pod, baseline otelLogBaseline) (otelLogBaseline, error) {
-	settings, err := otelLogPodSettings(pod)
+	current, err := s.readOTelLogPod(ctx, pod, baseline)
 	if err != nil {
 		return baseline, err
+	}
+	if baseline.pod != current.pod {
+		return current, errors.New("waiting for log counters to increase from baseline")
+	}
+	reset, err := current.counters.progressSince(baseline.counters, baseline.routes.exporters)
+	if reset {
+		return current, errors.New("log counters reset, waiting for new progress")
+	}
+	return baseline, err
+}
+
+func (s *Observability) readOTelLogPod(ctx context.Context, pod corev1.Pod, baseline otelLogBaseline) (otelLogBaseline, error) {
+	settings, err := otelLogPodSettings(pod)
+	if err != nil {
+		return otelLogBaseline{}, err
 	}
 	routes := baseline.routes
 	if baseline.pod != settings {
 		var config corev1.ConfigMap
 		if err := s.kubectl.GetJSON(ctx, &config, "get", "configmap", settings.configMap, "-n", pod.Namespace, "-o", "json"); err != nil {
-			return baseline, fmt.Errorf("read mounted collector configuration %s: %w", settings.configMap, err)
+			return otelLogBaseline{}, fmt.Errorf("read mounted collector configuration %s: %w", settings.configMap, err)
 		}
 		routes, err = readOTelLogRoutes(config.Data["relay"])
 		if err != nil {
-			return baseline, fmt.Errorf("read log pipelines in config map %s: %w", settings.configMap, err)
+			return otelLogBaseline{}, fmt.Errorf("read log pipelines in config map %s: %w", settings.configMap, err)
 		}
 	}
 	raw, err := s.observabilityPodGet(ctx, pod.Namespace, settings.address, "/metrics")
 	if err != nil {
-		return baseline, fmt.Errorf("read collector metrics: %w", err)
+		return otelLogBaseline{}, fmt.Errorf("read collector metrics: %w", err)
 	}
 	counters, err := parseOTelLogCounters(raw, routes)
 	if err != nil {
-		return baseline, err
+		return otelLogBaseline{}, err
 	}
-	if baseline.pod != settings {
-		return otelLogBaseline{pod: settings, routes: routes, counters: counters}, errors.New("waiting for log counters to increase from baseline")
-	}
-	reset, err := counters.progressSince(baseline.counters, routes.exporters)
-	if reset {
-		baseline.counters = counters
-		return baseline, errors.New("log counters reset, waiting for new progress")
-	}
-	return baseline, err
+	return otelLogBaseline{pod: settings, routes: routes, counters: counters}, nil
 }
