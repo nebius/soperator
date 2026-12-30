@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Render godog cucumber JSON reports as Markdown."""
+from __future__ import annotations
+
 import argparse
 import json
 import re
 import sys
+from collections.abc import Iterator
+from typing import Any, TextIO
+
+JSON = dict[str, Any]
 
 NS_PER_SEC = 1_000_000_000
 
@@ -21,15 +27,15 @@ _FAILED_SCENARIO_LIMIT = 10
 _ERROR_MESSAGE_LIMIT = 4_000
 
 
-def fmt_s(ns):
+def fmt_s(ns: float | None) -> str:
     return f"{(ns or 0) / NS_PER_SEC:.1f}s"
 
 
-def cell(s):
+def cell(s: object) -> str:
     return str(s).replace("|", "\\|")
 
 
-def scenario_status(steps):
+def scenario_status(steps: list[JSON]) -> str:
     if not steps:
         return "skipped"
     return max(
@@ -38,7 +44,7 @@ def scenario_status(steps):
     )
 
 
-def scenarios(features):
+def scenarios(features: list[JSON]) -> Iterator[JSON]:
     for feature in features:
         for scenario in feature.get("elements", []):
             steps = scenario.get("steps", [])
@@ -54,7 +60,7 @@ def scenarios(features):
             }
 
 
-def render_summary(features, out):
+def render_summary(features: list[JSON], out: TextIO) -> None:
     out.write("### Acceptance\n")
     for scenario in scenarios(features):
         out.write("\n")
@@ -77,7 +83,7 @@ def render_summary(features, out):
             )
 
 
-def failed_step(steps):
+def failed_step(steps: list[JSON]) -> JSON | None:
     for step in steps:
         result = step.get("result", {})
         status = result.get("status", "")
@@ -86,7 +92,7 @@ def failed_step(steps):
     return None
 
 
-def truncate_error_message(message):
+def truncate_error_message(message: object) -> str:
     message = str(message).strip()
     truncation_notice = "\n… (truncated; see workflow run)"
     if len(message) > _ERROR_MESSAGE_LIMIT:
@@ -95,7 +101,7 @@ def truncate_error_message(message):
     return message
 
 
-def render_failed_steps(failed_scenarios, remaining, out):
+def render_failed_steps(failed_scenarios: list[JSON], remaining: int, out: TextIO) -> None:
     lines = ["--- Failed steps:"]
     for scenario in failed_scenarios:
         step = failed_step(scenario["steps"])
@@ -141,7 +147,7 @@ def render_failed_steps(failed_scenarios, remaining, out):
     out.write(f"{fence}text\n{body}\n{fence}\n")
 
 
-def render_comment(features, out):
+def render_comment(features: list[JSON], out: TextIO) -> None:
     all_scenarios = list(scenarios(features))
     passed = sum(scenario["status"] == "passed" for scenario in all_scenarios)
     skipped = sum(scenario["status"] == "skipped" for scenario in all_scenarios)
@@ -168,7 +174,7 @@ def render_comment(features, out):
     out.write("\n</details>\n")
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("report", nargs="+")
     parser.add_argument(
@@ -178,7 +184,7 @@ def main():
     )
     args = parser.parse_args()
 
-    features = []
+    features: list[JSON] = []
     for report in args.report:
         try:
             with open(report) as f:

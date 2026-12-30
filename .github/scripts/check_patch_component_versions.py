@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Check the component version and build variant changes introduced by a patch PR."""
 
+from __future__ import annotations
+
 import argparse
 from dataclasses import dataclass
 import json
 import re
 import subprocess
+from typing import Any
 
 
 RELEASE = "release.yaml"
@@ -23,32 +26,32 @@ class Components:
     jail_builds: set[tuple[str, ...]]
 
 
-def mapping(value, location):
+def mapping(value: object, location: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"{location}: expected a mapping")
     return value
 
 
-def version_string(value, location):
+def version_string(value: object, location: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{location}: expected a nonempty string")
     return value
 
 
-def version_list(value, location):
+def version_list(value: object, location: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not value:
         raise ValueError(f"{location}: expected a nonempty list of versions")
     return tuple(version_string(version, f"{location}[{index}]") for index, version in enumerate(value))
 
 
-def slurm_release_line(value, location):
+def slurm_release_line(value: object, location: str) -> str:
     match = SLURM_VERSION.fullmatch(value) if isinstance(value, str) else None
     if not match:
         raise ValueError(f"{location}: expected a major.minor.patch version string")
     return match[1]
 
 
-def build_variants(value, fields, location):
+def build_variants(value: object, fields: tuple[str, ...], location: str) -> set[tuple[str, ...]]:
     rows = mapping(value, location).get("variants")
     if not isinstance(rows, list) or not rows:
         raise ValueError(f"{location}.variants: expected a nonempty list of build variants")
@@ -62,7 +65,7 @@ def build_variants(value, fields, location):
     return builds
 
 
-def parse_components(document, location):
+def parse_components(document: object, location: str) -> Components:
     document = mapping(document, location)
     versions = mapping(document.get("versions"), f"{location}.versions")
     slurm_location = f"{location}.versions.slurm"
@@ -81,11 +84,11 @@ def parse_components(document, location):
     return Components(slurm_lines, ubuntu, cuda, pyxis, slurm_builds, jail_builds)
 
 
-def command(*args, source=None):
+def command(*args: str, source: str | None = None) -> str:
     return subprocess.run(args, input=source, capture_output=True, check=True, text=True).stdout
 
 
-def read_components(ref):
+def read_components(ref: str) -> Components:
     location = f"{ref}:{RELEASE}"
     try:
         source = command("git", "show", location)
@@ -96,7 +99,7 @@ def read_components(ref):
     return parse_components(document, location)
 
 
-def compare(before, after):
+def compare(before: Components, after: Components) -> list[str]:
     errors = []
     for name, old_versions, new_versions in (
         ("Slurm release line", before.slurm_lines, after.slurm_lines),
@@ -116,13 +119,13 @@ def compare(before, after):
     return errors
 
 
-def main(base=PR_BASE):
+def main(base: str = PR_BASE) -> int:
     try:
         errors = compare(read_components(base), read_components("HEAD"))
     except ValueError as error:
         errors = [str(error)]
-    for error in errors:
-        print(f"::error::{error}")
+    for message in errors:
+        print(f"::error::{message}")
     if not errors:
         print(f"Component version checks passed against {base}.")
     return int(bool(errors))

@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Compare the NFS chart while allowing server configuration changes."""
 
+from __future__ import annotations
+
 import argparse
 import copy
 import json
 from pathlib import Path
 import subprocess
 import tempfile
+from typing import Any
 
+
+JSON = dict[str, Any]
+ObjectKey = tuple[str, str, str]  # kind, namespace, name
 
 CHART = "helm/nfs-server"
 UMBRELLA_VALUES = "helm/soperator-fluxcd/values.yaml"
@@ -15,22 +21,22 @@ IMAGE_SOURCES = "images/nfs-server"
 SERVER_SETTINGS = {"GRACE_TIME", "LEASE_TIME", "THREADS", "MAX_CONNECTIONS"}
 
 
-def command(*args, stdin=None):
+def command(*args: str, stdin: bytes | None = None) -> bytes:
     return subprocess.check_output(args, input=stdin, stderr=subprocess.PIPE)
 
 
-def error_detail(error):
+def error_detail(error: BaseException) -> str:
     if isinstance(error, subprocess.CalledProcessError) and error.stderr:
         return error.stderr.decode(errors="replace").strip()
     return str(error)
 
 
-def read_yaml(source):
+def read_yaml(source: bytes) -> list[Any]:
     data = command("yq", "-N", "-o=json", "-I=0", ".", "-", stdin=source)
     return [json.loads(line) for line in data.splitlines()]
 
 
-def render(root, ref, app_version, overrides, monitoring):
+def render(root: Path, ref: str, app_version: str, overrides: JSON, monitoring: bool) -> dict[ObjectKey, tuple[JSON, JSON]]:
     profile = "monitoring enabled" if monitoring else "default"
     location = f"{ref}:{CHART} ({profile})"
     args = ["helm", "template", "nfs-server", str(root / CHART), "--namespace", "nfs-system", "--skip-tests"]
@@ -41,7 +47,7 @@ def render(root, ref, app_version, overrides, monitoring):
     if monitoring:
         args.extend(["--set", "monitoring.enabled=true,monitoring.serviceMonitor.enabled=true"])
 
-    manifests = {}
+    manifests: dict[ObjectKey, tuple[JSON, JSON]] = {}
     try:
         for obj in read_yaml(command(*args)):
             if obj is None:
@@ -70,9 +76,9 @@ def render(root, ref, app_version, overrides, monitoring):
     return manifests
 
 
-def split_configuration(manifest, app_version):
+def split_configuration(manifest: JSON, app_version: str) -> tuple[JSON, JSON]:
     obj = copy.deepcopy(manifest)
-    settings = {}
+    settings: JSON = {}
     labels = obj["metadata"].get("labels", {})
     for key in ("helm.sh/chart", "app.kubernetes.io/version"):
         if key in labels:
@@ -123,7 +129,7 @@ def split_configuration(manifest, app_version):
     return obj, settings
 
 
-def read_required_file(ref, path):
+def read_required_file(ref: str, path: str) -> bytes:
     location = f"{ref}:{path}"
     try:
         return command("git", "show", location)
@@ -131,7 +137,7 @@ def read_required_file(ref, path):
         raise ValueError(f"{location}: could not read required input: {error_detail(error)}") from error
 
 
-def read_yaml_mapping(source, location):
+def read_yaml_mapping(source: bytes, location: str) -> JSON:
     try:
         documents = read_yaml(source)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
@@ -141,7 +147,7 @@ def read_yaml_mapping(source, location):
     return documents[0]
 
 
-def nfs_overrides(source, location):
+def nfs_overrides(source: bytes, location: str) -> JSON:
     nfs = read_yaml_mapping(source, location).get("nfsServer")
     if not isinstance(nfs, dict):
         raise ValueError(f"{location}: expected an nfsServer mapping")
@@ -155,7 +161,7 @@ def nfs_overrides(source, location):
     return overrides or {}
 
 
-def snapshot(ref, root):
+def snapshot(ref: str, root: Path) -> tuple[str, JSON]:
     try:
         archive = command("git", "archive", ref, CHART)
         command("tar", "-xf", "-", "-C", str(root), stdin=archive)
@@ -178,15 +184,16 @@ def snapshot(ref, root):
     return app_version, overrides
 
 
-def check(baseline):
-    with tempfile.TemporaryDirectory(prefix="patch-policy-nfs-") as directory:
-        directory = Path(directory)
+def check(baseline: str) -> int:
+    with tempfile.TemporaryDirectory(prefix="patch-policy-nfs-") as workdir:
+        directory = Path(workdir)
         old, new = directory / "released", directory / "candidate"
         old.mkdir()
         new.mkdir()
         old_app_version, old_overrides = snapshot(baseline, old)
         new_app_version, new_overrides = snapshot("HEAD", new)
-        errors, review = set(), set()
+        errors: set[str] = set()
+        review: set[str] = set()
         for profile, monitoring in (("default", False), ("monitoring enabled", True)):
             before = render(old, baseline, old_app_version, old_overrides, monitoring)
             after = render(new, "HEAD", new_app_version, new_overrides, monitoring)

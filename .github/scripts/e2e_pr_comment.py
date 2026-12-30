@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
 """Render the PR status comment for a dispatched E2E workflow."""
+from __future__ import annotations
+
 import argparse
 import json
 import os
+from collections.abc import Mapping
+from typing import Any
 
+
+JSON = dict[str, Any]
+Context = Mapping[str, str]
 
 UNSUCCESSFUL_CONCLUSIONS = {
     "action_required",
@@ -14,16 +21,16 @@ UNSUCCESSFUL_CONCLUSIONS = {
 }
 
 
-def inline_code(value):
-    value = str(value).replace("\n", " ")
+def inline_code(value: object) -> str:
+    text = str(value).replace("\n", " ")
     delimiter = "`"
-    while delimiter in value:
+    while delimiter in text:
         delimiter += "`"
-    padding = " " if value.startswith("`") or value.endswith("`") else ""
-    return f"{delimiter}{padding}{value}{padding}{delimiter}"
+    padding = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{delimiter}{padding}{text}{padding}{delimiter}"
 
 
-def run_url(context):
+def run_url(context: Context) -> str:
     url = (
         f"{context['GITHUB_SERVER_URL']}/{context['GITHUB_REPOSITORY']}"
         f"/actions/runs/{context['GITHUB_RUN_ID']}"
@@ -34,11 +41,11 @@ def run_url(context):
     return url
 
 
-def marker(context):
+def marker(context: Context) -> str:
     return f"<!-- soperator-e2e-run:{context['GITHUB_RUN_ID']} -->"
 
 
-def parameters(context, include_resolved_profile=False):
+def parameters(context: Context, include_resolved_profile: bool = False) -> str:
     values = [
         ("Soperator workflow branch", context["SOPERATOR_BRANCH"]),
         ("Soperator build branch", context["SOPERATOR_BUILD_BRANCH"]),
@@ -61,7 +68,7 @@ def parameters(context, include_resolved_profile=False):
     return "\n".join(f"- {name}: {inline_code(value)}" for name, value in values)
 
 
-def render_start(context, build=None, phase="preparing"):
+def render_start(context: Context, build: JSON | None = None, phase: str = "preparing") -> str:
     titles = {
         "preparing": "### ⏳ E2E preparing",
         "waiting": "### ⏳ E2E waiting for build",
@@ -87,11 +94,11 @@ def render_start(context, build=None, phase="preparing"):
     return "\n".join(sections)
 
 
-def render_waiting(context, build):
+def render_waiting(context: Context, build: JSON) -> str:
     return render_start(context, build, phase="waiting")
 
 
-def render_running(context):
+def render_running(context: Context) -> str:
     build = {
         "id": context["BUILD_RUN_ID"],
         "html_url": context["BUILD_URL"],
@@ -100,7 +107,7 @@ def render_running(context):
     return render_start(context, build, phase="running")
 
 
-def find_job(jobs, name=None, prefix=None):
+def find_job(jobs: JSON, name: str | None = None, prefix: str | None = None) -> JSON | None:
     for job in jobs.get("jobs", []):
         if name is not None and job.get("name") == name:
             return job
@@ -109,7 +116,7 @@ def find_job(jobs, name=None, prefix=None):
     return None
 
 
-def first_unsuccessful_step(job, before=None, after=None):
+def first_unsuccessful_step(job: JSON | None, before: int | None = None, after: int | None = None) -> str | None:
     if not job:
         return None
     for step in sorted(job.get("steps", []), key=lambda item: item.get("number", 0)):
@@ -123,7 +130,7 @@ def first_unsuccessful_step(job, before=None, after=None):
     return None
 
 
-def acceptance_step_number(job):
+def acceptance_step_number(job: JSON | None) -> int | None:
     if not job:
         return None
     for step in job.get("steps", []):
@@ -132,7 +139,7 @@ def acceptance_step_number(job):
     return None
 
 
-def result_header(context):
+def result_header(context: Context) -> str:
     results = (context.get("BUILD_RESULT", "success"), context["RESOLVE_RESULT"], context["E2E_RESULT"])
     if "cancelled" in results:
         return "### ⏹️ E2E cancelled"
@@ -143,7 +150,7 @@ def result_header(context):
     return "### ❌ E2E failed"
 
 
-def acceptance_result(context, summary):
+def acceptance_result(context: Context, summary: str) -> str:
     outcome = context.get("ACCEPTANCE_OUTCOME", "")
     report_available = context.get("ACCEPTANCE_REPORT_AVAILABLE") == "true"
     if outcome == "skipped" or not outcome:
@@ -155,7 +162,7 @@ def acceptance_result(context, summary):
     return "Acceptance report unavailable"
 
 
-def render_final(context, jobs, acceptance_summary):
+def render_final(context: Context, jobs: JSON, acceptance_summary: str) -> str:
     build_job = find_job(jobs, name="resolve-build")
     resolve_job = find_job(jobs, name="resolve-profile")
     e2e_job = find_job(jobs, prefix="e2e-test (")
@@ -220,7 +227,7 @@ def render_final(context, jobs, acceptance_summary):
     return "\n".join(sections)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("phase", choices=("start", "running", "final"))
     parser.add_argument("--jobs")

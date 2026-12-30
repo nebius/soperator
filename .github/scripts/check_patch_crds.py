@@ -1,21 +1,27 @@
 #!/usr/bin/env python3
 
+from __future__ import annotations
+
 import argparse
 import json
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import PurePosixPath
+from typing import Any
 
+
+JSON = dict[str, Any]
 
 CHART_DIRECTORIES = ("helm/soperator-crds/templates", "helm/soperator/crds")
 GENERATOR_ANNOTATION = "controller-gen.kubebuilder.io/version"
 
 
-def git(*args):
+def git(*args: str) -> bytes:
     return subprocess.check_output(["git", *args])
 
 
-def validate_schema(schema, location):
+def validate_schema(schema: object, location: str) -> None:
     if not isinstance(schema, dict):
         raise ValueError(f"{location} must be a mapping")
 
@@ -35,7 +41,7 @@ def validate_schema(schema, location):
         validate_schema(schema["additionalProperties"], f"{location}.additionalProperties")
 
 
-def validate_crd(crd, source):
+def validate_crd(crd: object, source: str) -> str:
     if not isinstance(crd, dict):
         raise ValueError(f"{source} contains a CRD that is not a mapping")
     metadata = crd.get("metadata")
@@ -68,7 +74,7 @@ def validate_crd(crd, source):
     return name
 
 
-def load_crds(revision, directory):
+def load_crds(revision: str, directory: str) -> dict[str, JSON]:
     manifests = {}
     paths = git("ls-tree", "-r", "--name-only", "-z", revision, "--", f"{directory}/")
     for path in paths.decode().split("\0"):
@@ -94,11 +100,11 @@ def load_crds(revision, directory):
     return manifests
 
 
-def same_value(left, right):
+def same_value(left: object, right: object) -> bool:
     return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
 
 
-def compare_fields(before, after, path, issues, *, skip=()):
+def compare_fields(before: JSON, after: JSON, path: str, issues: list[str], *, skip: Iterable[str] = ()) -> None:
     for key in sorted((before.keys() | after.keys()) - set(skip)):
         if key not in after:
             issues.append(f"{path}.{key}: removed")
@@ -108,7 +114,7 @@ def compare_fields(before, after, path, issues, *, skip=()):
             issues.append(f"{path}.{key}: changed")
 
 
-def compare_schema(before, after, path, issues):
+def compare_schema(before: Any, after: Any, path: str, issues: list[str]) -> None:
     if not isinstance(before, dict) or not isinstance(after, dict):
         if not same_value(before, after):
             issues.append(f"{path}: changed")
@@ -135,11 +141,11 @@ def compare_schema(before, after, path, issues):
             compare_schema(before.get(key), after.get(key), f"{path}.{key}", issues)
 
 
-def crd_versions(crd):
+def crd_versions(crd: JSON) -> dict[str, JSON]:
     return {version["name"]: version for version in crd["spec"]["versions"]}
 
 
-def schema_without_descriptions(schema):
+def schema_without_descriptions(schema: Any) -> Any:
     if not isinstance(schema, dict):
         return schema
 
@@ -158,7 +164,7 @@ def schema_without_descriptions(schema):
     return result
 
 
-def metadata_without_generator_annotation(metadata):
+def metadata_without_generator_annotation(metadata: JSON) -> JSON:
     result = metadata.copy()
     annotations = result.get("annotations")
     if isinstance(annotations, dict):
@@ -170,7 +176,7 @@ def metadata_without_generator_annotation(metadata):
     return result
 
 
-def compare_crd(before, after, issues):
+def compare_crd(before: JSON, after: JSON, issues: list[str]) -> None:
     compare_fields(before, after, "CRD", issues, skip=("spec", "metadata"))
     compare_fields(
         metadata_without_generator_annotation(before["metadata"]),
@@ -202,7 +208,7 @@ def compare_crd(before, after, issues):
         )
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description="Check shipped CRDs against a Git revision.")
     parser.add_argument("baseline", help="release tag or HEAD for self-validation")
     args = parser.parse_args()
@@ -213,7 +219,7 @@ def main():
             released = load_crds(args.baseline, directory)
             candidate = load_crds("HEAD", directory)
             for name in sorted(released):
-                issues = []
+                issues: list[str] = []
                 if name in candidate:
                     compare_crd(released[name], candidate[name], issues)
                 else:

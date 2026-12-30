@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Parse the /e2e PR comment in COMMENT_BODY into step outputs, or print the reply to post on the PR."""
+from __future__ import annotations
+
 import argparse
 import os
 import shlex
 import sys
+from typing import NoReturn
 
 from e2e_pr_comment import inline_code
 
@@ -33,11 +36,11 @@ class CommandError(Exception):
 
 
 class Parser(argparse.ArgumentParser):
-    def error(self, message):
+    def error(self, message: str) -> NoReturn:
         raise ValueError(message)
 
 
-def parse(comment):
+def parse(comment: str) -> argparse.Namespace | None:
     """Return the parsed arguments, or None if the comment asks for help."""
     # A quoted newline in a value would add lines to GITHUB_OUTPUT.
     comment = " ".join(comment.split())
@@ -61,7 +64,7 @@ def parse(comment):
         raise CommandError(f"Invalid command: {inline_code(error)}\n\n{USAGE}") from error
 
 
-def main():
+def main() -> int:
     try:
         args = parse(os.environ["COMMENT_BODY"])
     except CommandError as error:
