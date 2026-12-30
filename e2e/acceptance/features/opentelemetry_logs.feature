@@ -8,5 +8,9 @@ Feature: OpenTelemetry log collection
     Examples:
       | collector |
       | logs      |
-      | jail-logs |
       | events    |
+
+  @soperator_version_>=5.0.0
+  Scenario: A worker's jail logs are collected and exported after a Slurm job
+    Given the "jail-logs" OpenTelemetry collector is enabled
+    Then a new Slurm job's jail log reaches VictoriaLogs and every configured exporter sends logs
