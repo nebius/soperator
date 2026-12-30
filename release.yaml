@@ -56,21 +56,21 @@ baseImages:
   ansibleRoles:
     repository: cr.nebius.cloud/ml-containers/ansible_roles
     variants:
-      # https://github.com/nebius/ml-containers/pull/138
+      # https://github.com/nebius/ml-containers/pull/146
       - ubuntu: "24.04"
-        tag: "noble-20261217092404"
+        tag: "noble-20261229145952"
       - ubuntu: "26.04"
-        tag: "resolute-20261208082057"
+        tag: "resolute-20261229145952"
 
   slurmTrainingDiag:
     repository: cr.nebius.cloud/ml-containers/slurm_training_diag
     variants:
-      # https://github.com/nebius/ml-containers/pull/129
+      # https://github.com/nebius/ml-containers/pull/146
       - slurm: "26.05.6-nebius-1-build2"
         ubuntu: "24.04"
         cuda: "13.4.3"
-        tag: "slurm26.05.6-nebius-1-build2-cuda13.4.3-doca3.5-ubuntu24.04-20261217145653"
+        tag: "slurm26.05.6-nebius-1-build2-cuda13.4.3-doca3.5-ubuntu24.04-20261229141223"
       - slurm: "26.05.6-nebius-1"
         ubuntu: "26.04"
         cuda: "13.5.0"
-        tag: "slurm26.05.6-nebius-1-cuda13.5.0-ubuntu26.04-20261208080020"
+        tag: "slurm26.05.6-nebius-1-build2-cuda13.5.0-doca3.6-ubuntu26.04-20261229141223"
