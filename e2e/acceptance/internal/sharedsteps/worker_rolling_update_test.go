@@ -197,7 +197,7 @@ func TestWorkerRolloutCleanupWaitsForLostSubmissionAndLogsJobsThatRemain(t *test
 	}
 }
 
-func TestWorkerRolloutCleanupSettlesCurrentTemplateBeforeReleasingHolds(t *testing.T) {
+func TestWorkerRolloutCleanupSettlesCurrentTemplate(t *testing.T) {
 	for _, annotation := range []string{"requested", "rejected", "external"} {
 		t.Run(annotation, func(t *testing.T) {
 			runtime := &rolloutCleanupRuntime{}
@@ -208,7 +208,6 @@ func TestWorkerRolloutCleanupSettlesCurrentTemplateBeforeReleasingHolds(t *testi
 			}
 			pod := readyWorkerPod("worker-0", "old-pod", map[string]string{workerRolloutAnnotationKey: "rejected"})
 			pod.Spec.NodeName = "host-0"
-			pending := annotation != "rejected"
 			reads := 0
 			runtime.kube = framework.NewArgsScope(func(ctx context.Context, args ...string) (string, error) {
 				require.NoError(t, ctx.Err())
@@ -221,7 +220,6 @@ func TestWorkerRolloutCleanupSettlesCurrentTemplateBeforeReleasingHolds(t *testi
 					object = corev1.PodList{Items: []corev1.Pod{*pod.DeepCopy()}}
 					pod.UID = "new-pod"
 					pod.Annotations[workerRolloutAnnotationKey] = annotation
-					pending = false
 				case "nodes":
 					object = corev1.NodeList{Items: []corev1.Node{readyWorkerMK8sHost("host-0", "group-1")}}
 				default:
@@ -230,22 +228,10 @@ func TestWorkerRolloutCleanupSettlesCurrentTemplateBeforeReleasingHolds(t *testi
 				data, err := json.Marshal(object)
 				return string(data), err
 			})
-			held := true
 			runtime.commands = framework.NewCommandScope(func(_ context.Context, command string) (string, error) {
 				switch command {
 				case "scontrol -o show node 'worker-0'":
 					return "NodeName=worker-0 State=IDLE CPUAlloc=0", nil
-				case "scontrol show config":
-					if held {
-						return "SuspendExcNodes = worker-0", nil
-					}
-					return "SuspendExcNodes = (null)", nil
-				case "scontrol show hostnames 'worker-0'":
-					return "worker-0", nil
-				case "scontrol update 'SuspendExcNodes-=worker-0'":
-					require.False(t, pending, "keep workers protected until their installed template is healthy")
-					held = false
-					return "", nil
 				default:
 					return "", fmt.Errorf("unexpected Slurm command %s", command)
 				}
@@ -253,11 +239,9 @@ func TestWorkerRolloutCleanupSettlesCurrentTemplateBeforeReleasingHolds(t *testi
 			steps := WorkerRollingUpdate{
 				runtime: runtime, kubectl: framework.NewKubectlClient(runtime), slurm: framework.NewSlurmClient(runtime),
 				nodeSet: current, annotationValue: "requested", initialPods: map[string]workerPodSnapshot{"worker-0": {UID: "old-pod"}},
-				power: workerRolloutPower{names: []string{"worker-0"}, added: []string{"worker-0"}},
 			}
 			steps.nodeSet.Spec.WorkerAnnotations = map[string]string{workerRolloutAnnotationKey: "rejected"}
 			steps.CleanupAndReset(t.Context())
-			require.False(t, held)
 			if annotation == "rejected" {
 				assert.Equal(t, 1, reads, "a rejected patch already has a healthy baseline")
 			} else {
@@ -329,29 +313,12 @@ type rolloutWorkersRuntime struct {
 	kubeResponses        map[string]string
 	instanceIDs          map[string]string
 	states               map[string]string
+	suspendTimes         map[string]string
 	submissions          []string
 	local                func(...string) (string, error)
 	afterKubeRead        func(...string)
 	calls                []string
 	lease, reservedNodes string
-}
-
-type rolloutPowerReply struct {
-	command string
-	output  string
-	err     error
-}
-
-type rolloutPowerRuntime struct {
-	framework.Runtime
-	t       *testing.T
-	replies []rolloutPowerReply
-	logs    []string
-}
-
-type rolloutPowerScope struct {
-	framework.CommandScope
-	r *rolloutPowerRuntime
 }
 
 func readyWorkerPod(name string, uid types.UID, annotations map[string]string) corev1.Pod {
@@ -930,12 +897,7 @@ func (r *rolloutWorkersRuntime) Controller() framework.CommandScope {
 			return "", nil
 		case strings.HasPrefix(command, "scancel "), strings.HasPrefix(command, "squeue "):
 			return "", nil
-		case command == "scontrol show config":
-			return "SuspendExcNodes = worker-0,worker-3\n", nil
 		case strings.HasPrefix(command, "scontrol show hostnames "):
-			if strings.Contains(command, "worker-0,worker-3") || strings.Contains(command, "worker-[0,3]") {
-				return "worker-0\nworker-3\n", nil
-			}
 			return strings.ReplaceAll(strings.Trim(strings.TrimPrefix(command, "scontrol show hostnames "), "'"), ",", "\n"), nil
 		case command == "scontrol -o show nodes", strings.HasPrefix(command, "scontrol -o show node "):
 			nodeSets := r.nodeSets
@@ -956,7 +918,11 @@ func (r *rolloutWorkersRuntime) Controller() framework.CommandScope {
 					if value := r.states[name]; value != "" {
 						state = value
 					}
-					records = append(records, "NodeName="+name+" State="+state+" InstanceId="+r.instanceID(name))
+					record := "NodeName=" + name + " State=" + state + " InstanceId=" + r.instanceID(name)
+					if value := r.suspendTimes[name]; value != "" {
+						record += " SuspendTime=" + value
+					}
+					records = append(records, record)
 				}
 			}
 			return strings.Join(records, "\n"), nil
@@ -1040,7 +1006,11 @@ func (r *rolloutWorkersRuntime) WaitFor(ctx context.Context, description string,
 func (*rolloutWorkersRuntime) Logf(string, ...any) {}
 
 func TestSelectNodeSetSupportsSparseEphemeralWorkers(t *testing.T) {
-	runtime := &rolloutWorkersRuntime{nodeSet: rolloutWorkerTestNodeSet(true), active: []int32{0, 3}}
+	runtime := &rolloutWorkersRuntime{
+		nodeSet:      rolloutWorkerTestNodeSet(true),
+		active:       []int32{0, 3},
+		suspendTimes: map[string]string{"worker-0": "INFINITE", "worker-3": "INFINITE"},
+	}
 	for _, ordinal := range runtime.active {
 		name := fmt.Sprintf("worker-%d", ordinal)
 		pod := readyWorkerPod(name, types.UID(name+"-uid"), nil)
@@ -1058,16 +1028,21 @@ func TestSelectNodeSetSupportsSparseEphemeralWorkers(t *testing.T) {
 	require.Len(t, steps.workers, 2)
 	assert.Equal(t, "worker-3", steps.workers[1].Name)
 	assert.Len(t, steps.initialPods, 2)
-	assert.Empty(t, steps.power.added, "preexisting exclusions remain unowned")
 	assert.NotContains(t, strings.Join(runtime.calls, "\n"), "scontrol update")
 
+	runtime.suspendTimes["worker-3"] = "300"
+	err := steps.checkRolloutWorkerSet(t.Context())
+	var invariant rolloutInvariantError
+	require.ErrorAs(t, err, &invariant)
+	assert.Contains(t, err.Error(), "worker-3 SuspendTime=\"300\"")
+
+	runtime.suspendTimes["worker-3"] = "INFINITE"
 	runtime.active = []int32{0, 4}
 	called := false
-	err := steps.waitForRollout(t.Context(), "detect external power change", time.Minute, time.Second, func(context.Context) (bool, error) {
+	err = steps.waitForRollout(t.Context(), "detect external power change", time.Minute, time.Second, func(context.Context) (bool, error) {
 		called = true
 		return true, nil
 	})
-	var invariant rolloutInvariantError
 	require.ErrorAs(t, err, &invariant)
 	assert.Contains(t, err.Error(), "active workers changed during rollout")
 	assert.False(t, called, "active membership drift must fail before a successful condition can mask it")
@@ -1078,7 +1053,6 @@ func TestSelectNodeSetWithNoActiveWorkersSkips(t *testing.T) {
 	runtime.nodeSet.Status.Replicas = 0
 	steps := &WorkerRollingUpdate{info: &framework.ClusterInfo{SlurmClusterName: "soperator"}, runtime: runtime, kubectl: framework.NewKubectlClient(runtime)}
 	require.ErrorIs(t, steps.selectNodeSet(t.Context()), godog.ErrSkip)
-	assert.Empty(t, steps.power.names)
 	assert.NotContains(t, strings.Join(runtime.calls, "\n"), "scontrol")
 }
 
@@ -1113,6 +1087,43 @@ func rolloutSelectionTestSteps(nodeSets ...kubeobjects.NodeSet) (*WorkerRollingU
 	steps := NewWorkerRollingUpdate(&framework.ClusterInfo{SlurmClusterName: "soperator"}, runtime, slurm, kubectl,
 		framework.NewWorkerSelector(kubectl, slurm, "soperator"))
 	return steps, runtime
+}
+
+func TestSelectNodeSetPrefersOnlyProtectedEphemeralCPUWorkers(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		cpuTime   string
+		staticGPU bool
+		want      string
+	}{
+		{name: "prefer protected CPU workers", cpuTime: "INFINITE", staticGPU: true, want: "cpu"},
+		{name: "fall back to static GPU", cpuTime: "300", staticGPU: true, want: "gpu"},
+		{name: "skip without an eligible NodeSet", cpuTime: "300"},
+		{name: "skip without a reported SuspendTime"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cpu := rolloutSelectionTestNodeSet("cpu", 2)
+			cpu.Spec.GPU.Enabled = false
+			cpu.Spec.EphemeralNodes = new(true)
+			nodeSets := []kubeobjects.NodeSet{cpu}
+			if tt.staticGPU {
+				nodeSets = append(nodeSets, rolloutSelectionTestNodeSet("gpu", 2))
+			}
+			steps, runtime := rolloutSelectionTestSteps(nodeSets...)
+			runtime.active = []int32{0, 1}
+			runtime.suspendTimes = map[string]string{"cpu-0": "INFINITE", "cpu-1": tt.cpuTime}
+
+			err := steps.selectNodeSet(t.Context())
+			if tt.want == "" {
+				require.ErrorIs(t, err, godog.ErrSkip)
+				assert.Empty(t, steps.nodeSet.Metadata.Name)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, steps.nodeSet.Metadata.Name)
+			}
+			assert.NotContains(t, strings.Join(runtime.calls, "\n"), "scontrol update")
+		})
+	}
 }
 
 func TestSelectNodeSetSearchesForTwoActiveWorkers(t *testing.T) {
@@ -1161,8 +1172,7 @@ func TestSelectNodeSetRequiresConcurrentRolloutBudgetBeforeStartingJobs(t *testi
 				return
 			}
 			assert.Empty(t, runtime.submissions)
-			assert.Empty(t, steps.power.names)
-			assert.NotContains(t, strings.Join(runtime.calls, "\n"), "get pods", "reject the budget before worker discovery or suspension holds")
+			assert.NotContains(t, strings.Join(runtime.calls, "\n"), "get pods", "reject the budget before pod discovery")
 			assert.NotContains(t, strings.Join(runtime.calls, "\n"), "scontrol update")
 		})
 	}
@@ -1184,7 +1194,6 @@ func TestSelectNodeSetSkipsOnlyUnsupportedCapacity(t *testing.T) {
 	steps, runtime := rolloutSelectionTestSteps(rolloutSelectionTestNodeSet("a-gpu", 1), rolloutSelectionTestNodeSet("b-gpu", 1))
 	require.ErrorIs(t, steps.selectNodeSet(t.Context()), godog.ErrSkip)
 	assert.Empty(t, steps.nodeSet.Metadata.Name)
-	assert.Empty(t, steps.power.names)
 	assert.NotContains(t, strings.Join(runtime.calls, "\n"), "scontrol")
 
 	runtime.nodeSets[0].Status.Phase = "Provisioning"
@@ -1263,217 +1272,4 @@ func TestRolloutIdleAndExplicitSmokeJobsUseWorkerKind(t *testing.T) {
 			assert.Equal(t, expected, runtime.calls[smokeStart:], "the smoke step only runs jobs")
 		})
 	}
-}
-
-func TestEphemeralWorkerHoldPreservesPreexistingAndConcurrentExclusions(t *testing.T) {
-	runtime := newRolloutPowerRuntime(t,
-		powerConfigReply("worker-[0,2],other-0"),
-		powerHostsReply("worker-[0,2],other-0", "worker-0\nworker-2\nother-0"),
-		powerNodesReply("worker-5,worker-7", "NodeName=worker-5 State=IDLE SuspendTime=300\nNodeName=worker-7 State=IDLE SuspendTime=INFINITE"),
-		powerUpdateReply("+=", "worker-5"),
-		powerConfigReply("worker-[0,2,5],other-0"),
-		powerHostsReply("worker-[0,2,5],other-0", "worker-0\nworker-2\nworker-5\nother-0"),
-		powerNodesReply("worker-7", "NodeName=worker-7 State=IDLE SuspendTime=INFINITE"),
-		// An unrelated actor adds another exclusion before our cleanup.
-		powerConfigReply("worker-[0,2,5],other-[0-1]"),
-		powerHostsReply("worker-[0,2,5],other-[0-1]", "worker-0\nworker-2\nworker-5\nother-0\nother-1"),
-		powerUpdateReply("-=", "worker-5"),
-		powerConfigReply("worker-[0,2],other-[0-1]"),
-		powerHostsReply("worker-[0,2],other-[0-1]", "worker-0\nworker-2\nother-0\nother-1"),
-	)
-	s := WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime}
-	require.NoError(t, s.holdEphemeralWorkers(context.Background(), []string{"worker-5", "worker-0", "worker-5", "worker-7"}))
-	assert.Equal(t, []string{"worker-0", "worker-5", "worker-7"}, s.power.names)
-	assert.Equal(t, []string{"worker-5"}, s.power.added)
-	s.cleanupEphemeralWorkerHold(context.Background())
-	assert.Equal(t, workerRolloutPower{}, s.power)
-	assert.Empty(t, runtime.logs)
-	s.cleanupEphemeralWorkerHold(context.Background())
-}
-
-func TestEphemeralWorkerHoldAcceptsInfiniteSuspendTimeAfterReconfigure(t *testing.T) {
-	runtime := newRolloutPowerRuntime(t,
-		powerConfigReply("worker-0"), powerHostsReply("worker-0", "worker-0"),
-		powerNodesReply("worker-1", "NodeName=worker-1 State=IDLE SuspendTime=INFINITE"),
-		powerConfigReply("worker-0"), powerHostsReply("worker-0", "worker-0"),
-		powerNodesReply("worker-1", "NodeName=worker-1 State=IDLE SuspendTime=INFINITE"),
-		powerConfigReply("(null)"),
-		powerNodesReply("worker-0,worker-1", "NodeName=worker-0 State=IDLE SuspendTime=INFINITE\nNodeName=worker-1 State=IDLE SuspendTime=INFINITE"),
-	)
-	s := WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime}
-	require.NoError(t, s.holdEphemeralWorkers(t.Context(), []string{"worker-0", "worker-1"}))
-	assert.Empty(t, s.power.added)
-	require.NoError(t, s.checkEphemeralWorkerHold(t.Context()))
-	s.cleanupEphemeralWorkerHold(t.Context())
-	assert.Empty(t, runtime.logs)
-}
-
-func TestEphemeralWorkerHoldCleansUncertainPartialMutation(t *testing.T) {
-	for _, applied := range []bool{false, true} {
-		t.Run(fmt.Sprintf("applied=%t", applied), func(t *testing.T) {
-			write := powerUpdateReply("+=", "worker-3,worker-7")
-			write.err = errors.New("response lost")
-			replies := []rolloutPowerReply{
-				powerConfigReply("(null)"),
-				powerNodesReply("worker-3,worker-7", "NodeName=worker-3 State=IDLE SuspendTime=300\nNodeName=worker-7 State=IDLE SuspendTime=300"),
-				write,
-			}
-			if applied {
-				// Only one addition is observed after an uncertain failure.
-				replies = append(replies, powerConfigReply("worker-3"), powerHostsReply("worker-3", "worker-3"),
-					powerUpdateReply("-=", "worker-3"), powerConfigReply("(null)"))
-			} else {
-				replies = append(replies, powerConfigReply("(null)"))
-			}
-			runtime := newRolloutPowerRuntime(t, replies...)
-			s := WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime}
-			require.ErrorContains(t, s.holdEphemeralWorkers(context.Background(), []string{"worker-3", "worker-7"}), "response lost")
-			assert.Equal(t, []string{"worker-3", "worker-7"}, s.power.added)
-			s.cleanupEphemeralWorkerHold(context.Background())
-			assert.Empty(t, runtime.logs)
-			assert.Equal(t, workerRolloutPower{}, s.power)
-		})
-	}
-}
-
-func TestEphemeralWorkerHoldCountedRangesNeverProveProtection(t *testing.T) {
-	runtime := newRolloutPowerRuntime(t,
-		powerConfigReply("worker-[0-9]:2"),
-		powerNodesReply("worker-3", "NodeName=worker-3 State=IDLE SuspendTime=300"),
-	)
-	s := WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime}
-	require.ErrorContains(t, s.holdEphemeralWorkers(context.Background(), []string{"worker-3"}), "explicitly exclude these workers")
-	assert.Empty(t, s.power.names)
-
-	runtime = newRolloutPowerRuntime(t,
-		powerConfigReply("worker-3,other-[0-9]:2"), powerHostsReply("worker-3", "worker-3"),
-		powerConfigReply("worker-3,other-[0-9]:2"), powerHostsReply("worker-3", "worker-3"),
-	)
-	s = WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime}
-	require.NoError(t, s.holdEphemeralWorkers(context.Background(), []string{"worker-3"}))
-	assert.Empty(t, s.power.added)
-	s.cleanupEphemeralWorkerHold(context.Background())
-	assert.Empty(t, runtime.logs)
-}
-
-func TestEphemeralWorkerHoldLostProtectionFailsInvariant(t *testing.T) {
-	runtime := newRolloutPowerRuntime(t,
-		powerConfigReply("worker-3"), powerHostsReply("worker-3", "worker-3"),
-		powerNodesReply("worker-7", "NodeName=worker-7 State=IDLE SuspendTime=300"),
-	)
-	s := WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime, power: workerRolloutPower{names: []string{"worker-3", "worker-7"}}}
-	err := s.checkEphemeralWorkerHold(context.Background())
-	require.ErrorContains(t, err, "worker-7 lost automatic suspension protection")
-	var invariant rolloutInvariantError
-	assert.ErrorAs(t, err, &invariant)
-}
-
-func TestEphemeralWorkerHoldRejectsUnknownConfigAndInvalidNames(t *testing.T) {
-	runtime := newRolloutPowerRuntime(t, rolloutPowerReply{command: "scontrol show config", output: "SuspendExcParts = none"})
-	s := WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime}
-	require.ErrorContains(t, s.holdEphemeralWorkers(context.Background(), []string{"worker-3"}), "missing SuspendExcNodes")
-	assert.Empty(t, s.power.names)
-	for _, names := range [][]string{nil, {"worker-[0-3]"}, {"worker-3;echo bad"}, {"worker-0,worker-3"}, {""}} {
-		require.Error(t, s.holdEphemeralWorkers(context.Background(), names))
-	}
-}
-
-func TestEphemeralWorkerHoldRejectsInvalidExpansion(t *testing.T) {
-	for _, output := range []string{"", "worker-0 extra", "worker-[0-2]"} {
-		runtime := newRolloutPowerRuntime(t, powerConfigReply("worker-[0-2]"), powerHostsReply("worker-[0-2]", output))
-		s := WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime}
-		want := "invalid node name"
-		if output == "" {
-			want = "expanded to nothing"
-		}
-		require.ErrorContains(t, s.holdEphemeralWorkers(context.Background(), []string{"worker-0"}), want)
-		assert.Empty(t, s.power.names)
-	}
-}
-
-func TestEphemeralWorkerHoldClassifiesReadFailures(t *testing.T) {
-	for _, tt := range []struct {
-		name      string
-		reply     rolloutPowerReply
-		invariant bool
-	}{
-		{name: "missing setting", reply: rolloutPowerReply{command: "scontrol show config", output: "SuspendExcParts = other"}, invariant: true},
-		{name: "duplicate setting", reply: rolloutPowerReply{command: "scontrol show config", output: "SuspendExcNodes = a\nSuspendExcNodes = b"}, invariant: true},
-		{name: "malformed hostlist", reply: powerConfigReply("worker-[0"), invariant: true},
-		{name: "command failure", reply: rolloutPowerReply{command: "scontrol show config", err: errors.New("controller unavailable")}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			runtime := newRolloutPowerRuntime(t, tt.reply)
-			s := WorkerRollingUpdate{runtime: runtime, slurm: framework.NewSlurmClient(runtime), power: workerRolloutPower{names: []string{"worker-0"}}}
-			err := s.checkEphemeralWorkerHold(t.Context())
-			require.Error(t, err)
-			var invariant rolloutInvariantError
-			assert.Equal(t, tt.invariant, errors.As(err, &invariant))
-		})
-	}
-}
-
-func TestEphemeralWorkerHoldCleanupRefusesNewCountedConfiguration(t *testing.T) {
-	runtime := newRolloutPowerRuntime(t,
-		powerConfigReply("worker-3,other-[0-9]:2"), powerHostsReply("worker-3", "worker-3"))
-	s := WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime, power: workerRolloutPower{names: []string{"worker-3"}, added: []string{"worker-3"}}}
-	s.cleanupEphemeralWorkerHold(context.Background())
-	require.Len(t, runtime.logs, 1)
-	assert.Contains(t, runtime.logs[0], "refusing an incremental removal")
-	assert.Contains(t, runtime.logs[0], "worker-3")
-	assert.Equal(t, workerRolloutPower{}, s.power)
-}
-
-func TestEphemeralWorkerHoldCleanupChecksRemovalAndResets(t *testing.T) {
-	runtime := newRolloutPowerRuntime(t,
-		powerConfigReply("worker-3"), powerHostsReply("worker-3", "worker-3"),
-		powerUpdateReply("-=", "worker-3"),
-		powerConfigReply("worker-3"), powerHostsReply("worker-3", "worker-3"))
-	s := WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime, power: workerRolloutPower{names: []string{"worker-3"}, added: []string{"worker-3"}}}
-	s.cleanupEphemeralWorkerHold(context.Background())
-	require.Len(t, runtime.logs, 1)
-	assert.Contains(t, runtime.logs[0], "remains after removal")
-	assert.Equal(t, workerRolloutPower{}, s.power)
-}
-
-func newRolloutPowerRuntime(t *testing.T, replies ...rolloutPowerReply) *rolloutPowerRuntime {
-	t.Helper()
-	r := &rolloutPowerRuntime{t: t, replies: replies}
-	t.Cleanup(func() { assert.Empty(t, r.replies, "unconsumed Slurm commands") })
-	return r
-}
-
-func (r *rolloutPowerRuntime) Controller() framework.CommandScope { return rolloutPowerScope{r: r} }
-
-func (r *rolloutPowerRuntime) Logf(format string, args ...any) {
-	r.logs = append(r.logs, fmt.Sprintf(format, args...))
-}
-
-func (s rolloutPowerScope) Run(_ context.Context, command string) (string, error) {
-	s.r.t.Helper()
-	require.NotEmpty(s.r.t, s.r.replies, "unexpected Slurm command: %s", command)
-	reply := s.r.replies[0]
-	s.r.replies = s.r.replies[1:]
-	require.Equal(s.r.t, reply.command, command)
-	return reply.output, reply.err
-}
-
-func (s rolloutPowerScope) RunWithDefaultRetry(ctx context.Context, command string) (string, error) {
-	return s.Run(ctx, command)
-}
-
-func powerConfigReply(value string) rolloutPowerReply {
-	return rolloutPowerReply{command: "scontrol show config", output: "SuspendExcNodes = " + value}
-}
-
-func powerHostsReply(expression, names string) rolloutPowerReply {
-	return rolloutPowerReply{command: "scontrol show hostnames " + framework.ShellQuote(expression), output: names}
-}
-
-func powerNodesReply(names, output string) rolloutPowerReply {
-	return rolloutPowerReply{command: "scontrol -o show node " + framework.ShellQuote(names), output: output}
-}
-
-func powerUpdateReply(operator, names string) rolloutPowerReply {
-	return rolloutPowerReply{command: "scontrol update " + framework.ShellQuote("SuspendExcNodes"+operator+names)}
 }

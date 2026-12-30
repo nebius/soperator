@@ -48,7 +48,6 @@ type WorkerRollingUpdate struct {
 	restartedDaemonSets []string
 	targets             []*workerRolloutTarget
 	mk8s                workerRolloutMK8s
-	power               workerRolloutPower
 	requireMK8s         bool
 }
 
@@ -74,12 +73,6 @@ type rolloutInvariantError struct{ error }
 
 func (e rolloutInvariantError) Unwrap() error { return e.error }
 
-// Only runtime exclusions added by this scenario are removed during cleanup.
-type workerRolloutPower struct {
-	names []string
-	added []string
-}
-
 func NewWorkerRollingUpdate(
 	info *framework.ClusterInfo,
 	runtime framework.Runtime,
@@ -97,7 +90,7 @@ func NewWorkerRollingUpdate(
 }
 
 func (s *WorkerRollingUpdate) RegisterSteps(sc *godog.ScenarioContext) {
-	sc.Step(`^test jobs are running on two workers of a NodeSet with slurmAwareRollingUpdate strategy and maxUnavailable at least 2$`, func(ctx context.Context) (context.Context, error) {
+	sc.Step(`^test jobs are running on two workers of a NodeSet with slurmAwareRollingUpdate strategy, maxUnavailable at least 2, and protection from idle suspension$`, func(ctx context.Context) (context.Context, error) {
 		ctx = withDisruptiveReservation(ctx, "worker rolling update")
 		return ctx, s.prepareRolloutWorkers(ctx)
 	})
@@ -110,10 +103,8 @@ func (s *WorkerRollingUpdate) RegisterSteps(sc *godog.ScenarioContext) {
 	s.registerMK8sSteps(sc)
 }
 
-// CleanupAndReset stops temporary jobs and waits for accepted rollouts and
-// maintenance to leave healthy workers before releasing suspension holds.
-// Worker template annotations and healthy MK8s Pod capacity are retained; the
-// temporary rollout budget is restored before releasing the suspension holds.
+// CleanupAndReset stops temporary jobs, restores the MK8s rollout budget,
+// and waits for workers to recover from accepted rollouts and maintenance.
 func (s *WorkerRollingUpdate) CleanupAndReset(ctx context.Context) {
 	ctx = context.WithoutCancel(ctx)
 	// Cancel every held job before waiting for either host's maintenance.
@@ -145,7 +136,6 @@ func (s *WorkerRollingUpdate) CleanupAndReset(ctx context.Context) {
 		s.cleanupRollout(ctx)
 	}
 	s.targets = nil
-	s.cleanupEphemeralWorkerHold(ctx)
 
 	s.mk8s = workerRolloutMK8s{}
 	s.nodeSet = kubeobjects.NodeSet{}
@@ -421,16 +411,8 @@ func (s *WorkerRollingUpdate) selectNodeSet(ctx context.Context) error {
 		kind = "GPU"
 	}
 	s.runtime.Logf("Selected rollout NodeSet %s kind=%s workers=%v acquisition_duration=%s", s.nodeSet.Metadata.Name, kind, s.workerNames, time.Since(started).Round(time.Millisecond))
-	if isEphemeralNodeSet(s.nodeSet) {
-		if err := s.holdEphemeralWorkers(ctx, s.workerNames); err != nil {
-			return err
-		}
-		if err := s.checkRolloutWorkerSet(ctx); err != nil {
-			return err
-		}
-		if err := s.snapshotSelectedWorkers(ctx); err != nil {
-			return err
-		}
+	if err := s.checkRolloutWorkerSet(ctx); err != nil {
+		return err
 	}
 	return s.waitForIdle(ctx, "selected NodeSet workers idle before the rollout", workerRolloutIdleTimeout)
 }
@@ -474,6 +456,16 @@ func (s *WorkerRollingUpdate) rolloutCandidates(ctx context.Context) ([]*WorkerR
 		if budget < 2 {
 			rejected = append(rejected, fmt.Sprintf("%s: effective maxUnavailable=%d, require at least 2", nodeSet.Metadata.Name, budget))
 			continue
+		}
+		if isEphemeralNodeSet(nodeSet) {
+			problem, err := s.workerSuspendTimeProblem(ctx, names)
+			if err != nil {
+				return nil, err
+			}
+			if problem != "" {
+				rejected = append(rejected, fmt.Sprintf("%s: requires SuspendTime=INFINITE on active workers, got %s", nodeSet.Metadata.Name, problem))
+				continue
+			}
 		}
 		candidate := *s
 		candidate.nodeSet = nodeSet
@@ -833,7 +825,28 @@ func (s *WorkerRollingUpdate) checkRolloutWorkerSet(ctx context.Context) error {
 	if !slices.Equal(names, s.workerNames) {
 		return rolloutInvariant("NodeSet %s active workers changed during rollout: expected %v, found %v", s.nodeSet.Metadata.Name, s.workerNames, names)
 	}
-	return s.checkEphemeralWorkerHold(ctx)
+	problem, err := s.workerSuspendTimeProblem(ctx, names)
+	if err != nil {
+		return err
+	}
+	if problem != "" {
+		return rolloutInvariant("NodeSet %s lost automatic suspension protection: require SuspendTime=INFINITE, got %s", s.nodeSet.Metadata.Name, problem)
+	}
+	return nil
+}
+
+func (s *WorkerRollingUpdate) workerSuspendTimeProblem(ctx context.Context, names []string) (string, error) {
+	nodes, err := s.slurm.NodeInfosWithRetries(ctx, names)
+	if err != nil {
+		return "", fmt.Errorf("read SuspendTime for ephemeral workers: %w", err)
+	}
+	var problems []string
+	for _, node := range nodes {
+		if node.SuspendTime != "INFINITE" {
+			problems = append(problems, fmt.Sprintf("%s SuspendTime=%q", node.Name, node.SuspendTime))
+		}
+	}
+	return strings.Join(problems, ", "), nil
 }
 
 func requireRolloutPodNames(names []string, pods []corev1.Pod) error {
@@ -865,131 +878,4 @@ func selectRolloutWorkers(names []string, pool []framework.WorkerInfo) ([]framew
 		workers = append(workers, worker)
 	}
 	return workers, nil
-}
-
-func (s *WorkerRollingUpdate) holdEphemeralWorkers(ctx context.Context, names []string) error {
-	if len(s.power.names) != 0 {
-		return fmt.Errorf("establish ephemeral worker suspension protection: already established")
-	}
-	names = slices.Clone(names)
-	slices.Sort(names)
-	names = slices.Compact(names)
-	if len(names) == 0 {
-		return fmt.Errorf("protect ephemeral workers: empty worker set")
-	}
-	for _, name := range names {
-		if !framework.IsSlurmNodeName(name) {
-			return fmt.Errorf("invalid ephemeral worker name %q", name)
-		}
-	}
-	current, err := s.readWorkerSuspendExclusions(ctx)
-	if err != nil {
-		return err
-	}
-	added, err := s.workersWithoutSuspendProtection(ctx, names, current)
-	if err != nil {
-		return err
-	}
-	if len(added) != 0 && current.Counted {
-		return fmt.Errorf("protect ephemeral workers %s: SuspendExcNodes uses counted exclusions (:count), which do not support incremental updates; configure SuspendTime=INFINITE or explicitly exclude these workers before the scenario", strings.Join(added, ","))
-	}
-	// Record ownership before the write: a failed response may still have applied it.
-	s.power = workerRolloutPower{names: names, added: added}
-	if len(added) != 0 {
-		if err := s.slurm.AddSuspendExclusions(ctx, added); err != nil {
-			return fmt.Errorf("exclude ephemeral workers %s from automatic suspension: %w", strings.Join(added, ","), err)
-		}
-	}
-	return s.checkEphemeralWorkerHold(ctx)
-}
-
-func (s *WorkerRollingUpdate) checkEphemeralWorkerHold(ctx context.Context) error {
-	if len(s.power.names) == 0 {
-		return nil
-	}
-	current, err := s.readWorkerSuspendExclusions(ctx)
-	if err != nil {
-		return err
-	}
-	missing, err := s.workersWithoutSuspendProtection(ctx, s.power.names, current)
-	if err != nil {
-		return err
-	}
-	if len(missing) != 0 {
-		return rolloutInvariant("ephemeral workers %s lost automatic suspension protection (require SuspendExcNodes or SuspendTime=INFINITE)", strings.Join(missing, ","))
-	}
-	return nil
-}
-
-func (s *WorkerRollingUpdate) workersWithoutSuspendProtection(ctx context.Context, names []string, exclusions framework.SlurmSuspendExclusions) ([]string, error) {
-	var candidates []string
-	for _, name := range names {
-		if !exclusions.Names[name] {
-			candidates = append(candidates, name)
-		}
-	}
-	nodes, err := s.slurm.NodeInfosWithRetries(ctx, candidates)
-	if err != nil {
-		return nil, fmt.Errorf("read SuspendTime for ephemeral workers: %w", err)
-	}
-	var missing []string
-	for _, node := range nodes {
-		if node.SuspendTime != "INFINITE" {
-			missing = append(missing, node.Name)
-		}
-	}
-	return missing, nil
-}
-
-func (s *WorkerRollingUpdate) cleanupEphemeralWorkerHold(ctx context.Context) {
-	defer func() { s.power = workerRolloutPower{} }()
-	if len(s.power.added) == 0 {
-		return
-	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerRolloutCleanupTimeout)
-	defer cancel()
-	if err := s.releaseEphemeralWorkers(cleanupCtx); err != nil {
-		reportCleanupErrorf(ctx, s.runtime, "restore automatic suspension for ephemeral workers %s: %w; check SuspendExcNodes and remove only these scenario additions", strings.Join(s.power.added, ","), err)
-	}
-}
-
-func (s *WorkerRollingUpdate) releaseEphemeralWorkers(ctx context.Context) error {
-	current, err := s.readWorkerSuspendExclusions(ctx)
-	if err != nil {
-		return err
-	}
-	var remove []string
-	for _, name := range s.power.added {
-		if current.Names[name] {
-			remove = append(remove, name)
-		}
-	}
-	if len(remove) == 0 {
-		return nil
-	}
-	if current.Counted {
-		return fmt.Errorf("SuspendExcNodes now uses counted exclusions (:count); refusing an incremental removal that Slurm does not support")
-	}
-	if err := s.slurm.RemoveSuspendExclusions(ctx, remove); err != nil {
-		return fmt.Errorf("remove temporary SuspendExcNodes entries: %w", err)
-	}
-	after, err := s.readWorkerSuspendExclusions(ctx)
-	if err != nil {
-		return err
-	}
-	for _, name := range remove {
-		if after.Names[name] {
-			return fmt.Errorf("temporary SuspendExcNodes entry %s remains after removal", name)
-		}
-	}
-	return nil
-}
-
-func (s *WorkerRollingUpdate) readWorkerSuspendExclusions(ctx context.Context) (framework.SlurmSuspendExclusions, error) {
-	exclusions, err := s.slurm.SuspendExclusions(ctx)
-	var configurationError framework.SlurmConfigurationError
-	if errors.As(err, &configurationError) {
-		return exclusions, rolloutInvariant("read Slurm automatic suspension exclusions: %v", err)
-	}
-	return exclusions, err
 }

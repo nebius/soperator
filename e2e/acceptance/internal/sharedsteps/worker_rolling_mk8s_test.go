@@ -280,7 +280,6 @@ func TestSelectMK8sNodeSetSearchesPastUnsupportedPrerequisites(t *testing.T) {
 			for _, command := range runtime.submissions {
 				assert.Contains(t, command, "--nodelist='b-worker-")
 			}
-			assert.Empty(t, steps.power.added)
 		})
 	}
 }
@@ -312,7 +311,7 @@ func TestMK8sScenarioSelectsSuitableWorkersBeforeStartingJobs(t *testing.T) {
 				Name: "worker-rollout.feature",
 				Contents: []byte(`Feature: Worker rollout prerequisites
   Scenario: The node group update uses a suitable NodeSet
-    Given test jobs are running on two workers of a NodeSet with slurmAwareRollingUpdate strategy and maxUnavailable at least 2
+    Given test jobs are running on two workers of a NodeSet with slurmAwareRollingUpdate strategy, maxUnavailable at least 2, and protection from idle suspension
     When ` + workerMK8sUpdateStep + "\n"),
 			}},
 		},
@@ -335,7 +334,6 @@ func TestSelectMK8sNodeSetSkipsOnlyUnsupportedTopology(t *testing.T) {
 	require.ErrorIs(t, steps.prepareRolloutWorkers(t.Context()), godog.ErrSkip)
 	assert.Empty(t, steps.nodeSet.Metadata.Name)
 	assert.Empty(t, steps.mk8s.groupID)
-	assert.Empty(t, steps.power.names)
 	assert.Empty(t, steps.targets)
 	assert.Empty(t, runtime.submissions)
 	assert.NotContains(t, strings.Join(runtime.calls, "\n"), "scontrol update")
