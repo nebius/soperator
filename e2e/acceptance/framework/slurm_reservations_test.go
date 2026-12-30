@@ -23,7 +23,7 @@ func TestReservationPowerTimeoutUsesConfigurationParser(t *testing.T) {
 		{name: "wrong units", output: "ResumeTimeout = 1800 minutes", flag: "POWERING_UP", wantError: "parse configured"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			runtime := newSlurmSuspensionRuntime(t, slurmSuspensionReply{command: "scontrol show config", output: test.output})
+			runtime := &slurmConfigurationRuntime{output: test.output}
 			backend := &slurmReservations{runtime: runtime}
 			timeout, err := backend.powerTimeout(t.Context(), test.flag)
 			if test.wantError != "" {
