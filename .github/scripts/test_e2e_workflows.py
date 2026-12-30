@@ -34,6 +34,7 @@ class PRCommandTest(unittest.TestCase):
         self.dispatch = directory / "dispatch.json"
         self.env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}",
                         GITHUB_OUTPUT=str(self.output), DISPATCH_FILE=str(self.dispatch),
+                        COMMENT_FILE=str(directory / "comment"), PR_FILES="[[]]",
                         REPOSITORY="nebius/soperator", PR_NUMBER="123", TERRAFORM_REPOSITORY="nebius/nebius-solution-library")
         scripts = {
             "gh": '''#!/usr/bin/env python3
@@ -41,6 +42,10 @@ import json,os,sys
 args=sys.argv[1:]
 if args[:2]==["workflow","run"]:
     with open(os.environ["DISPATCH_FILE"],"w") as out: json.dump(args,out)
+elif args[:2]==["pr","comment"]:
+    with open(os.environ["COMMENT_FILE"],"w") as out: out.write(args[args.index("--body")+1])
+elif args and args[0]=="api" and "/files" in args[-1]:
+    print(os.environ["PR_FILES"])
 elif args and args[0]=="api":
     print(json.dumps({"state":"open","head":{"ref":"feature","sha":"abc123","repo":{"full_name":"nebius/soperator"}}}))
 ''',
@@ -54,42 +59,96 @@ exec /usr/bin/git "$@"
             path.write_text(content)
             path.chmod(0o755)
 
+    def run_step(self, name, **env):
+        return subprocess.run(["bash", "-eo", "pipefail", "-c", shell_step("e2e_pr_command.yml", name)],
+                              env=dict(self.env, **env), capture_output=True, text=True)
+
     def request(self, comment):
         self.output.write_text("")
-        result = subprocess.run(["bash", "-eo", "pipefail", "-c", shell_step("e2e_pr_command.yml", "Validate request")],
-                                env=dict(self.env, COMMENT_BODY=comment), capture_output=True, text=True)
+        Path(self.env["COMMENT_FILE"]).write_text("")
+        result = self.run_step("Validate request", COMMENT_BODY=comment)
         outputs = dict(line.split("=", 1) for line in self.output.read_text().splitlines())
         return result, outputs
 
+    def reply(self):
+        return Path(self.env["COMMENT_FILE"]).read_text()
+
     def test_commands_dispatch_expected_selection_and_pinned_sha(self):
-        for command, heavy in (("/e2e", "false"), ("/e2e-full", "true")):
+        for command, e2e_ref, heavy in (
+                ("/e2e", "main", "false"), ("/e2e --full", "main", "true"), ("/e2e --local", "feature", "false"),
+                ("/e2e --local --full", "feature", "true"), ("/e2e --full --local\r\n", "feature", "true")):
             with self.subTest(command=command):
                 result, outputs = self.request(command)
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-                env = dict(self.env, HEAD_REF=outputs["head_ref"], HEAD_SHA=outputs["head_sha"],
-                           TERRAFORM_REF=outputs["terraform_ref"], RUN_HEAVY=outputs["run_heavy"], SCENARIOS=outputs["scenarios"])
-                dispatched = subprocess.run(["bash", "-eo", "pipefail", "-c", shell_step("e2e_pr_command.yml", "Dispatch E2E")],
-                                            env=env, capture_output=True, text=True)
+                self.assertEqual("true", outputs["dispatch"])
+                dispatched = self.run_step(
+                    "Dispatch E2E", E2E_REF=outputs["e2e_ref"], HEAD_REF=outputs["head_ref"], HEAD_SHA=outputs["head_sha"],
+                    TERRAFORM_REF=outputs["terraform_ref"], RUN_HEAVY=outputs["run_heavy"], SCENARIOS=outputs["scenarios"])
                 self.assertEqual(0, dispatched.returncode, dispatched.stderr)
                 args = json.loads(self.dispatch.read_text())
+                self.assertEqual("feature", args[args.index("--ref") + 1])
+                self.assertIn(f"soperator_e2e_repo_branch={e2e_ref}", args)
                 self.assertIn(f"run_heavy={heavy}", args)
+                self.assertIn("terraform_repo_ref=main", args)
                 self.assertIn("run_unstable_tests=false", args)
                 self.assertIn("soperator_build_sha=abc123", args)
                 self.assertIn("is_scheduled=false", args)
 
-    def test_both_commands_accept_branch_and_repository_relative_selectors(self):
+    def test_arguments_combine_in_any_order(self):
         selectors = "e2e/acceptance/features/active_checks.feature:3, features/observability.feature"
-        for command in ("/e2e", "/e2e-full"):
-            result, outputs = self.request(f'{command} terraform-branch --scenarios="{selectors}"')
-            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-            self.assertEqual("terraform-branch", outputs["terraform_ref"])
-            self.assertEqual(selectors, outputs["scenarios"])
+        for comment in (f'/e2e terraform-branch --local --full --scenarios="{selectors}"',
+                        f'/e2e --scenarios="{selectors}" --full terraform-branch --local'):
+            with self.subTest(comment=comment):
+                result, outputs = self.request(comment)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual("terraform-branch", outputs["terraform_ref"])
+                self.assertEqual("feature", outputs["e2e_ref"])
+                self.assertEqual("true", outputs["run_heavy"])
+                self.assertEqual(selectors, outputs["scenarios"])
+
+    def test_scenarios_accept_unquoted_and_empty_lists(self):
+        for value, want in (("features/a.feature:3,features/b.feature", "features/a.feature:3,features/b.feature"), ('""', ""), ("", "")):
+            with self.subTest(value=value):
+                result, outputs = self.request(f"/e2e --scenarios={value} --full")
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(want, outputs["scenarios"])
+                self.assertEqual("true", outputs["run_heavy"])
 
     def test_unsupported_commands_and_flags_are_rejected(self):
-        for comment in ("/e2e-essential", "/e2e-full --run-unstable", "/e2e --run-heavy", "/e2e-extra"):
+        for comment in ("/e2e-essential", "/e2e-extra", "/e2e --run-heavy", "/e2e --run-unstable", "/e2e --fullest",
+                        "/e2e one-branch other-branch", '/e2e --scenarios="unclosed', '/e2e --scenarios="a"b',
+                        "/e2e --scenarios=a --scenarios=b", "/e2e --scenarios"):
             with self.subTest(comment=comment):
-                result, _ = self.request(comment)
+                result, outputs = self.request(comment)
                 self.assertNotEqual(0, result.returncode)
+                self.assertEqual({}, outputs)
+                self.assertIn("Usage:", self.reply())
+
+    def test_full_command_points_to_flag(self):
+        for comment in ("/e2e-full", "/e2e-full terraform-branch --scenarios=features/a.feature"):
+            with self.subTest(comment=comment):
+                result, outputs = self.request(comment)
+                self.assertNotEqual(0, result.returncode)
+                self.assertEqual({}, outputs)
+                self.assertEqual("Use `/e2e --full`.", self.reply())
+
+    def test_help_replies_without_dispatch(self):
+        result, outputs = self.request("/e2e help")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual({"dispatch": "false"}, outputs)
+        for text in ("Usage:", "--local", "--full", "--scenarios", "terraform-branch"):
+            self.assertIn(text, self.reply())
+
+    def test_warns_only_about_changed_e2e_code(self):
+        for files, want in (([[{"filename": "internal/e2e/config.go"}], [{"filename": "e2e/acceptance/runner.go"}]], True),
+                            ([[{"filename": "old/runner.go", "previous_filename": "e2e/runner.go"}]], True),
+                            ([[{"filename": "e2e/README.md"}, {"filename": "internal/e2e/config.go"}]], False),
+                            ([[]], False)):
+            with self.subTest(files=files):
+                Path(self.env["COMMENT_FILE"]).write_text("")
+                result = self.run_step("Warn about unused E2E changes", PR_FILES=json.dumps(files))
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertEqual(want, "/e2e --local" in self.reply())
 
     def test_acceptance_step_forwards_each_selector_and_tag_control(self):
         selectors = "e2e/acceptance/features/active_checks.feature:3; features/observability.feature,features/internal_ssh.feature:3"
