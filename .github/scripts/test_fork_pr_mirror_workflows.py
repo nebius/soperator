@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
+from workflow_test_helpers import expression, find_step, load
+
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 # Records every call except `gh api`, which answers only the permission query of the authorization step.
@@ -34,25 +35,12 @@ print(os.environ["SCRIPT_OUTPUT"])
 sys.exit(int(os.environ["SCRIPT_STATUS"]))
 '''
 
-
-def load(workflow):
-    return json.loads(subprocess.check_output(["yq", "-o=json", ".", str(WORKFLOWS / workflow)], text=True))
-
-
 COMMAND = load("fork_pr_mirror_command.yml")
 CLEANUP = load("fork_pr_mirror_cleanup.yml")
 
 
 def step(job, name):
-    (found,) = [item for item in COMMAND["jobs"][job]["steps"] if item["name"] == name]
-    return found
-
-
-def expression(text, **contexts):
-    text = text.removeprefix("${{").removesuffix("}}").replace("&&", " and ").replace("||", " or ")
-    # startsWith of GitHub ignores case.
-    functions = {"startsWith": lambda value, prefix: value.lower().startswith(prefix.lower())}
-    return eval(" ".join(text.split()), {"__builtins__": {}, **functions}, contexts)
+    return find_step(COMMAND["jobs"][job], name)
 
 
 class StepTest(unittest.TestCase):

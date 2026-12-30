@@ -25,7 +25,6 @@ jobs:
       REPOSITORY: ${{ github.repository }}
       PR_NUMBER: ${{ github.event.issue.number }}
       COMMENTER: ${{ github.event.comment.user.login }}
-      COMMENT_BODY: ${{ github.event.comment.body }}
       TERRAFORM_REPOSITORY: nebius/nebius-solution-library
 
     steps:
@@ -45,9 +44,33 @@ jobs:
               ;;
           esac
 
+      - name: Checkout the command parser
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Parse command
+        id: command
+        shell: bash
+        env:
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          status=0
+          reply=$(python3 .github/scripts/e2e_command.py) || status=$?
+          if [[ -n "$reply" ]]; then
+            gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body "$reply"
+          fi
+          exit "$status"
+
       - name: Validate request
         id: request
+        if: steps.command.outputs.dispatch == 'true'
         shell: bash
+        env:
+          TERRAFORM_REF: ${{ steps.command.outputs.terraform_ref }}
+          USE_LOCAL: ${{ steps.command.outputs.use_local }}
         run: |
           fail_with_comment() {
             local message="$1"
@@ -56,93 +79,8 @@ jobs:
             exit 1
           }
 
-          usage=$(cat <<'EOF'
-          Usage: `/e2e [terraform-branch] [--local] [--full] [--scenarios="<selectors>"]`
-
-          Runs E2E tests against the Soperator build of this PR. Arguments can be combined in any order.
-
-          - `terraform-branch`: branch of the Terraform recipe repository. Default: `main`.
-          - `--local`: use the E2E code from the PR branch. By default, it comes from `main`.
-          - `--full`: also run scenarios tagged `@heavy`.
-          - `--scenarios="<selectors>"`: run only these feature files or scenarios. Separate selectors with commas, semicolons, or whitespace. Double quotes are optional for lists without whitespace.
-          - `/e2e help`: show this message.
-
-          Examples:
-
-          ```text
-          /e2e
-          /e2e --local --full
-          /e2e my-terraform-branch --scenarios="features/internal_ssh.feature:3, features/observability.feature"
-          ```
-          EOF
-          )
-
-          comment_body="${COMMENT_BODY//[[:space:]]/ }"
-          read -r e2e_command _ <<<"$comment_body"
-          case "$e2e_command" in
-            /e2e)
-              ;;
-            /e2e-full)
-              fail_with_comment "Use \`/e2e --full\`."
-              ;;
-            *)
-              fail_with_comment "$usage"
-              ;;
-          esac
-
-          terraform_ref=""
-          scenarios=""
-          scenarios_set=false
-          use_local=false
-          run_heavy=false
-          scenarios_pattern="^--scenarios=(\"([^\"]*)\"|([^ \"']*))( |$)"
-          arguments="${comment_body#/e2e}"
-          while true; do
-            arguments="${arguments#"${arguments%%[! ]*}"}"
-            if [[ -z "$arguments" ]]; then
-              break
-            fi
-
-            # Only --scenarios can contain spaces, so match it before splitting on them.
-            if [[ "$arguments" =~ $scenarios_pattern ]]; then
-              if [[ "$scenarios_set" == "true" ]]; then
-                fail_with_comment "$usage"
-              fi
-              scenarios_set=true
-              scenarios="${BASH_REMATCH[2]:-${BASH_REMATCH[3]:-}}"
-              arguments="${arguments:${#BASH_REMATCH[0]}}"
-              continue
-            fi
-
-            argument="${arguments%% *}"
-            arguments="${arguments:${#argument}}"
-            case "$argument" in
-              --local)
-                use_local=true
-                ;;
-              --full)
-                run_heavy=true
-                ;;
-              help)
-                gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body "$usage"
-                echo "dispatch=false" >> "$GITHUB_OUTPUT"
-                exit 0
-                ;;
-              -*|*\"*)
-                fail_with_comment "$usage"
-                ;;
-              *)
-                if [[ -n "$terraform_ref" ]]; then
-                  fail_with_comment "$usage"
-                fi
-                terraform_ref="$argument"
-                ;;
-            esac
-          done
-          terraform_ref="${terraform_ref:-main}"
-
-          if ! git check-ref-format --branch "$terraform_ref" >/dev/null 2>&1; then
-            fail_with_comment "Terraform branch \`$terraform_ref\` is not a valid Git branch name."
+          if ! git check-ref-format --branch "$TERRAFORM_REF" >/dev/null 2>&1; then
+            fail_with_comment "Terraform branch \`$TERRAFORM_REF\` is not a valid Git branch name."
           fi
 
           pr=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")
@@ -160,37 +98,32 @@ jobs:
 
           if ! git ls-remote --exit-code --heads \
             "https://github.com/$TERRAFORM_REPOSITORY.git" \
-            "refs/heads/$terraform_ref" >/dev/null; then
+            "refs/heads/$TERRAFORM_REF" >/dev/null; then
             fail_with_comment \
-              "Terraform branch \`$terraform_ref\` does not exist in \`$TERRAFORM_REPOSITORY\`."
+              "Terraform branch \`$TERRAFORM_REF\` does not exist in \`$TERRAFORM_REPOSITORY\`."
           fi
 
           e2e_ref=main
-          if [[ "$use_local" == "true" ]]; then
+          if [[ "$USE_LOCAL" == "true" ]]; then
             e2e_ref="$head_ref"
           fi
 
           {
-            echo "dispatch=true"
             echo "e2e_ref=$e2e_ref"
-            echo "use_local=$use_local"
             echo "head_ref=$head_ref"
             echo "head_sha=$head_sha"
-            echo "terraform_ref=$terraform_ref"
-            echo "run_heavy=$run_heavy"
-            echo "scenarios=$scenarios"
           } >> "$GITHUB_OUTPUT"
 
       - name: Dispatch E2E
-        if: steps.request.outputs.dispatch == 'true'
+        if: steps.command.outputs.dispatch == 'true'
         shell: bash
         env:
           E2E_REF: ${{ steps.request.outputs.e2e_ref }}
           HEAD_REF: ${{ steps.request.outputs.head_ref }}
           HEAD_SHA: ${{ steps.request.outputs.head_sha }}
-          TERRAFORM_REF: ${{ steps.request.outputs.terraform_ref }}
-          RUN_HEAVY: ${{ steps.request.outputs.run_heavy }}
-          SCENARIOS: ${{ steps.request.outputs.scenarios }}
+          TERRAFORM_REF: ${{ steps.command.outputs.terraform_ref }}
+          RUN_HEAVY: ${{ steps.command.outputs.run_heavy }}
+          SCENARIOS: ${{ steps.command.outputs.scenarios }}
         run: |
           if ! gh workflow run e2e_test.yml \
             --repo "$REPOSITORY" \
@@ -210,7 +143,7 @@ jobs:
           fi
 
       - name: Warn about unused E2E changes
-        if: steps.request.outputs.dispatch == 'true' && steps.request.outputs.use_local == 'false'
+        if: steps.command.outputs.dispatch == 'true' && steps.command.outputs.use_local == 'false'
         continue-on-error: true
         shell: bash
         run: |
