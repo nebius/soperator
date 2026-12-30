@@ -13,8 +13,8 @@ func TestWorkloadImagesByUbuntuVersion(t *testing.T) {
 		neubuntuTag     string
 		trainingDiagTag string
 	}{
-		{"Noble", PlatformVersions{Ubuntu: "24.04", CUDA: "13.4.3"}, "noble-20261217100820", "13.4.3-ubuntu24.04-20261217145711"},
-		{"Soperator 6 Resolute", PlatformVersions{Ubuntu: "26.04", CUDA: "13.5.0"}, "resolute-20261204091019", "13.5.0-ubuntu26.04-20261202110354"},
+		{"Noble", PlatformVersions{Ubuntu: "24.04", CUDA: "13.4.3"}, "noble-20261217100820", "13.4.3-ubuntu24.04-20261229140007"},
+		{"Soperator 6 Resolute", PlatformVersions{Ubuntu: "26.04", CUDA: "13.5.0"}, "resolute-20261204091019", "13.5.0-ubuntu26.04-20261229140007"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, err := WithWorkloadImages(t.Context(), tt.platform)
