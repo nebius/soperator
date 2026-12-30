@@ -349,7 +349,7 @@ func runInternalSSHAsUser(
 	sshCommand = fmt.Sprintf("mkdir -p ~/.ssh && flock --conflict-exit-code %d --wait %.0f ~/.ssh/.soperator-e2e-known-hosts.lock bash -ec %s",
 		sshLockTimeoutExitCode, sshInitializationLockTimeout.Seconds(), framework.ShellQuote(sshCommand))
 
-	output, err := runtime.Jail().RunWithDefaultRetry(ctx, runAsLoginUser(userName, sshCommand))
+	output, err := framework.Login(runtime).RunWithDefaultRetry(ctx, runAsLoginUser(userName, sshCommand))
 	return output, annotateSSHLockError(err, "SSH known_hosts")
 }
 
@@ -370,5 +370,5 @@ func runSSHCommand(
 		framework.ShellQuote(framework.BashLC(remoteCommand)),
 	)
 
-	return runtime.Jail().Run(ctx, runAsLoginUser(userName, sshCommand))
+	return framework.Login(runtime).Run(ctx, runAsLoginUser(userName, sshCommand))
 }

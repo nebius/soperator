@@ -308,6 +308,30 @@ concurrency 1. Ordinary suites and existing library callers remain sequential
 unless configured otherwise. All configured suites run even after an earlier
 failure, and their errors are combined.
 
+`ConcurrentSuites` also enables `StableCommands` for the concurrent suite, including
+at concurrency 1. With the default runtime, the runner creates one temporary
+command Pod after scenario and tag filtering, reusing the deployed login image,
+jail initialization and mounts, Munge and optional SSSD. Its startup runs only
+command clients, without starting SSHD, Docker or the login proxy. It has separate labels and is outside product
+login Services and HPA. The Pod stays available through every scenario's cleanup
+and worker reservation finalization, and is deleted once at the end of the run.
+Deletion also runs after cancellation or failed startup. Sequential exclusions
+keep their existing command path, including infrastructure node-loss probes.
+
+Ordinary commands use `Runtime.Jail()`. Product login checks use
+`framework.Login(runtime)` and retain shared login access through cleanup.
+Login-mutating scenarios acquire `framework.AcquireLoginMutation(ctx)` before
+their baseline; this excludes product login observations while ordinary commands
+continue on the temporary Pod. Without that built-in endpoint, command scopes
+conservatively take shared login access for each foreground command. This also
+covers custom runtimes and direct `SuiteConfig.Concurrency` configuration.
+Custom runtimes with their own isolated `Jail()` endpoint can expose a separate
+`Login() CommandScope` to keep product probes on real login Pods.
+
+Tailscale cleanup requires a Ready replacement after an accepted or ambiguous
+delete. An explicit API rejection leaves the scenario failed without waiting for
+a replacement that the request did not initiate.
+
 `SuiteConfig.Tags` uses Godog's native syntax: `&&` means AND, comma means OR,
 and `~` negates a tag. Parentheses are unsupported. The runner applies suite
 partitioning and exclusions to every OR branch.

@@ -83,6 +83,8 @@ func TestConcurrentSuitesConfiguration(t *testing.T) {
 		assert.Equal(t, 1, suites[0].Concurrency)
 		assert.Equal(t, 3, suites[1].Concurrency)
 		assert.False(t, suites[0].WorkerReservations)
+		assert.False(t, suites[0].StableCommands)
+		assert.True(t, suites[1].StableCommands)
 		assert.Equal(t, reservations, suites[1].WorkerReservations)
 		assert.Equal(t, "@smoke && @sequential,@gpu && @sequential", suites[0].Tags)
 		assert.Equal(t, "@smoke && ~@sequential,@gpu && ~@sequential", suites[1].Tags)

@@ -28,6 +28,7 @@ type world struct {
 	podNamesMu        sync.Mutex
 	controllerPodName string
 	loginPodName      string
+	commands          *commandPod
 }
 
 // NewLocalArgsScope creates a local process scope without requiring a Kubernetes runtime.
@@ -59,6 +60,13 @@ func (w *world) Controller() framework.CommandScope {
 }
 
 func (w *world) Jail() framework.CommandScope {
+	if w.commands != nil {
+		return w.commands.scope()
+	}
+	return w.Login()
+}
+
+func (w *world) Login() framework.CommandScope {
 	return w.workloadPodScope("login", &w.loginPodName, "chroot", "/mnt/jail", "bash", "-lc")
 }
 

@@ -28,6 +28,7 @@ type Exec interface {
 	// use Kubectl instead so the explicit Kubernetes context is applied.
 	Local() ArgsScope
 	Controller() CommandScope
+	// Jail executes ordinary jail/Slurm commands. Product login probes use Login.
 	Jail() CommandScope
 	Worker(worker WorkerInfo) CommandScope
 	WorkerPod(pod WorkerPodInfo) CommandScope
