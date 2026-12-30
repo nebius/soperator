@@ -591,8 +591,14 @@ func (s *WorkerRollingUpdate) startMK8sRestore(ctx context.Context, args []strin
 }
 
 func (s *WorkerRollingUpdate) waitForMK8sGroupReady(ctx context.Context, allowFailedOperation bool) error {
-	return s.waitForRollout(ctx, "MK8s group and workers healthy during restoration", workerMK8sTimeout, framework.DefaultPollInterval,
+	return s.runtime.WaitFor(ctx, "MK8s group and workers healthy during restoration", workerMK8sTimeout, framework.DefaultPollInterval,
 		func(waitCtx context.Context) (bool, error) {
+			// Cleanup can restore the budget even if the scenario lost suspension protection.
+			if !allowFailedOperation {
+				if err := s.checkRolloutWorkerSet(waitCtx); err != nil {
+					return false, err
+				}
+			}
 			var nodes corev1.NodeList
 			if err := s.kubectl.GetJSON(waitCtx, &nodes, "get", "nodes", "-o", "json"); err != nil {
 				return false, err

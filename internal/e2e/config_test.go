@@ -57,6 +57,11 @@ func TestValidate_Partitions(t *testing.T) {
 	}{
 		{name: "omitted"},
 		{name: "valid", partitions: []PartitionDef{{Name: "gpu", NodeSets: []string{"worker-gpu"}}}},
+		{name: "finite suspend time", partitions: []PartitionDef{{Name: "gpu", NodeSets: []string{"worker-gpu"}, SuspendTime: "600"}}},
+		{
+			name: "invalid suspend time", partitions: []PartitionDef{{Name: "gpu", NodeSets: []string{"worker-gpu"}, SuspendTime: "INFINITE State=DOWN"}},
+			wantErr: "suspend_time must be seconds, INFINITE, NONE, or -1",
+		},
 		{
 			name: "empty name", partitions: []PartitionDef{{NodeSets: []string{"worker-gpu"}}},
 			wantErr: `name "" must match`,
