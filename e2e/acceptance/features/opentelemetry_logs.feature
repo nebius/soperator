@@ -8,5 +8,10 @@ Feature: OpenTelemetry log collection
     Examples:
       | collector |
       | logs      |
-      | jail-logs |
       | events    |
+
+  # Sequential: Worker VM stop/start can take every jail-log collector host offline.
+  @soperator_version_>=5.0.0 @sequential
+  Scenario: The jail-log collector collects and exports logs
+    Given the "jail-logs" OpenTelemetry collector is enabled
+    Then the collector accepts new log records and successfully exports to every configured log destination
