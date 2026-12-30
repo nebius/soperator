@@ -1269,9 +1269,11 @@ func TestEphemeralWorkerHoldPreservesPreexistingAndConcurrentExclusions(t *testi
 	runtime := newRolloutPowerRuntime(t,
 		powerConfigReply("worker-[0,2],other-0"),
 		powerHostsReply("worker-[0,2],other-0", "worker-0\nworker-2\nother-0"),
+		powerNodesReply("worker-5,worker-7", "NodeName=worker-5 State=IDLE SuspendTime=300\nNodeName=worker-7 State=IDLE SuspendTime=INFINITE"),
 		powerUpdateReply("+=", "worker-5"),
 		powerConfigReply("worker-[0,2,5],other-0"),
 		powerHostsReply("worker-[0,2,5],other-0", "worker-0\nworker-2\nworker-5\nother-0"),
+		powerNodesReply("worker-7", "NodeName=worker-7 State=IDLE SuspendTime=INFINITE"),
 		// An unrelated actor adds another exclusion before our cleanup.
 		powerConfigReply("worker-[0,2,5],other-[0-1]"),
 		powerHostsReply("worker-[0,2,5],other-[0-1]", "worker-0\nworker-2\nworker-5\nother-0\nother-1"),
@@ -1280,8 +1282,8 @@ func TestEphemeralWorkerHoldPreservesPreexistingAndConcurrentExclusions(t *testi
 		powerHostsReply("worker-[0,2],other-[0-1]", "worker-0\nworker-2\nother-0\nother-1"),
 	)
 	s := WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime}
-	require.NoError(t, s.holdEphemeralWorkers(context.Background(), []string{"worker-5", "worker-0", "worker-5"}))
-	assert.Equal(t, []string{"worker-0", "worker-5"}, s.power.names)
+	require.NoError(t, s.holdEphemeralWorkers(context.Background(), []string{"worker-5", "worker-0", "worker-5", "worker-7"}))
+	assert.Equal(t, []string{"worker-0", "worker-5", "worker-7"}, s.power.names)
 	assert.Equal(t, []string{"worker-5"}, s.power.added)
 	s.cleanupEphemeralWorkerHold(context.Background())
 	assert.Equal(t, workerRolloutPower{}, s.power)
@@ -1289,12 +1291,33 @@ func TestEphemeralWorkerHoldPreservesPreexistingAndConcurrentExclusions(t *testi
 	s.cleanupEphemeralWorkerHold(context.Background())
 }
 
+func TestEphemeralWorkerHoldAcceptsInfiniteSuspendTimeAfterReconfigure(t *testing.T) {
+	runtime := newRolloutPowerRuntime(t,
+		powerConfigReply("worker-0"), powerHostsReply("worker-0", "worker-0"),
+		powerNodesReply("worker-1", "NodeName=worker-1 State=IDLE SuspendTime=INFINITE"),
+		powerConfigReply("worker-0"), powerHostsReply("worker-0", "worker-0"),
+		powerNodesReply("worker-1", "NodeName=worker-1 State=IDLE SuspendTime=INFINITE"),
+		powerConfigReply("(null)"),
+		powerNodesReply("worker-0,worker-1", "NodeName=worker-0 State=IDLE SuspendTime=INFINITE\nNodeName=worker-1 State=IDLE SuspendTime=INFINITE"),
+	)
+	s := WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime}
+	require.NoError(t, s.holdEphemeralWorkers(t.Context(), []string{"worker-0", "worker-1"}))
+	assert.Empty(t, s.power.added)
+	require.NoError(t, s.checkEphemeralWorkerHold(t.Context()))
+	s.cleanupEphemeralWorkerHold(t.Context())
+	assert.Empty(t, runtime.logs)
+}
+
 func TestEphemeralWorkerHoldCleansUncertainPartialMutation(t *testing.T) {
 	for _, applied := range []bool{false, true} {
 		t.Run(fmt.Sprintf("applied=%t", applied), func(t *testing.T) {
 			write := powerUpdateReply("+=", "worker-3,worker-7")
 			write.err = errors.New("response lost")
-			replies := []rolloutPowerReply{powerConfigReply("(null)"), write}
+			replies := []rolloutPowerReply{
+				powerConfigReply("(null)"),
+				powerNodesReply("worker-3,worker-7", "NodeName=worker-3 State=IDLE SuspendTime=300\nNodeName=worker-7 State=IDLE SuspendTime=300"),
+				write,
+			}
 			if applied {
 				// Only one addition is observed after an uncertain failure.
 				replies = append(replies, powerConfigReply("worker-3"), powerHostsReply("worker-3", "worker-3"),
@@ -1314,7 +1337,10 @@ func TestEphemeralWorkerHoldCleansUncertainPartialMutation(t *testing.T) {
 }
 
 func TestEphemeralWorkerHoldCountedRangesNeverProveProtection(t *testing.T) {
-	runtime := newRolloutPowerRuntime(t, powerConfigReply("worker-[0-9]:2"))
+	runtime := newRolloutPowerRuntime(t,
+		powerConfigReply("worker-[0-9]:2"),
+		powerNodesReply("worker-3", "NodeName=worker-3 State=IDLE SuspendTime=300"),
+	)
 	s := WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime}
 	require.ErrorContains(t, s.holdEphemeralWorkers(context.Background(), []string{"worker-3"}), "explicitly exclude these workers")
 	assert.Empty(t, s.power.names)
@@ -1331,7 +1357,10 @@ func TestEphemeralWorkerHoldCountedRangesNeverProveProtection(t *testing.T) {
 }
 
 func TestEphemeralWorkerHoldLostProtectionFailsInvariant(t *testing.T) {
-	runtime := newRolloutPowerRuntime(t, powerConfigReply("worker-3"), powerHostsReply("worker-3", "worker-3"))
+	runtime := newRolloutPowerRuntime(t,
+		powerConfigReply("worker-3"), powerHostsReply("worker-3", "worker-3"),
+		powerNodesReply("worker-7", "NodeName=worker-7 State=IDLE SuspendTime=300"),
+	)
 	s := WorkerRollingUpdate{slurm: framework.NewSlurmClient(runtime), runtime: runtime, power: workerRolloutPower{names: []string{"worker-3", "worker-7"}}}
 	err := s.checkEphemeralWorkerHold(context.Background())
 	require.ErrorContains(t, err, "worker-7 lost automatic suspension protection")
@@ -1439,6 +1468,10 @@ func powerConfigReply(value string) rolloutPowerReply {
 
 func powerHostsReply(expression, names string) rolloutPowerReply {
 	return rolloutPowerReply{command: "scontrol show hostnames " + framework.ShellQuote(expression), output: names}
+}
+
+func powerNodesReply(names, output string) rolloutPowerReply {
+	return rolloutPowerReply{command: "scontrol -o show node " + framework.ShellQuote(names), output: output}
 }
 
 func powerUpdateReply(operator, names string) rolloutPowerReply {

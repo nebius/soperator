@@ -220,11 +220,15 @@ func overrideTestValues(tfVars map[string]interface{}, cfg Config) (map[string]i
 		},
 	)
 	for _, partition := range cfg.Profile.Partitions {
+		config := "Default=NO PriorityTier=10 PreemptMode=OFF MaxTime=INFINITE State=UP OverSubscribe=YES"
+		if partition.SuspendTime != "" {
+			config += " SuspendTime=" + partition.SuspendTime
+		}
 		partitions = append(partitions, map[string]interface{}{
 			"name":               partition.Name,
 			"slurm_nodeset_refs": partition.NodeSets,
 			"topology":           "flat",
-			"config":             "Default=NO PriorityTier=10 PreemptMode=OFF MaxTime=INFINITE State=UP OverSubscribe=YES",
+			"config":             config,
 		})
 	}
 	tfVars["slurm_nodesets_partitions"] = partitions

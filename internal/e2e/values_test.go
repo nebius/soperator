@@ -404,6 +404,10 @@ func TestOverrideTestValuesEphemeralCPUNodeSet(t *testing.T) {
         preset: 8vcpu-32gb
         size: 3
         ephemeral: true
+    partitions:
+      - name: cpu
+        nodesets: [worker-cpu]
+        suspend_time: INFINITE
 `)
 	config, err := LoadE2EConfig()
 	require.NoError(t, err)
@@ -420,9 +424,20 @@ func TestOverrideTestValuesEphemeralCPUNodeSet(t *testing.T) {
 	data, err := json.Marshal(vars)
 	require.NoError(t, err)
 	var decoded struct {
-		Workers []map[string]json.RawMessage `json:"slurm_nodeset_workers"`
+		Workers    []map[string]json.RawMessage `json:"slurm_nodeset_workers"`
+		Partitions []struct {
+			Name   string
+			Config string
+		} `json:"slurm_nodesets_partitions"`
 	}
 	require.NoError(t, json.Unmarshal(data, &decoded))
+	require.Len(t, decoded.Partitions, 3)
+	assert.Equal(t, "cpu", decoded.Partitions[2].Name)
+	assert.Contains(t, decoded.Partitions[2].Config, "SuspendTime=INFINITE")
+	for _, partition := range decoded.Partitions[:2] {
+		assert.NotContains(t, partition.Config, "SuspendTime=")
+	}
+
 	require.Len(t, decoded.Workers, 2)
 	gpu, cpu := decoded.Workers[0], decoded.Workers[1]
 

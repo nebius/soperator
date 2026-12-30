@@ -74,8 +74,7 @@ type rolloutInvariantError struct{ error }
 
 func (e rolloutInvariantError) Unwrap() error { return e.error }
 
-// Exclusions protect the selected active workers without running extra jobs that
-// would block their handoff. Only additions owned by this scenario are removed.
+// Only runtime exclusions added by this scenario are removed during cleanup.
 type workerRolloutPower struct {
 	names []string
 	added []string
@@ -887,14 +886,12 @@ func (s *WorkerRollingUpdate) holdEphemeralWorkers(ctx context.Context, names []
 	if err != nil {
 		return err
 	}
-	var added []string
-	for _, name := range names {
-		if !current.Names[name] {
-			added = append(added, name)
-		}
+	added, err := s.workersWithoutSuspendProtection(ctx, names, current)
+	if err != nil {
+		return err
 	}
 	if len(added) != 0 && current.Counted {
-		return fmt.Errorf("protect ephemeral workers %s: SuspendExcNodes uses counted exclusions (:count), which do not support incremental updates; explicitly exclude these workers before running the scenario", strings.Join(added, ","))
+		return fmt.Errorf("protect ephemeral workers %s: SuspendExcNodes uses counted exclusions (:count), which do not support incremental updates; configure SuspendTime=INFINITE or explicitly exclude these workers before the scenario", strings.Join(added, ","))
 	}
 	// Record ownership before the write: a failed response may still have applied it.
 	s.power = workerRolloutPower{names: names, added: added}
@@ -914,16 +911,34 @@ func (s *WorkerRollingUpdate) checkEphemeralWorkerHold(ctx context.Context) erro
 	if err != nil {
 		return err
 	}
-	var missing []string
-	for _, name := range s.power.names {
-		if !current.Names[name] {
-			missing = append(missing, name)
-		}
+	missing, err := s.workersWithoutSuspendProtection(ctx, s.power.names, current)
+	if err != nil {
+		return err
 	}
 	if len(missing) != 0 {
-		return rolloutInvariant("ephemeral workers %s lost automatic suspension protection in SuspendExcNodes", strings.Join(missing, ","))
+		return rolloutInvariant("ephemeral workers %s lost automatic suspension protection (require SuspendExcNodes or SuspendTime=INFINITE)", strings.Join(missing, ","))
 	}
 	return nil
+}
+
+func (s *WorkerRollingUpdate) workersWithoutSuspendProtection(ctx context.Context, names []string, exclusions framework.SlurmSuspendExclusions) ([]string, error) {
+	var candidates []string
+	for _, name := range names {
+		if !exclusions.Names[name] {
+			candidates = append(candidates, name)
+		}
+	}
+	nodes, err := s.slurm.NodeInfosWithRetries(ctx, candidates)
+	if err != nil {
+		return nil, fmt.Errorf("read SuspendTime for ephemeral workers: %w", err)
+	}
+	var missing []string
+	for _, node := range nodes {
+		if node.SuspendTime != "INFINITE" {
+			missing = append(missing, node.Name)
+		}
+	}
+	return missing, nil
 }
 
 func (s *WorkerRollingUpdate) cleanupEphemeralWorkerHold(ctx context.Context) {

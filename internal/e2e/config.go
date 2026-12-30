@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"sigs.k8s.io/yaml"
@@ -28,8 +29,9 @@ type NodeSetDef struct {
 // PartitionDef adds a partition spanning the named worker NodeSets.
 // The main, hidden, and per-NodeSet partitions are generated independently.
 type PartitionDef struct {
-	Name     string   `json:"name"`
-	NodeSets []string `json:"nodesets"`
+	Name        string   `json:"name"`
+	NodeSets    []string `json:"nodesets"`
+	SuspendTime string   `json:"suspend_time,omitempty"`
 }
 
 // LocalNVMeDef configures local NVMe storage for a worker nodeset.
@@ -185,6 +187,13 @@ func (p *Profile) Validate() error {
 			return fmt.Errorf("partition[%d]: duplicate or generated partition name %q", i, partition.Name)
 		}
 		partitionNames[partition.Name] = struct{}{}
+		switch strings.ToUpper(partition.SuspendTime) {
+		case "", "INFINITE", "NONE", "-1":
+		default:
+			if _, err := strconv.ParseUint(partition.SuspendTime, 10, 32); err != nil {
+				return fmt.Errorf("partition[%d] %q: suspend_time must be seconds, INFINITE, NONE, or -1", i, partition.Name)
+			}
+		}
 		if len(partition.NodeSets) == 0 {
 			return fmt.Errorf("partition[%d] %q: nodesets must not be empty", i, partition.Name)
 		}
