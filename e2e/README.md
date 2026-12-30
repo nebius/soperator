@@ -161,7 +161,7 @@ On a PR, comment `/e2e` to test the Soperator build of the PR:
 - `--scenarios` uses the same separators as the workflow input. Double quotes
   are optional for lists without whitespace; use double quotes when the list
   contains spaces.
-- `/e2e help` replies with the usage and does not start a run.
+- `/e2e help` or `/e2e --help` replies with the usage and does not start a run.
 
 Arguments can be combined in any order; other flags are rejected:
 

@@ -129,7 +129,7 @@ exec /usr/bin/git "$@"
                 self.assertNotEqual(0, result.returncode)
                 self.assertEqual({}, outputs)
                 self.assertTrue(self.reply().startswith("Invalid command: `"), self.reply())
-                self.assertIn("Usage:", self.reply())
+                self.assertIn("usage: /e2e ", self.reply())
 
     def test_full_command_points_to_flag(self):
         for comment in ("/e2e-full", "/e2e-full terraform-branch --scenarios=features/a.feature"):
@@ -140,11 +140,14 @@ exec /usr/bin/git "$@"
                 self.assertEqual("Use `/e2e --full`.", self.reply())
 
     def test_help_replies_without_dispatch(self):
-        result, outputs = self.request("/e2e help")
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        self.assertEqual({}, outputs)
-        for text in ("Usage:", "--local", "--full", "--scenarios", "terraform-branch"):
-            self.assertIn(text, self.reply())
+        for comment in ("/e2e help", "/e2e --help", "/e2e -h", "/e2e --full help"):
+            with self.subTest(comment=comment):
+                result, outputs = self.request(comment)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual({}, outputs)
+                self.assertTrue(self.reply().startswith("```text\nusage: /e2e "), self.reply())
+                for text in ("--local", "--full", "--scenarios", "terraform-branch", "examples:"):
+                    self.assertIn(text, self.reply())
 
     def test_warns_only_about_changed_e2e_code(self):
         for files, want in (([[{"filename": "internal/e2e/config.go"}], [{"filename": "e2e/acceptance/runner.go"}]], True),

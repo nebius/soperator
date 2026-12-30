@@ -11,26 +11,6 @@ from typing import NoReturn
 from e2e_pr_comment import inline_code
 
 
-USAGE = """\
-Usage: `/e2e [terraform-branch] [--local] [--full] [--scenarios="<selectors>"]`
-
-Runs E2E tests against the Soperator build of this PR. Arguments can be combined in any order.
-
-- `terraform-branch`: branch of the Terraform recipe repository. Default: `main`.
-- `--local`: use the E2E code from the PR branch. By default, it comes from `main`.
-- `--full`: also run scenarios tagged `@heavy`.
-- `--scenarios="<selectors>"`: run only these feature files or scenarios. Separate selectors with commas, semicolons, or whitespace. Quotes are optional for lists without whitespace.
-- `/e2e help`: show this message.
-
-Examples:
-
-```text
-/e2e
-/e2e --local --full
-/e2e my-terraform-branch --scenarios="features/internal_ssh.feature:3, features/observability.feature"
-```"""
-
-
 class CommandError(Exception):
     """The command is invalid; the message is the reply to the requester."""
 
@@ -40,6 +20,35 @@ class Parser(argparse.ArgumentParser):
         raise ValueError(message)
 
 
+def build_parser() -> Parser:
+    parser = Parser(
+        prog="/e2e",
+        description="Run E2E tests against the Soperator build of this PR. Arguments can be combined in any order.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        allow_abbrev=False,
+        epilog="""\
+examples:
+  /e2e
+  /e2e help
+  /e2e --local --full
+  /e2e my-terraform-branch --scenarios="features/internal_ssh.feature:3, features/observability.feature"
+""",
+    )
+    parser.add_argument("terraform_ref", metavar="terraform-branch", nargs="?", default="main",
+                        help="branch of the Terraform recipe repository (default: %(default)s)")
+    parser.add_argument("--local", action="store_true",
+                        help="use the E2E code from the PR branch (default: from main)")
+    parser.add_argument("--full", action="store_true", help="also run scenarios tagged @heavy")
+    parser.add_argument("--scenarios", metavar='"SELECTORS"', default="",
+                        help="run only these feature files or scenarios, separated by commas, semicolons, or "
+                             "whitespace; quotes are optional for lists without whitespace")
+    return parser
+
+
+def help_reply() -> str:
+    return f"```text\n{build_parser().format_help().rstrip()}\n```"
+
+
 def parse(comment: str) -> argparse.Namespace | None:
     """Return the parsed arguments, or None if the comment asks for help."""
     # A quoted newline in a value would add lines to GITHUB_OUTPUT.
@@ -47,21 +56,16 @@ def parse(comment: str) -> argparse.Namespace | None:
     command = comment.partition(" ")[0]
     if command == "/e2e-full":
         raise CommandError("Use `/e2e --full`.")
-
-    parser = Parser(add_help=False, allow_abbrev=False)
-    parser.add_argument("terraform_ref", nargs="?", default="main")
-    parser.add_argument("--local", action="store_true")
-    parser.add_argument("--full", action="store_true")
-    parser.add_argument("--scenarios", default="")
     try:
         if command != "/e2e":
             raise ValueError(f"unknown command: {command}")
         arguments = shlex.split(comment)[1:]
-        if "help" in arguments:
+        # The help action of argparse exits on its own, without the code block that a PR comment needs.
+        if {"help", "-h", "--help"}.intersection(arguments):
             return None
-        return parser.parse_args(arguments)
+        return build_parser().parse_args(arguments)
     except ValueError as error:
-        raise CommandError(f"Invalid command: {inline_code(error)}\n\n{USAGE}") from error
+        raise CommandError(f"Invalid command: {inline_code(error)}\n\n{help_reply()}") from error
 
 
 def main() -> int:
@@ -71,7 +75,7 @@ def main() -> int:
         print(error)
         return 1
     if args is None:
-        print(USAGE)
+        print(help_reply())
         return 0
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         out.write(
